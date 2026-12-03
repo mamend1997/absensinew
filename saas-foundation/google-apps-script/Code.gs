@@ -1409,6 +1409,7 @@ function readAttendanceCorrections(sheet, timeZone) {
   if (lastRow <= 1) return new Map();
   const rows = sheet.getRange(2, 1, lastRow - 1, CORRECTION_HEADERS.length).getValues();
   const corrections = new Map();
+  const invalidRows = [];
   rows.forEach((row, index) => {
     const [rawId, , rawDate, rawEventType, rawAction, rawTime] = row;
     if (row.every((value) => value == null || String(value).trim() === '')) return;
@@ -1421,13 +1422,31 @@ function readAttendanceCorrections(sheet, timeZone) {
         !['check_in', 'check_out'].includes(eventType) || !['set', 'clear'].includes(action)) {
       throw new Error(`Koreksi Absensi baris ${rowNumber} tidak lengkap atau tidak valid.`);
     }
-    const time = action === 'set' ? normalizeCorrectionTime(rawTime, timeZone, rowNumber) : '';
+    let time = '';
+    if (action === 'set') {
+      try {
+        time = normalizeCorrectionTime(rawTime, timeZone, rowNumber);
+      } catch {
+        invalidRows.push(rowNumber);
+        return;
+      }
+    }
     const key = attendanceCorrectionKey(participantId, date, eventType);
     if (corrections.has(key)) {
       throw new Error(`Koreksi Absensi ganda untuk peserta ${participantId}, tanggal ${date}, ${eventType}.`);
     }
     corrections.set(key, { participantId, date, eventType, action, value: time });
   });
+  if (invalidRows.length) {
+    console.warn(`Koreksi absensi dengan waktu tidak valid dilewati pada baris: ${invalidRows.join(', ')}.`);
+    if (typeof sheet.getParent === 'function') {
+      sheet.getParent().toast(
+        `Koreksi waktu pada baris ${invalidRows.join(', ')} dilewati; sinkronisasi absensi tetap dilanjutkan.`,
+        'Koreksi Absensi',
+        8,
+      );
+    }
+  }
   return corrections;
 }
 
