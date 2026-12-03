@@ -1524,9 +1524,21 @@ function clearSupersededAttendanceClearCorrections(corrections, newAttendanceEve
 }
 
 function normalizeCorrectionTime(value, timeZone, rowNumber) {
-  const text = value instanceof Date
-    ? Utilities.formatDate(value, timeZone, 'HH:mm:ss')
-    : String(value || '').trim();
+  let text;
+  if (value instanceof Date) {
+    text = Utilities.formatDate(value, timeZone, 'HH:mm:ss');
+  } else if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0 || value >= 1) {
+      throw new Error(`Waktu Koreksi pada baris ${rowNumber} bukan waktu yang valid.`);
+    }
+    const totalSeconds = Math.min(Math.round(value * 86400), 86399);
+    const hour = Math.floor(totalSeconds / 3600);
+    const minute = Math.floor((totalSeconds % 3600) / 60);
+    const second = totalSeconds % 60;
+    text = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
+  } else {
+    text = String(value || '').trim();
+  }
   const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
   if (!match) {
     throw new Error(`Waktu Koreksi pada baris ${rowNumber} harus berformat HH:mm atau HH:mm:ss.`);
