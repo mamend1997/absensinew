@@ -34,6 +34,7 @@ const sandbox = {
 runInNewContext(
   `${script}\nthis.buildMonthlySummary = buildMonthlySummary;\nthis.readAttendanceCorrections = readAttendanceCorrections;\nthis.readMonthlySummaryState = readMonthlySummaryState;\nthis.buildSummaryEditCorrections = buildSummaryEditCorrections;\nthis.saveMonthlySummaryCorrections = saveMonthlySummaryCorrections;\nthis.monthSheetName = monthSheetName;\nthis.monthKeyFromSheetName = monthKeyFromSheetName;\nthis.getSummarySheet = getSummarySheet;\nthis.groupAttendanceRecordsByMonth = groupAttendanceRecordsByMonth;\nthis.formatDateLabel = formatDateLabel;\nthis.shouldIncludeAfterClear = shouldIncludeAfterClear;\nthis.clearSupersededAttendanceClearCorrections = clearSupersededAttendanceClearCorrections;\nthis.unmergeSummaryHeaders = unmergeSummaryHeaders;\n  this.isValidResetPin = isValidResetPin;\n  this.permissionSheetName = permissionSheetName;\n  this.buildPermissionSummary = buildPermissionSummary;\nthis.permissionEventIdsForTimes = permissionEventIdsForTimes;\n  this.normalizeSummaryCorrectionValue = normalizeSummaryCorrectionValue;
   this.fillMissingScheduledCheckOut = fillMissingScheduledCheckOut;
+  this.updateExistingAttendanceRecord = updateExistingAttendanceRecord;
   this.showCheckoutDifferenceColumns = showCheckoutDifferenceColumns;`,
   sandbox,
 );
@@ -97,6 +98,49 @@ test('Apps Script fills a missing checkout schedule on an existing attendance ro
     '',
   );
   assert.equal(cells.length, 1);
+});
+
+test('Apps Script updates an existing attendance row while retaining omitted identifiers and schedule', () => {
+  let updatedRow;
+  const sheet = {
+    getRange(row, column, rowCount, columnCount) {
+      assert.deepEqual([row, column, rowCount, columnCount], [8, 1, 1, 12]);
+      return {
+        setValues(values) {
+          updatedRow = values[0];
+        },
+      };
+    },
+  };
+  const existingRecord = {
+    rowNumber: 8,
+    participantId: '17',
+    scheduledCheckOut: '15:00:00',
+    attendanceDate: '2026-11-30',
+  };
+
+  sandbox.updateExistingAttendanceRecord(sheet, existingRecord, {
+    id_unik: 'scan-17',
+    participant_code: 'P17',
+    participant_name: 'Zahra',
+    classroom_name: 'Kelas 1',
+    attendance_date: '2026-12-01',
+    event_type: 'check_in',
+    client_timestamp: '2026-12-01 00:20:00.000',
+    attendance_status: 'terlambat',
+    late_minutes: 5,
+    scan_method: 'SCAN_QR',
+    participant_id: null,
+    scheduled_check_out: null,
+  });
+
+  assert.equal(updatedRow[0], 'scan-17');
+  assert.equal(updatedRow[4], '2026-12-01');
+  assert.equal(updatedRow[6], '2026-12-01 00:20:00.000');
+  assert.equal(updatedRow[7], 'terlambat');
+  assert.equal(updatedRow[10], '17');
+  assert.equal(updatedRow[11], '15:00:00');
+  assert.equal(existingRecord.attendanceDate, '2026-12-01');
 });
 
 test('Apps Script restores daily and monthly checkout difference columns', () => {

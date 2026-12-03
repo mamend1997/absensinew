@@ -238,6 +238,7 @@ function doPost(event) {
         rowNumber: index + 2,
         participantId: String(row[DATA_HEADERS.indexOf('participant_id')] || ''),
         scheduledCheckOut: String(row[DATA_HEADERS.indexOf('scheduled_check_out')] || ''),
+        attendanceDate: String(row[DATA_HEADERS.indexOf('attendance_date')] || ''),
       },
     ]));
     const clearCutoff = Number(
@@ -281,20 +282,10 @@ function doPost(event) {
           scheduledCheckOut: String(record.scheduled_check_out || ''),
         });
       } else {
-        if (record.participant_id != null && !existingRecord.participantId) {
-          dataSheet.getRange(
-            existingRecord.rowNumber,
-            DATA_HEADERS.indexOf('participant_id') + 1,
-          )
-            .setValue(safeCell(record.participant_id));
-          existingRecord.participantId = String(record.participant_id);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(existingRecord.attendanceDate)) {
+          monthKeys.add(existingRecord.attendanceDate.slice(0, 7));
         }
-        existingRecord.scheduledCheckOut = fillMissingScheduledCheckOut(
-          dataSheet,
-          existingRecord.rowNumber,
-          existingRecord.scheduledCheckOut,
-          record.scheduled_check_out,
-        );
+        updateExistingAttendanceRecord(dataSheet, existingRecord, record);
       }
       acceptedIds.push(record.id_unik);
     }
@@ -340,6 +331,22 @@ function doPost(event) {
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+function updateExistingAttendanceRecord(dataSheet, existingRecord, record) {
+  const participantIdColumn = DATA_HEADERS.indexOf('participant_id');
+  const scheduledCheckOutColumn = DATA_HEADERS.indexOf('scheduled_check_out');
+  const row = DATA_HEADERS.map((header) => safeCell(record[header]));
+  if (record.participant_id == null && existingRecord.participantId) {
+    row[participantIdColumn] = existingRecord.participantId;
+  }
+  if (existingRecord.scheduledCheckOut) {
+    row[scheduledCheckOutColumn] = existingRecord.scheduledCheckOut;
+  }
+  dataSheet.getRange(existingRecord.rowNumber, 1, 1, DATA_HEADERS.length).setValues([row]);
+  existingRecord.participantId = String(row[participantIdColumn] || '');
+  existingRecord.scheduledCheckOut = String(row[scheduledCheckOutColumn] || '');
+  existingRecord.attendanceDate = String(row[DATA_HEADERS.indexOf('attendance_date')] || '');
 }
 
 function fillMissingScheduledCheckOut(dataSheet, rowNumber, existingValue, newValue) {
