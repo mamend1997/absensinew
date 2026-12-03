@@ -886,6 +886,7 @@ test('Apps Script parses set and clear attendance correction rows', () => {
     ['18', 'Ayu', '2026-11-01', 'check_out', 'clear', ''],
     ['19', 'Bima', '2026-11-01', 'check_in', 'set', 0.34375],
     ['20', 'Citra', '2026-11-01', 'check_in', 'set', '25:00'],
+    ['21', 'Dewi', '2026-11-01', 'check_in', 'set', '6:52:39'],
   ];
   const corrections = sandbox.readAttendanceCorrections({
     getLastRow: () => rows.length + 1,
@@ -896,6 +897,7 @@ test('Apps Script parses set and clear attendance correction rows', () => {
   assert.equal(corrections.get('18\u00002026-11-01\u0000check_out').action, 'clear');
   assert.equal(corrections.get('19\u00002026-11-01\u0000check_in').value, '08:15:00');
   assert.equal(corrections.has('20\u00002026-11-01\u0000check_in'), false);
+  assert.equal(corrections.get('21\u00002026-11-01\u0000check_in').value, '06:52:39');
 });
 
 test('Apps Script captures direct edits and deletions from the summary', () => {

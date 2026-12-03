@@ -1558,7 +1558,7 @@ function normalizeCorrectionTime(value, timeZone, rowNumber) {
   } else {
     text = String(value || '').trim();
   }
-  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
   if (!match) {
     throw new Error(`Waktu Koreksi pada baris ${rowNumber} harus berformat HH:mm atau HH:mm:ss.`);
   }
@@ -1568,7 +1568,7 @@ function normalizeCorrectionTime(value, timeZone, rowNumber) {
   if (hour > 23 || minute > 59 || second > 59) {
     throw new Error(`Waktu Koreksi pada baris ${rowNumber} bukan waktu yang valid.`);
   }
-  return `${match[1]}:${match[2]}:${String(second).padStart(2, '0')}`;
+  return `${match[1].padStart(2, '0')}:${match[2]}:${String(second).padStart(2, '0')}`;
 }
 
 function normalizeSummaryCorrectionValue(value, eventType, timeZone, rowNumber) {
