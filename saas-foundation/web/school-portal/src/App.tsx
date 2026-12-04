@@ -1031,6 +1031,7 @@ export default function App() {
   const [scannerPreferences, setScannerPreferences] = useState(initialScannerPreferences);
   const [scannerPreferencesReady, setScannerPreferencesReady] = useState(false);
   const scannerPreferencesRef = useRef(scannerPreferences);
+  const [cameraResumeDelayElapsed, setCameraResumeDelayElapsed] = useState(false);
   const [scannerPinForm, setScannerPinForm] = useState('');
   const [scannerMenuOpen, setScannerMenuOpen] = useState(false);
   const [scannerMenuPin, setScannerMenuPin] = useState('');
@@ -1055,6 +1056,7 @@ export default function App() {
   const cameraFrameRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
   const cameraStartGenerationRef = useRef(0);
+  const cameraResumeTimerRef = useRef<number | undefined>(undefined);
   const cameraRotationRef = useRef(initialScannerPreferences.cameraManualRotation);
   const autoCameraRotationRef = useRef(0);
   const cameraScreenAngleRef = useRef(0);
@@ -1475,7 +1477,13 @@ export default function App() {
   useEffect(() => {
     if (!session || page !== 'scanner' || !scannerPreferencesReady || scannerIdle) return;
     const screenOrientation = window.screen.orientation;
+    let resumedFromBackground = document.hidden;
     const stopCamera = () => {
+      if (cameraResumeTimerRef.current !== undefined) {
+        window.clearTimeout(cameraResumeTimerRef.current);
+        cameraResumeTimerRef.current = undefined;
+      }
+      setCameraResumeDelayElapsed(false);
       cameraStartGenerationRef.current += 1;
       controlsRef.current?.stop();
       controlsRef.current = null;
@@ -1487,7 +1495,19 @@ export default function App() {
       setCameraActive(false);
     };
     const resumeCamera = () => {
-      if (!document.hidden) void startCamera(scannerPreferencesRef.current);
+      if (document.hidden) return;
+      if (resumedFromBackground) {
+        resumedFromBackground = false;
+        setCameraResumeDelayElapsed(false);
+        if (cameraResumeTimerRef.current !== undefined) {
+          window.clearTimeout(cameraResumeTimerRef.current);
+        }
+        cameraResumeTimerRef.current = window.setTimeout(() => {
+          setCameraResumeDelayElapsed(true);
+          cameraResumeTimerRef.current = undefined;
+        }, 700);
+      }
+      void startCamera(scannerPreferencesRef.current);
     };
     const updateCameraRotation = () => {
       const screenAngle = screenOrientation?.angle ?? cameraScreenAngleRef.current;
@@ -2843,14 +2863,19 @@ export default function App() {
         return;
       }
       controlsRef.current = controls;
+      setCameraActive(true);
+      setError('');
       await video.play();
       if (cameraStartGenerationRef.current !== generation || document.hidden) {
         controls.stop();
         if (controlsRef.current === controls) controlsRef.current = null;
         return;
       }
-      setCameraActive(true);
-      setError('');
+      if (cameraResumeTimerRef.current !== undefined) {
+        window.clearTimeout(cameraResumeTimerRef.current);
+        cameraResumeTimerRef.current = undefined;
+      }
+      setCameraResumeDelayElapsed(true);
     } catch (reason) {
       controls?.stop();
       if (controlsRef.current === controls) controlsRef.current = null;
@@ -4535,7 +4560,9 @@ export default function App() {
                     </>}
                   </div>
                   {cameraActive && <div className="scan-target"><span className="scan-target-line" /></div>}
-                  {!cameraActive && <div className="scan-camera-paused">Kamera dijeda</div>}
+                  {!cameraActive && !cameraResumeDelayElapsed && (
+                    <div className="scan-camera-paused">Kamera dijeda</div>
+                  )}
                 </div>
               </div>
 
