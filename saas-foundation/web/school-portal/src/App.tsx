@@ -4453,6 +4453,30 @@ export default function App() {
                       aria-expanded={cameraControlsExpanded}
                       onClick={() => setCameraControlsExpanded((expanded) => !expanded)}
                     >{cameraControlsExpanded ? 'Tutup' : 'Kamera'}</button>
+                    <select
+                      className="camera-session-select"
+                      aria-label="Sesi absensi"
+                      value={attendanceSessionMode}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setAttendanceSessionMode(
+                          value === 'check_in' ||
+                          value === 'check_out' ||
+                          value === 'permission_check_out' ||
+                          value === 'permission_out' ||
+                          value === 'permission_in'
+                            ? value
+                            : 'auto',
+                        );
+                      }}
+                    >
+                      <option value="auto">Otomatis</option>
+                      <option value="check_in">Masuk</option>
+                      <option value="check_out">Pulang</option>
+                      <option value="permission_check_out">Izin Pulang</option>
+                      <option value="permission_out">Izin Keluar</option>
+                      <option value="permission_in">Masuk Kembali</option>
+                    </select>
                     {cameraControlsExpanded && <>
                       <select
                         className="camera-facing-select"
@@ -4509,32 +4533,6 @@ export default function App() {
                         >Mirror {scannerPreferences.cameraMirror ? 'ON' : 'OFF'}</button>
                       )}
                     </>}
-                  </div>
-                  <div className="camera-session-panel" aria-label="Sesi absensi">
-                    <select
-                      className="camera-session-select"
-                      aria-label="Sesi absensi"
-                      value={attendanceSessionMode}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setAttendanceSessionMode(
-                          value === 'check_in' ||
-                          value === 'check_out' ||
-                          value === 'permission_check_out' ||
-                          value === 'permission_out' ||
-                          value === 'permission_in'
-                            ? value
-                            : 'auto',
-                        );
-                      }}
-                    >
-                      <option value="auto">Otomatis</option>
-                      <option value="check_in">Masuk</option>
-                      <option value="check_out">Pulang</option>
-                      <option value="permission_check_out">Izin Pulang</option>
-                      <option value="permission_out">Izin Keluar</option>
-                      <option value="permission_in">Masuk Kembali</option>
-                    </select>
                   </div>
                   {cameraActive && <div className="scan-target"><span className="scan-target-line" /></div>}
                   {!cameraActive && <div className="scan-camera-paused">Kamera dijeda</div>}
