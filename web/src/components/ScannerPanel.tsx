@@ -143,6 +143,7 @@ export default function ScannerPanel({
   const mountedRef = useRef(true);
   const scanCooldownTimerRef = useRef<number | undefined>(undefined);
   const scanLockedRef = useRef(false);
+  const cameraPausedByUserRef = useRef(false);
   const manualEntryOpenRef = useRef(false);
   const lastAcceptedEventRef = useRef<{
     participantId: string;
@@ -175,6 +176,20 @@ export default function ScannerPanel({
     setScanFailed(false);
     setScanMessage('');
     setScanning(true);
+  }, [settings]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (cameraPausedByUserRef.current || !settings) return;
+      if (document.hidden) {
+        setScanning(false);
+        return;
+      }
+      setCameraError('');
+      setScanning(true);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [settings]);
 
   useEffect(() => {
@@ -517,6 +532,7 @@ export default function ScannerPanel({
             <div className="native-scan-overlay">
               <button className="button secondary" onClick={onMenu}>Menu</button>
               <button className="button secondary" onClick={() => {
+                cameraPausedByUserRef.current = true;
                 setNativeScanVisible(false);
                 document.body.classList.remove('barcode-scanner-active');
                 void BarcodeScanner.stopScan();
@@ -606,6 +622,7 @@ export default function ScannerPanel({
 
       {(cameraError || !scanning) && (
         <button className="button primary wide scan-resume-button" disabled={!settings} onClick={() => {
+          cameraPausedByUserRef.current = false;
           setCameraError('');
           setScanMessage('');
           setScanning(true);
