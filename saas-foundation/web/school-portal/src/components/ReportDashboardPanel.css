@@ -1343,3 +1343,89 @@
 @media (prefers-reduced-motion: reduce) {
   .report-recap-table-section { animation: none !important; }
 }
+
+.report-individual-recap {
+  display: grid;
+  gap: 14px;
+  border: 1px solid #e1e7f2;
+  border-radius: 16px;
+  background: #fff;
+  padding: 18px;
+  box-shadow: 0 8px 24px rgba(35,55,90,.045);
+}
+.report-individual-recap-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.report-individual-recap-heading h3 { margin: 0; color: #1b2942; font-size: 15px; }
+.report-individual-recap-heading p { margin: 4px 0 0; color: #718096; font-size: 12px; }
+.report-individual-recap-heading > span { color: #315cf4; font-size: 12px; font-weight: 500; }
+.report-individual-recap-filters {
+  display: grid;
+  max-width: 720px;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, .55fr);
+  gap: 12px;
+}
+.report-individual-recap-filters label { display: grid; align-content: start; gap: 6px; color: #46556d; font-size: 12px; }
+.report-individual-recap-body { display: grid; gap: 16px; }
+.report-individual-recap-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+.report-individual-recap-metrics article {
+  display: grid;
+  min-height: 82px;
+  align-content: start;
+  gap: 5px;
+  border: 1px solid #e5eaf2;
+  border-radius: 12px;
+  background: #f9fbff;
+  padding: 11px 12px;
+}
+.report-individual-recap-metrics article span { color: #64748b; font-size: 11px; }
+.report-individual-recap-metrics article strong { color: #1e2d48; font-size: 22px; font-weight: 500; line-height: 1; }
+.report-individual-recap-metrics article small { color: #78859a; font-size: 10px; }
+.report-individual-recap-history { display: grid; gap: 8px; }
+.report-individual-recap-history h4 { margin: 0; color: #25344e; font-size: 12px; font-weight: 500; }
+.report-individual-recap-history-scroll {
+  display: grid;
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid #e6ebf2;
+  border-radius: 11px;
+  padding: 0 12px;
+}
+.report-individual-recap-history-scroll article {
+  display: grid;
+  grid-template-columns: minmax(130px, .7fr) minmax(110px, .55fr) minmax(0, 1.5fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  border-bottom: 1px solid #eef1f5;
+}
+.report-individual-recap-history-scroll article:last-child { border-bottom: 0; }
+.report-individual-recap-history-scroll time { color: #34435c; font-size: 11px; }
+.report-individual-day-status { width: fit-content; border-radius: 999px; background: #edf2fb; color: #526179; padding: 4px 8px; font-size: 10px; }
+.report-individual-day-status.status-hadir,
+.report-individual-day-status.status-berlangsung { background: #eaf1ff; color: #315cf4; }
+.report-individual-day-status.status-terlambat,
+.report-individual-day-status.status-pulang_cepat { background: #fff4d8; color: #8d5c00; }
+.report-individual-day-status.status-izin,
+.report-individual-day-status.status-izin_keluar { background: #e4f8fa; color: #087c87; }
+.report-individual-day-status.status-sakit { background: #f2eafb; color: #7145a2; }
+.report-individual-day-status.status-alfa { background: #fff0f1; color: #b42332; }
+.report-individual-recap-history-scroll article > small { overflow: hidden; color: #7a8799; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.report-individual-recap-history-scroll > p,
+.report-individual-recap-empty { margin: 4px 0; color: #78859a; font-size: 12px; }
+.report-individual-recap-error { margin: 0; color: #b42332; font-size: 12px; }
+@media (max-width: 800px) {
+  .report-individual-recap-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .report-individual-recap { padding: 13px; }
+  .report-individual-recap-filters { grid-template-columns: 1fr; }
+  .report-individual-recap-history-scroll article { grid-template-columns: minmax(100px, .8fr) minmax(90px, .6fr) minmax(0, 1fr); gap: 6px; }
+}

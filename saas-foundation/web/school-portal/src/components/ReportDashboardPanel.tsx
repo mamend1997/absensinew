@@ -31,6 +31,12 @@ interface PermissionReportRow {
   participant_id: string;
   permission_out_at: string;
   permission_in_at: string | null;
+  duration_minutes?: number | null;
+}
+
+interface IndividualMonthData {
+  attendance: ReportRow[];
+  permissions: PermissionReportRow[];
 }
 
 interface ParticipantTarget {
@@ -89,6 +95,12 @@ interface ReportDashboardPanelProps {
   ) => Promise<boolean>;
   onUpdateAttendance: (payload: AttendanceUpdatePayload) => Promise<void>;
   onApplyBulkAttendance: (payloads: AttendanceUpdatePayload[], undo?: boolean) => Promise<BulkAttendanceUpdateResult>;
+  onLoadIndividualMonth: (
+    from: string,
+    to: string,
+    personType: 'participant' | 'employee',
+    personId: string,
+  ) => Promise<IndividualMonthData>;
 }
 
 export interface AttendanceUpdatePayload {
@@ -518,6 +530,7 @@ export default function ReportDashboardPanel({
   onClearAttendanceEntries,
   onUpdateAttendance,
   onApplyBulkAttendance,
+  onLoadIndividualMonth,
 }: ReportDashboardPanelProps) {
   const [tab, setTab] = useState<AnalysisTab>('participants');
   const [displayMode, setDisplayMode] = useState<'compact' | 'detail'>('compact');
@@ -568,6 +581,11 @@ export default function ReportDashboardPanel({
   const [bulkUndoPayloads, setBulkUndoPayloads] = useState<AttendanceUpdatePayload[]>([]);
   const [bulkUndoBusy, setBulkUndoBusy] = useState(false);
   const [bulkUndoError, setBulkUndoError] = useState('');
+  const [individualMonth, setIndividualMonth] = useState(today.slice(0, 7));
+  const [individualPersonId, setIndividualPersonId] = useState('');
+  const [individualMonthData, setIndividualMonthData] = useState<IndividualMonthData | null>(null);
+  const [individualMonthBusy, setIndividualMonthBusy] = useState(false);
+  const [individualMonthError, setIndividualMonthError] = useState('');
   const [classPopoverOpen, setClassPopoverOpen] = useState(false);
   const [classSearch, setClassSearch] = useState('');
   const [selectedClassroomIds, setSelectedClassroomIds] = useState<Set<string>>(new Set());
@@ -590,6 +608,33 @@ export default function ReportDashboardPanel({
   const matrixScrollbarRef = useRef<HTMLDivElement>(null);
 
   const dates = useMemo(() => dateList(reportRangeFrom, reportRangeTo), [reportRangeFrom, reportRangeTo]);
+  useEffect(() => {
+    if (!individualPersonId || !/^\d{4}-\d{2}$/.test(individualMonth)) {
+      setIndividualMonthData(null);
+      setIndividualMonthError('');
+      return;
+    }
+    const [year, month] = individualMonth.split('-').map(Number);
+    const from = `${individualMonth}-01`;
+    const to = `${year}-${String(month).padStart(2, '0')}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')}`;
+    let active = true;
+    setIndividualMonthBusy(true);
+    setIndividualMonthError('');
+    void onLoadIndividualMonth(from, to, tab === 'teachers' ? 'employee' : 'participant', individualPersonId)
+      .then((result) => {
+        if (active) setIndividualMonthData(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setIndividualMonthData(null);
+          setIndividualMonthError(reason instanceof Error ? reason.message : 'Rekap individu gagal dimuat.');
+        }
+      })
+      .finally(() => {
+        if (active) setIndividualMonthBusy(false);
+      });
+    return () => { active = false; };
+  }, [individualMonth, individualPersonId, onLoadIndividualMonth, tab]);
   useEffect(() => {
     const matrix = matrixScrollRef.current;
     const table = matrix?.querySelector('table');
@@ -728,6 +773,68 @@ export default function ReportDashboardPanel({
       .sort((left, right) => left.name.localeCompare(right.name, 'id'));
   }, [analysisParticipants, activeEmployees, search, tab]);
 
+  const individualOptions = useMemo(() => tab === 'participants'
+    ? participants.map((item) => ({
+      value: String(item.id),
+      label: `${formatDisplayName(item.full_name)}${item.classroom_name ? ` · ${item.classroom_name}` : ''}`,
+    })).sort((left, right) => left.label.localeCompare(right.label, 'id'))
+    : employees.filter((item) => /^(?:[1-9]\d*|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(String(item.id)))
+      .map((item) => ({
+      value: String(item.id),
+      label: `${formatDisplayName(item.display_name)}${item.position ? ` · ${item.position}` : ''}`,
+    })).sort((left, right) => left.label.localeCompare(right.label, 'id')),
+  [participants, employees, tab]);
+  const individualDays = useMemo(() => {
+    if (!individualMonthData || !/^\d{4}-\d{2}$/.test(individualMonth)) return [];
+    const [year, month] = individualMonth.split('-').map(Number);
+    const from = `${individualMonth}-01`;
+    const to = `${year}-${String(month).padStart(2, '0')}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')}`;
+    const rowsByDate = new Map(individualMonthData.attendance.map((row) => [row.attendance_date, row]));
+    const permissionsByDate = new Map<string, PermissionReportRow[]>();
+    individualMonthData.permissions.forEach((row) => {
+      const current = permissionsByDate.get(row.attendance_date) ?? [];
+      current.push(row);
+      permissionsByDate.set(row.attendance_date, current);
+    });
+    return dateList(from, to).map((date) => {
+      const row = rowsByDate.get(date);
+      const permissions = permissionsByDate.get(date) ?? [];
+      const status: StatusKey | 'izin_keluar' | 'libur' | 'belum_berjalan' = row
+        ? statusFromRow(row)
+        : permissions.length
+          ? 'izin_keluar'
+          : dateIsHoliday(date)
+            ? 'libur'
+            : date > today
+              ? 'belum_berjalan'
+              : 'alfa';
+      return { date, row, permissions, status };
+    });
+  }, [individualMonth, individualMonthData, today, weeklySchedules, holidays]);
+  const individualSummary = useMemo(() => {
+    const attendanceRows = individualMonthData?.attendance ?? [];
+    const permissionRowsForMonth = individualMonthData?.permissions ?? [];
+    const presentRows = attendanceRows.filter((row) => Boolean(row.check_in_at));
+    const lateRows = presentRows.filter((row) => Number(row.late_minutes ?? row.menit_terlambat) > 0);
+    const earlyRows = presentRows.filter((row) => isEarlyCheckout(row));
+    return {
+      present: presentRows.length,
+      onTime: presentRows.filter((row) => Number(row.late_minutes ?? row.menit_terlambat) <= 0).length,
+      inProgress: presentRows.filter((row) =>
+        !row.check_out_at && row.check_out_event_type !== 'permission_check_out').length,
+      late: lateRows.length,
+      lateMinutes: lateRows.reduce((total, row) => total + (Number(row.late_minutes ?? row.menit_terlambat) || 0), 0),
+      early: earlyRows.length,
+      earlyMinutes: earlyRows.reduce((total, row) => total + Math.abs(Number(row.checkout_diff_minutes) || 0), 0),
+      permissionOut: permissionRowsForMonth.length,
+      permissionIn: permissionRowsForMonth.filter((row) => Boolean(row.permission_in_at)).length,
+      permissionCheckout: attendanceRows.filter((row) => row.check_out_event_type === 'permission_check_out').length,
+      sick: attendanceRows.filter((row) => statusFromRow(row) === 'sakit').length,
+      leave: attendanceRows.filter((row) => statusFromRow(row) === 'izin').length,
+      absent: individualDays.filter((day) => day.status === 'alfa').length,
+    };
+  }, [individualDays, individualMonthData]);
+
   const bulkDates = useMemo(
     () => dateList(bulkStatusDate, bulkStatusDateTo),
     [bulkStatusDate, bulkStatusDateTo],
@@ -850,6 +957,8 @@ export default function ReportDashboardPanel({
     setPage(1);
     setSelectedTargets(new Set());
     setSelectedAttendanceRows(new Set());
+    setIndividualPersonId('');
+    setIndividualMonthData(null);
   }
 
   function changeDisplayMode(value: string) {
@@ -1133,10 +1242,8 @@ export default function ReportDashboardPanel({
       setBulkStatusError('Tidak ada orang yang memenuhi pilihan untuk tanggal tersebut.');
       return;
     }
-    if (bulkStatusDate < reportRangeFrom || bulkStatusDateTo > reportRangeTo ||
-        bulkStatusDate > bulkStatusDateTo || bulkStatusDateTo > today ||
-        !bulkDates.length || bulkDates.length > 31) {
-      setBulkStatusError(`Pilih rentang maksimal 31 hari di dalam periode laporan (${reportRangeFrom} sampai ${reportRangeTo}) dan tidak melebihi hari ini.`);
+    if (bulkStatusDate > bulkStatusDateTo || !bulkDates.length || bulkDates.length > 31) {
+      setBulkStatusError('Pilih tanggal selesai yang sama atau setelah tanggal mulai. Rentang dibatasi maksimal 31 hari.');
       return;
     }
     if (bulkStatusEntries.length > 500) {
@@ -1510,6 +1617,54 @@ export default function ReportDashboardPanel({
         </div>
       </div>
       <div className="report-analysis-tabs" role="tablist"><button type="button" role="tab" aria-selected={tab === 'participants'} className={tab === 'participants' ? 'is-active' : ''} onClick={() => changeTab('participants')}>Peserta Didik</button><button type="button" role="tab" aria-selected={tab === 'teachers'} className={tab === 'teachers' ? 'is-active' : ''} onClick={() => changeTab('teachers')}>Pegawai</button></div>
+
+      <section className="report-individual-recap" aria-labelledby="report-individual-recap-title">
+        <div className="report-individual-recap-heading">
+          <div><h3 id="report-individual-recap-title">Rekap per Individu</h3><p>Ringkasan dan riwayat kehadiran satu orang dalam satu bulan.</p></div>
+          <span>{monthLabel(individualMonth)}</span>
+        </div>
+        <div className="report-individual-recap-filters">
+          <label>{tab === 'teachers' ? 'Pegawai' : 'Peserta didik'}
+            <SearchableDropdown
+              value={individualPersonId}
+              options={individualOptions}
+              placeholder={`Pilih ${tab === 'teachers' ? 'pegawai' : 'peserta didik'}`}
+              searchPlaceholder="Ketik nama untuk mencari"
+              ariaLabel={`Pilih ${tab === 'teachers' ? 'pegawai' : 'peserta didik'} untuk rekap`}
+              onChange={setIndividualPersonId}
+            />
+          </label>
+          <label>Bulan rekap<input type="month" value={individualMonth} onChange={(event) => setIndividualMonth(event.target.value)} /></label>
+        </div>
+        {individualMonthError && <p className="report-individual-recap-error" role="alert">{individualMonthError}</p>}
+        {individualPersonId && <>
+          {individualMonthBusy && <p className="report-individual-recap-empty">Memuat rekap bulanan…</p>}
+          {!individualMonthBusy && individualMonthData && <div className="report-individual-recap-body">
+            <div className="report-individual-recap-metrics">
+              <article><span>Hadir</span><strong>{individualSummary.present}</strong><small>{individualSummary.onTime} tepat waktu · {individualSummary.inProgress} berlangsung</small></article>
+              <article><span>Terlambat</span><strong>{individualSummary.late}</strong><small>Total {individualSummary.lateMinutes} menit</small></article>
+              <article><span>Pulang cepat</span><strong>{individualSummary.early}</strong><small>Selisih {individualSummary.earlyMinutes} menit</small></article>
+              <article><span>Izin keluar</span><strong>{individualSummary.permissionOut}</strong><small>{individualSummary.permissionIn} masuk kembali</small></article>
+              <article><span>Izin pulang</span><strong>{individualSummary.permissionCheckout}</strong><small>Keluar dengan izin</small></article>
+              <article><span>Sakit</span><strong>{individualSummary.sick}</strong><small>Hari tercatat</small></article>
+              <article><span>Izin</span><strong>{individualSummary.leave}</strong><small>Hari tercatat</small></article>
+              <article><span>Alfa</span><strong>{individualSummary.absent}</strong><small>Hari kerja tanpa catatan</small></article>
+            </div>
+            <div className="report-individual-recap-history">
+              <h4>Riwayat harian · {monthLabel(individualMonth)}</h4>
+              <div className="report-individual-recap-history-scroll">
+                {individualDays.map(({ date, row, permissions, status }) => <article key={date}>
+                  <time dateTime={date}>{fullDateLabel(date)}</time>
+                  <span className={`report-individual-day-status status-${status}`}>{status === 'libur' ? 'Libur' : status === 'belum_berjalan' ? 'Belum berjalan' : status === 'izin_keluar' ? 'Izin keluar' : STATUS_META[status].label}</span>
+                  <small>{row?.check_in_at ? `Masuk ${timeLabel(row.check_in_at, timeZone)}` : ''}{row?.check_out_at ? ` · Keluar ${timeLabel(row.check_out_at, timeZone)}` : ''}{permissions.length ? ` · ${permissions.filter((item) => item.permission_in_at).length}/${permissions.length} masuk kembali` : ''}{row?.note ? ` · ${row.note}` : ''}</small>
+                </article>)}
+                {!individualDays.length && <p>Tidak ada riwayat pada bulan ini.</p>}
+              </div>
+            </div>
+          </div>}
+        </>}
+        {!individualPersonId && <p className="report-individual-recap-empty">Pilih peserta didik atau pegawai untuk melihat rekapnya.</p>}
+      </section>
 
       <div className="report-chart-grid" key={tab}>
         <article className="report-chart-card">
@@ -2068,8 +2223,8 @@ export default function ReportDashboardPanel({
           <label>Rentang tanggal<CustomDateRangePicker
             from={bulkStatusDate}
             to={bulkStatusDateTo}
-            min={reportRangeFrom}
-            max={reportRangeTo < today ? reportRangeTo : today}
+            min="1900-01-01"
+            max="2100-12-31"
             disabled={bulkStatusBusy}
             onChange={(from, to) => {
             setBulkStatusDate(from);
@@ -2077,7 +2232,7 @@ export default function ReportDashboardPanel({
             setBulkStatusOverwriteConfirmed(false);
           }} /></label>
         </div>
-        <p className="report-bulk-status-help">Rentang maksimal 31 hari dan harus berada dalam periode laporan yang sedang dipilih ({reportRangeFrom}–{reportRangeTo}). Maksimal 500 catatan per proses.</p>
+        <p className="report-bulk-status-help">Tanggal dapat mencakup hari ke depan. Rentang maksimal 31 hari dan 500 catatan per proses; data yang sudah ada hanya diganti jika opsi penimpaan diaktifkan.</p>
         <label>Status baru<SearchableDropdown
           value={bulkStatus}
           options={[
@@ -2092,7 +2247,7 @@ export default function ReportDashboardPanel({
           className="report-bulk-status-dropdown"
           onChange={(value) => setBulkStatus(value as 'sakit' | 'izin')}
         /></label>
-        {tab === 'participants' && <label>Catatan / alasan (opsional)<textarea value={bulkStatusNote} maxLength={300} disabled={bulkStatusBusy} onChange={(event) => setBulkStatusNote(event.target.value)} placeholder="Contoh: Surat izin dari orang tua" /></label>}
+        <label>Catatan / alasan (opsional)<textarea value={bulkStatusNote} maxLength={300} disabled={bulkStatusBusy} onChange={(event) => setBulkStatusNote(event.target.value)} placeholder="Contoh: Surat izin / keterangan sakit" /></label>
         <div className="report-bulk-status-preview">
           <strong>Pratinjau perubahan</strong>
           <span>{bulkApplyEntries.length} catatan akan diubah · {bulkConflictCount} sudah memiliki absensi</span>

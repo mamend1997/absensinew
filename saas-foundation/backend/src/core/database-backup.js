@@ -15,12 +15,14 @@ const EXCLUDED_PLATFORM_TABLES = new Set([
   'school_password_reset_challenges',
 ]);
 const SCHOOL_BACKUP_TABLES = new Set([
+  'school_academic_years',
   'units',
   'classrooms',
   'participants',
   'participant_operational_overrides',
   'employees',
   'employee_operational_overrides',
+  'employee_attendance_logs',
   'employee_attendance_records',
   'operational_settings',
   'weekly_operational_schedules',
@@ -35,11 +37,13 @@ const SCHOOL_BACKUP_TABLES = new Set([
   'school_google_sheets_config',
 ]);
 const SCHOOL_RESTORE_ORDER = [
+  'school_academic_years',
   'units',
   'classrooms',
   'participants',
   'employees',
   'employee_operational_overrides',
+  'employee_attendance_logs',
   'employee_attendance_records',
   'operational_settings',
   'weekly_operational_schedules',

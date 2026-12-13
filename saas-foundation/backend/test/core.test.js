@@ -529,11 +529,13 @@ test('attendance report represents employee sickness and leave statuses without 
     classroom_name: 'Guru',
     event_type: 'izin',
     attendance_status: 'izin',
+    note: 'Surat izin keluarga',
     client_timestamp_utc: '2026-11-23 01:00:00',
   }]);
 
   assert.equal(rows.length, 1);
   assert.equal(rows[0].attendance_status, 'izin');
+  assert.equal(rows[0].note, 'Surat izin keluarga');
   assert.equal(rows[0].check_in_at, null);
   assert.equal(rows[0].check_out_at, null);
 });

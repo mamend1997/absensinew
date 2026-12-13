@@ -366,6 +366,13 @@ export function createSqlitePool(sqlitePath) {
       const schema = readFileSync(schemaPath, 'utf8');
       database.exec(schema);
 
+      for (const tableName of ['employee_attendance_logs', 'employee_attendance_records']) {
+        const columns = database.prepare(`PRAGMA table_info("${tableName}")`).all();
+        if (columns.length && !columns.some((column) => column.name === 'note')) {
+          database.exec(`ALTER TABLE "${tableName}" ADD COLUMN "note" TEXT DEFAULT NULL`);
+        }
+      }
+
       const userColumns = database.prepare(
         "SELECT name FROM pragma_table_info('users')",
       ).all();

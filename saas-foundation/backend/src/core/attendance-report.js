@@ -48,12 +48,14 @@ export function aggregateAttendanceReport(records, timeZone = records[0]?.timezo
 
     if (record.event_type === 'sakit' || record.event_type === 'izin') {
       row.attendance_status = record.event_type;
+      row.note = record.note ?? row.note ?? null;
       row.check_in_at = null;
       row.check_out_at = null;
       row.late_minutes = 0;
       row.checkout_diff_minutes = null;
       continue;
     }
+    if (record.note) row.note = record.note;
 
     const timestamp = String(record.client_timestamp_utc);
     if (record.event_type === 'check_in') {

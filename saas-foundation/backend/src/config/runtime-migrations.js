@@ -23,6 +23,21 @@ export async function ensureRuntimeMigrations(pool) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS school_academic_years (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      year_label CHAR(9) NOT NULL,
+      is_active TINYINT(1) NOT NULL DEFAULT 0,
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_school_academic_year_label (sekolah_id, year_label),
+      KEY idx_school_academic_year_active (sekolah_id, is_active, year_label),
+      CONSTRAINT fk_school_academic_year_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   const [attendanceColumns] = await pool.execute(
     `SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance_logs'`,
@@ -289,6 +304,7 @@ export async function ensureRuntimeMigrations(pool) {
       event_type ENUM('check_in','check_out','permission_check_out','permission_out','permission_in') NOT NULL,
       client_timestamp_utc DATETIME(3) NOT NULL,
       scheduled_check_out TIME NULL,
+      note TEXT NULL,
       attendance_status ENUM('hadir','terlambat','pulang','izin_keluar','izin_masuk') NOT NULL,
       late_minutes DECIMAL(7,1) UNSIGNED NOT NULL DEFAULT 0.0,
       scan_method ENUM('SCAN_QR','MANUAL_INPUT') NOT NULL DEFAULT 'SCAN_QR',
@@ -305,7 +321,7 @@ export async function ensureRuntimeMigrations(pool) {
   const [employeeStatusColumns] = await pool.execute(
     `SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employee_attendance_logs'
-        AND COLUMN_NAME IN ('event_type','attendance_status')`,
+        AND COLUMN_NAME IN ('event_type','attendance_status','note')`,
   );
   const employeeEventColumn = employeeStatusColumns.find((column) => column.COLUMN_NAME === 'event_type');
   if (employeeEventColumn && !String(employeeEventColumn.COLUMN_TYPE).includes("'sakit'")) {
@@ -320,6 +336,9 @@ export async function ensureRuntimeMigrations(pool) {
       `ALTER TABLE employee_attendance_logs
        MODIFY COLUMN attendance_status ENUM('hadir','terlambat','pulang','izin_keluar','izin_masuk','sakit','izin') NOT NULL`,
     );
+  }
+  if (employeeStatusColumns.length && !employeeStatusColumns.some((column) => column.COLUMN_NAME === 'note')) {
+    await pool.execute('ALTER TABLE employee_attendance_logs ADD COLUMN note TEXT NULL AFTER scheduled_check_out');
   }
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS employee_operational_overrides (
@@ -349,6 +368,7 @@ export async function ensureRuntimeMigrations(pool) {
       event_type ENUM('check_in','check_out','permission_check_out','permission_out','permission_in','sakit','izin') NOT NULL,
       client_timestamp_utc DATETIME(3) NOT NULL,
       scheduled_check_out TIME NULL,
+      note TEXT NULL,
       attendance_status ENUM('hadir','terlambat','pulang','izin_keluar','izin_masuk','sakit','izin') NOT NULL,
       late_minutes DECIMAL(7,1) UNSIGNED NOT NULL DEFAULT 0.0,
       scan_method ENUM('SCAN_QR','MANUAL_INPUT') NOT NULL DEFAULT 'SCAN_QR',
@@ -363,6 +383,14 @@ export async function ensureRuntimeMigrations(pool) {
         REFERENCES employees (sekolah_id, id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  const [employeeRecordNoteColumns] = await pool.execute(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employee_attendance_records'
+        AND COLUMN_NAME = 'note'`,
+  );
+  if (!employeeRecordNoteColumns.length) {
+    await pool.execute('ALTER TABLE employee_attendance_records ADD COLUMN note TEXT NULL AFTER scheduled_check_out');
+  }
 
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS custom_event_attendance (

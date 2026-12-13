@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS "employee_attendance_logs" (
   "event_type" TEXT NOT NULL,
   "client_timestamp_utc" TEXT NOT NULL,
   "scheduled_check_out" TEXT DEFAULT NULL,
+  "note" TEXT DEFAULT NULL,
   "attendance_status" TEXT NOT NULL,
   "late_minutes" NUMERIC NOT NULL DEFAULT '0.0',
   "scan_method" TEXT NOT NULL DEFAULT 'SCAN_QR',
@@ -452,6 +453,17 @@ CREATE TABLE IF NOT EXISTS "schools" (
   CONSTRAINT "chk_school_code_format" CHECK ("school_code" GLOB '[0-9][0-9][0-9][0-9]')
 );
 
+CREATE TABLE IF NOT EXISTS "school_academic_years" (
+  "id" INTEGER NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "year_label" TEXT NOT NULL,
+  "is_active" INTEGER NOT NULL DEFAULT 0,
+  "created_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("id"),
+  UNIQUE ("sekolah_id", "year_label"),
+  CONSTRAINT "fk_school_academic_year_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS "subscription_payment_orders" (
   "id" TEXT NOT NULL,
   "sekolah_id" INTEGER NOT NULL,
@@ -591,6 +603,7 @@ CREATE TABLE IF NOT EXISTS "employee_attendance_records" (
   "event_type" TEXT NOT NULL,
   "client_timestamp_utc" TEXT NOT NULL,
   "scheduled_check_out" TEXT DEFAULT NULL,
+  "note" TEXT DEFAULT NULL,
   "attendance_status" TEXT NOT NULL,
   "late_minutes" NUMERIC NOT NULL DEFAULT '0.0',
   "scan_method" TEXT NOT NULL DEFAULT 'SCAN_QR',
