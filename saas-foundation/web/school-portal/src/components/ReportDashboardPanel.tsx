@@ -42,6 +42,7 @@ interface IndividualMonthData {
 interface EventDashboardContext {
   name: string;
   dates: string[];
+  completedDates: string[];
   onExport: () => void;
 }
 
@@ -592,6 +593,8 @@ export default function ReportDashboardPanel({
   const [bulkUndoError, setBulkUndoError] = useState('');
   const [individualMonth, setIndividualMonth] = useState(today.slice(0, 7));
   const [individualPersonId, setIndividualPersonId] = useState('');
+  const [individualMonthPopoverOpen, setIndividualMonthPopoverOpen] = useState(false);
+  const [individualMonthDraftYear, setIndividualMonthDraftYear] = useState(Number(today.slice(0, 4)));
   const [individualMonthData, setIndividualMonthData] = useState<IndividualMonthData | null>(null);
   const [individualMonthBusy, setIndividualMonthBusy] = useState(false);
   const [individualMonthError, setIndividualMonthError] = useState('');
@@ -618,6 +621,8 @@ export default function ReportDashboardPanel({
 
   const dates = useMemo(() => eventMode?.dates ?? dateList(reportRangeFrom, reportRangeTo),
     [eventMode?.dates, reportRangeFrom, reportRangeTo]);
+  const completedEventDateSet = useMemo(() => new Set(eventMode?.completedDates ?? []),
+    [eventMode?.completedDates]);
   useEffect(() => {
     if (isEventMode) {
       setIndividualMonthData(null);
@@ -852,10 +857,11 @@ export default function ReportDashboardPanel({
       absent: individualDays.filter((day) => day.status === 'alfa').length,
     };
   }, [individualDays, individualMonthData]);
-  const eventIndividualRows = useMemo(() => periodRows
-    .filter((row) => row.participant_id === individualPersonId)
-    .sort((left, right) => right.attendance_date.localeCompare(left.attendance_date)),
-  [individualPersonId, periodRows]);
+  const eventIndividualRows = useMemo(() => dates.slice().reverse().map((date) => ({
+    date,
+    row: sourceRows.find((item) =>
+      item.participant_id === individualPersonId && item.attendance_date === date),
+  })), [dates, individualPersonId, sourceRows]);
 
   const bulkDates = useMemo(
     () => dateList(bulkStatusDate, bulkStatusDateTo),
@@ -918,10 +924,11 @@ export default function ReportDashboardPanel({
 
   const attendanceAverage = useMemo(() => {
     const targetCount = tab === 'participants' ? analysisParticipants.length : activeEmployees.length;
-    if (!targetCount || !dates.length) return 0;
+    const dateCount = eventMode ? eventMode.completedDates.length : dates.length;
+    if (!targetCount || !dateCount) return 0;
     const presentIds = new Set(periodRows.filter((row) => row.check_in_at).map((row) => `${row.attendance_date}:${row.participant_id}`));
-    return Math.round((presentIds.size / (targetCount * dates.length)) * 100);
-  }, [analysisParticipants.length, activeEmployees.length, dates.length, periodRows, tab]);
+    return Math.round((presentIds.size / (targetCount * dateCount)) * 100);
+  }, [analysisParticipants.length, activeEmployees.length, dates.length, eventMode, periodRows, tab]);
 
   const studentCheckInPercent = activeParticipants.length
     ? Math.round((todayParticipantCheckInIds.size / activeParticipants.length) * 100)
@@ -1470,8 +1477,10 @@ export default function ReportDashboardPanel({
     }
   }
 
-  const eventPresentCount = periodRows.filter((row) => Boolean(row.check_in_at)).length;
-  const eventExpectedCount = analysisParticipants.length * dates.length;
+  const eventPresentCount = periodRows.filter((row) =>
+    Boolean(row.check_in_at) && completedEventDateSet.has(row.attendance_date)).length;
+  const eventCompletedDateCount = eventMode?.completedDates.length ?? 0;
+  const eventExpectedCount = analysisParticipants.length * eventCompletedDateCount;
   const eventMissingCount = Math.max(0, eventExpectedCount - eventPresentCount);
 
   return <section className={`report-dashboard-page${isEventMode ? ' is-event-dashboard' : ''}`}>
@@ -1483,7 +1492,7 @@ export default function ReportDashboardPanel({
         </article>
         <article className="report-metric-card">
           <span className="report-metric-icon teachers" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 9h18"/></svg></span>
-          <div><span>Hari Event Terlaksana</span><strong>{dates.length}</strong><small>{rangeLabel(reportRangeFrom, reportRangeTo)}</small></div>
+          <div><span>Hari Event Terlaksana</span><strong>{eventCompletedDateCount}</strong><small>{rangeLabel(reportRangeFrom, reportRangeTo)}</small></div>
         </article>
         <article className="report-metric-card">
           <span className="report-metric-icon classes" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span>
@@ -1537,7 +1546,7 @@ export default function ReportDashboardPanel({
         </div>
         <div className="report-daily-stats">
           <article className="report-daily-stat clock-in"><div className="report-daily-stat-heading"><span>Peserta sasaran</span><strong>{analysisParticipants.length}</strong></div><strong className="report-daily-total">{analysisParticipants.length}<span> peserta</span></strong><p>Peserta yang termasuk target event</p></article>
-          <article className="report-daily-stat clock-out"><div className="report-daily-stat-heading"><span>Hari terlaksana</span><strong>{dates.length}</strong></div><strong className="report-daily-total">{dates.length}<span> hari</span></strong><p>Hari event dalam rentang yang dipilih</p></article>
+          <article className="report-daily-stat clock-out"><div className="report-daily-stat-heading"><span>Hari terlaksana</span><strong>{eventCompletedDateCount}</strong></div><strong className="report-daily-total">{eventCompletedDateCount}<span> hari</span></strong><p>Hari event dalam rentang yang dipilih</p></article>
         </div>
       </article>
     </div> : <div className="report-daily-grid">
@@ -1692,15 +1701,15 @@ export default function ReportDashboardPanel({
 
       {eventMode ? <section className="report-individual-recap" aria-labelledby="report-event-individual-title">
         <div className="report-individual-recap-heading">
-          <div><h3 id="report-event-individual-title">Rekap Peserta Event</h3><p>Riwayat kehadiran peserta pada event ini.</p></div>
+          <div><h3 id="report-event-individual-title">Rekap Peserta Event</h3></div>
           <span>{eventMode.name}</span>
         </div>
         <div className="report-individual-recap-filters">
-          <label>Peserta didik
+          <label><span className="sr-only">Peserta event</span>
             <SearchableDropdown
               value={individualPersonId}
               options={individualOptions}
-              placeholder="Pilih peserta didik"
+              placeholder="Cari nama peserta event"
               searchPlaceholder="Ketik nama untuk mencari"
               ariaLabel="Pilih peserta untuk rekap event"
               onChange={setIndividualPersonId}
@@ -1709,28 +1718,31 @@ export default function ReportDashboardPanel({
         </div>
         {individualPersonId ? <div className="report-individual-recap-body">
           <div className="report-individual-recap-metrics">
-            <article><span>Hadir</span><strong>{eventIndividualRows.filter((row) => Boolean(row.check_in_at)).length}</strong><small>dari {eventIndividualRows.length} hari event</small></article>
-            <article><span>Belum hadir</span><strong>{eventIndividualRows.filter((row) => !row.check_in_at).length}</strong><small>pada hari event terpilih</small></article>
+            <article><span>Hadir</span><strong>{eventIndividualRows.filter(({ row }) => Boolean(row?.check_in_at)).length}</strong><small>dari {eventIndividualRows.length} hari event</small></article>
+            <article><span>Alfa</span><strong>{eventIndividualRows.filter(({ date, row }) => completedEventDateSet.has(date) && !row?.check_in_at).length}</strong><small>event sudah dilaksanakan</small></article>
           </div>
           <div className="report-individual-recap-history">
             <h4>Riwayat harian</h4>
             <div className="report-individual-recap-history-scroll">
-              {eventIndividualRows.map((row) => <article key={row.attendance_date}>
-                <time dateTime={row.attendance_date}>{fullDateLabel(row.attendance_date)}</time>
-                <span className={`report-individual-day-status status-${statusFromRow(row)}`}>{row.check_in_at ? 'Hadir' : 'Belum hadir'}</span>
-                <small>{row.check_in_at ? `Masuk ${timeLabel(row.check_in_at, timeZone)}${row.note ? ` · ${row.note}` : ''}` : 'Belum ada catatan kehadiran.'}</small>
-              </article>)}
-              {!eventIndividualRows.length && <p>Tidak ada riwayat pada rentang tanggal ini.</p>}
+              {eventIndividualRows.map(({ date, row }) => {
+                const pending = !row && !completedEventDateSet.has(date);
+                const status = pending ? 'belum_berjalan' : row ? statusFromRow(row) : 'alfa';
+                return <article key={date}>
+                  <time dateTime={date}>{fullDateLabel(date)}</time>
+                  <span className={`report-individual-day-status status-${status}`}>{pending ? '-' : row?.check_in_at ? 'Hadir' : 'Alfa'}</span>
+                  <small>{pending ? 'Event belum dilaksanakan.' : row?.check_in_at ? `Masuk ${timeLabel(row.check_in_at, timeZone)}${row.note ? ` · ${row.note}` : ''}` : 'Tidak ada catatan kehadiran.'}</small>
+                </article>;
+              })}
             </div>
           </div>
-        </div> : <p className="report-individual-recap-empty">Pilih peserta untuk melihat riwayat event.</p>}
+        </div> : null}
       </section> : <section className="report-individual-recap" aria-labelledby="report-individual-recap-title">
         <div className="report-individual-recap-heading">
-          <div><h3 id="report-individual-recap-title">Rekap per Individu</h3><p>Ringkasan dan riwayat kehadiran satu orang dalam satu bulan.</p></div>
+          <div><h3 id="report-individual-recap-title">Rekap per Individu</h3></div>
           <span>{monthLabel(individualMonth)}</span>
         </div>
         <div className="report-individual-recap-filters">
-          <label>{tab === 'teachers' ? 'Pegawai' : 'Peserta didik'}
+          <label><span className="sr-only">{tab === 'teachers' ? 'Pegawai' : 'Peserta didik'}</span>
             <SearchableDropdown
               value={individualPersonId}
               options={individualOptions}
@@ -1740,7 +1752,38 @@ export default function ReportDashboardPanel({
               onChange={setIndividualPersonId}
             />
           </label>
-          <label>Bulan rekap<input type="month" value={individualMonth} onChange={(event) => setIndividualMonth(event.target.value)} /></label>
+          <label className="report-recap-date-control">Bulan rekap
+            <button type="button" className="report-month-trigger" aria-haspopup="dialog" aria-expanded={individualMonthPopoverOpen} onClick={() => {
+              setIndividualMonthDraftYear(Number(individualMonth.slice(0, 4)) || new Date().getFullYear());
+              setIndividualMonthPopoverOpen((open) => !open);
+            }}>
+              <span>{monthLabel(individualMonth)}</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg>
+            </button>
+            {individualMonthPopoverOpen && <div className="report-month-popover" role="dialog" aria-label="Pilih bulan rekap individu">
+              <div className="report-month-year">
+                <button type="button" aria-label="Tahun sebelumnya" onClick={() => setIndividualMonthDraftYear((year) => year - 1)}>‹</button>
+                <strong>{individualMonthDraftYear}</strong>
+                <button type="button" aria-label="Tahun berikutnya" onClick={() => setIndividualMonthDraftYear((year) => year + 1)}>›</button>
+              </div>
+              <div className="report-month-grid">
+                {['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Ags','Sep','Okt','Nov','Des'].map((name, index) => {
+                  const value = `${individualMonthDraftYear}-${String(index + 1).padStart(2, '0')}`;
+                  return <button type="button" key={value} className={value === individualMonth ? 'is-selected' : ''} onClick={() => {
+                    setIndividualMonth(value);
+                    setIndividualMonthPopoverOpen(false);
+                  }}>{name}</button>;
+                })}
+              </div>
+              <div className="report-month-actions">
+                <button type="button" onClick={() => setIndividualMonthPopoverOpen(false)}>Batal</button>
+                <button type="button" onClick={() => {
+                  setIndividualMonth(`${today.slice(0, 4)}-${today.slice(5, 7)}`);
+                  setIndividualMonthPopoverOpen(false);
+                }}>Bulan ini</button>
+              </div>
+            </div>}
+          </label>
         </div>
         {individualMonthError && <p className="report-individual-recap-error" role="alert">{individualMonthError}</p>}
         {individualPersonId && <>
@@ -1769,7 +1812,6 @@ export default function ReportDashboardPanel({
             </div>
           </div>}
         </>}
-        {!individualPersonId && <p className="report-individual-recap-empty">Pilih peserta didik atau pegawai untuk melihat rekapnya.</p>}
       </section>}
 
       <div className="report-chart-grid" key={tab}>
@@ -2166,7 +2208,8 @@ export default function ReportDashboardPanel({
           </tr>}
           {(employeeList || !collapsed || collapsingGroups.has(group)) && targets.map((target, targetIndex) => {
             const presentCount = dates.filter((date) => isPresentStatus(rowFor(target.id, date))).length;
-            const percentage = dates.length ? Math.round((presentCount / dates.length) * 100) : 0;
+            const attendanceDateCount = eventMode ? eventCompletedDateCount : dates.length;
+            const percentage = attendanceDateCount ? Math.round((presentCount / attendanceDateCount) * 100) : 0;
             const closing = collapsingGroups.has(group);
             return (
               <tr
@@ -2180,12 +2223,15 @@ export default function ReportDashboardPanel({
                 {dates.map((date) => {
                   const row = rowFor(target.id, date);
                   const holiday = reportDateIsHoliday(date);
-                  const future = date > today;
+                  const eventPending = Boolean(eventMode && !completedEventDateSet.has(date) && !row?.check_in_at);
+                  const future = eventMode ? eventPending : date > today;
                   const disabled = holiday || future;
                   const tooltip = holiday
                     ? 'Tanggal libur atau bukan hari kerja'
-                    : future
-                      ? 'Tanggal belum terlewati'
+                    : eventPending
+                      ? 'Event belum dilaksanakan'
+                      : future
+                        ? 'Tanggal belum terlewati'
                       : statusTooltip(row, timeZone);
                   return (
                     <td className={holiday ? 'report-date-holiday' : ''} key={date}>
@@ -2194,15 +2240,15 @@ export default function ReportDashboardPanel({
                         className="report-status-button"
                         disabled={disabled}
                         data-tooltip={tooltip}
-                        aria-label={`${target.name}, ${detailDateLabel(date)}, ${disabled ? 'Tidak dapat diubah' : statusLabel(row)}`}
+                        aria-label={`${target.name}, ${detailDateLabel(date)}, ${eventPending ? 'Event belum dilaksanakan' : disabled ? 'Tidak dapat diubah' : statusLabel(row)}`}
                         onClick={() => openDetail(target, date)}
                       >
-                        <span className={`report-status-code ${holiday ? 'is-holiday' : future ? 'is-future' : statusClass(row)}`}>{holiday ? '-' : statusCode(row)}</span>
+                        <span className={`report-status-code ${holiday ? 'is-holiday' : future ? 'is-future' : statusClass(row)}`}>{holiday || eventPending ? '-' : statusCode(row)}</span>
                       </button>
                     </td>
                   );
                 })}
-                <td>{presentCount}/{dates.length} ({percentage}%)</td>
+                <td>{presentCount}/{attendanceDateCount} ({percentage}%)</td>
               </tr>
             );
           })}
@@ -2213,7 +2259,7 @@ export default function ReportDashboardPanel({
           const count = visibleTargets.filter((target) => isPresentStatus(rowFor(target.id, date))).length;
           return <td className={reportDateIsHoliday(date) ? 'report-date-holiday' : ''} key={date}>{reportDateIsHoliday(date) ? '-' : count}</td>;
         })}<td>{visibleTargets.reduce((sum, target) =>
-          sum + dates.filter((date) => isPresentStatus(rowFor(target.id, date))).length, 0)}/{visibleTargets.length * dates.length}</td></tr></tbody>}
+          sum + dates.filter((date) => isPresentStatus(rowFor(target.id, date))).length, 0)}/{visibleTargets.length * (eventMode ? eventCompletedDateCount : dates.length)}</td></tr></tbody>}
       </table></div>
       <div className="report-matrix-horizontal-scrollbar-track">
         <div

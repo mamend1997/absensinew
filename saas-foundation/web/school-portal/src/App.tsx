@@ -5873,8 +5873,9 @@ export default function App() {
         `${row.participant_id}:${row.attendance_date}`,
         row,
       ]));
+      const completedDates = new Set(options.completedDates);
       const matrix = workbook.addWorksheet('Matriks Event');
-      matrix.mergeCells('A1', exportColumnName(options.dates.length + 3) + '1');
+      matrix.mergeCells('A1', exportColumnName(options.dates.length + 4) + '1');
       matrix.getCell('A1').value = `STATISTIK KEHADIRAN EVENT · ${options.eventName}`;
       matrix.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 14 };
       matrix.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315CF4' } };
@@ -5887,7 +5888,9 @@ export default function App() {
       header.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       options.participants.forEach((participant, index) => {
         const statuses = options.dates.map((date) =>
-          attendanceByDate.has(`${participant.id}:${date}`) ? 'Hadir' : 'Belum hadir');
+          attendanceByDate.has(`${participant.id}:${date}`)
+            ? 'Hadir'
+            : completedDates.has(date) ? 'Alfa' : '-');
         matrix.addRow([
           index + 1,
           formatDisplayName(participant.full_name),
@@ -5914,7 +5917,7 @@ export default function App() {
           participant.participant_code || '',
           participant.classroom_name || 'Tanpa kelas',
           date,
-          attendance ? 'Hadir' : 'Belum hadir',
+          attendance ? 'Hadir' : completedDates.has(date) ? 'Alfa' : '-',
           attendance ? toLocalTime(attendance.client_timestamp_utc) : '',
           attendance ? attendance.scan_method === 'MANUAL_INPUT' ? 'Input manual' : 'Scan' : '',
         ]);

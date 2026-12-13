@@ -37,6 +37,7 @@ export interface CustomEventAttendanceExport {
   from: string;
   to: string;
   dates: string[];
+  completedDates: string[];
   participants: CustomScheduleParticipant[];
   attendanceRows: CustomEventAttendanceRow[];
 }
@@ -142,11 +143,10 @@ function dateInTimeZone(timeZone: string) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-function scheduledDates(event: CustomEvent, from: string, to: string, today: string) {
+function scheduledDates(event: CustomEvent, from: string, to: string) {
   if (!event.startDate || !event.endDate || !event.weekdays.length) return [];
   const start = from > event.startDate ? from : event.startDate;
-  let end = to < event.endDate ? to : event.endDate;
-  if (end > today) end = today;
+  const end = to < event.endDate ? to : event.endDate;
   if (start > end) return [];
 
   const current = new Date(`${start}T00:00:00Z`);
@@ -367,8 +367,8 @@ export default function CustomSchedulePanel({
     return activeParticipants;
   }, [extracurriculars, participants, statisticsEvent]);
   const statisticsDates = useMemo(() => statisticsEvent && statisticsRange.from && statisticsRange.to
-    ? scheduledDates(statisticsEvent, statisticsRange.from, statisticsRange.to, today).reverse()
-    : [], [statisticsEvent, statisticsRange, today]);
+    ? scheduledDates(statisticsEvent, statisticsRange.from, statisticsRange.to).reverse()
+    : [], [statisticsEvent, statisticsRange]);
   const attendanceDateSet = useMemo(() => new Set(statisticsDates), [statisticsDates]);
   const eventTargetIds = useMemo(() => new Set(eventTargetParticipants.map((participant) => String(participant.id))),
     [eventTargetParticipants]);
@@ -398,11 +398,29 @@ export default function CustomSchedulePanel({
     eventAttendanceRows.map((row) => [`${row.participant_id}:${String(row.attendance_date).slice(0, 10)}`, row]),
   ), [eventAttendanceRows]);
   const dashboardDates = useMemo(() => statisticsDates.slice().reverse(), [statisticsDates]);
+  const timeParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const localTime = `${timeParts.find((part) => part.type === 'hour')?.value ?? '00'}:${timeParts.find((part) => part.type === 'minute')?.value ?? '00'}`;
+  const eventCompletedDates = useMemo(() => {
+    if (!statisticsEvent) return [];
+    const eventEndTime = statisticsEvent.checkOutTime || statisticsEvent.checkInTime;
+    const datesWithAttendance = new Set(eventAttendanceRows.map((row) => row.attendance_date));
+    return dashboardDates.filter((date) =>
+      date < today ||
+      datesWithAttendance.has(date) ||
+      (date === today && Boolean(eventEndTime) && localTime >= eventEndTime));
+  }, [dashboardDates, eventAttendanceRows, localTime, statisticsEvent, today]);
+  const eventCompletedDateSet = useMemo(() => new Set(eventCompletedDates), [eventCompletedDates]);
   const eventDashboardRows = useMemo(() => eventTargetParticipants.flatMap((participant) =>
-    dashboardDates.map((date) => {
+    dashboardDates.flatMap((date) => {
       const attendance = attendanceByParticipantDate.get(`${participant.id}:${date}`);
+      if (!attendance && !eventCompletedDateSet.has(date)) return [];
       const name = participant.full_name.trim();
-      return {
+      return [{
         attendance_date: date,
         participant_id: String(participant.id),
         participant_name: name && !/^AUTO[-_ ]/i.test(name) ? name : 'Peserta didik',
@@ -412,24 +430,27 @@ export default function CustomSchedulePanel({
         check_out_at: null,
         attendance_status: attendance ? 'hadir' : 'alfa',
         note: attendance?.scan_method === 'MANUAL_INPUT' ? 'Input manual' : attendance ? 'Scan' : null,
-      };
+      }];
     })),
-  [attendanceByParticipantDate, dashboardDates, eventTargetParticipants]);
+  [attendanceByParticipantDate, dashboardDates, eventCompletedDateSet, eventTargetParticipants]);
   const eventDashboardMode = useMemo(() => statisticsEvent ? {
     name: statisticsEvent.name,
     dates: dashboardDates,
+    completedDates: eventCompletedDates,
     onExport: () => {
       void onExportAttendance({
         eventName: statisticsEvent.name,
         from: statisticsRange.from,
         to: statisticsRange.to,
         dates: dashboardDates,
+        completedDates: eventCompletedDates,
         participants: eventTargetParticipants,
         attendanceRows: eventAttendanceRows,
       });
     },
   } : undefined, [
     dashboardDates,
+    eventCompletedDates,
     eventAttendanceRows,
     eventTargetParticipants,
     onExportAttendance,
@@ -618,7 +639,7 @@ export default function CustomSchedulePanel({
                   eventMode={eventDashboardMode}
                 />}
           </div>
-          <footer className="attendance-modal-footer"><span>Data, filter, dan matriks dibatasi untuk event ini.</span><button type="button" className="button secondary" onClick={closeStatistics}>Tutup</button></footer>
+          <footer className="attendance-modal-footer"><button type="button" className="button secondary" onClick={closeStatistics}>Tutup</button></footer>
         </section>
       </div>, document.body)}
 
