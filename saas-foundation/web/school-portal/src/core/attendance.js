@@ -9,6 +9,21 @@ function parseTime(value, fieldName) {
   return hour * 3600 + minute * 60 + second;
 }
 
+/**
+ * @param {{attendance_status?: string | null, check_out_at?: string | null,
+ *   checkout_diff_minutes?: number | null}} row
+ */
+export function isEarlyCheckout(row) {
+  const status = String(row.attendance_status ?? '')
+    .toLocaleLowerCase('id')
+    .replace(/\s+/g, '_');
+  if (status === 'pulang_cepat') return true;
+  return Boolean(row.check_out_at) &&
+    typeof row.checkout_diff_minutes === 'number' &&
+    Number.isFinite(row.checkout_diff_minutes) &&
+    row.checkout_diff_minutes < 0;
+}
+
 function localDateTimeParts(timestamp, timeZone) {
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) {

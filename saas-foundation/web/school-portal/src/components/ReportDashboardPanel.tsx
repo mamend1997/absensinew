@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import ClockTimePicker from './ClockTimePicker';
 import TablePagination, { TABLE_PAGE_SIZE } from './TablePagination';
+import { isEarlyCheckout } from '../core/attendance.js';
 import { formatDisplayName } from '../core/presentation';
 import SearchableDropdown from './SearchableDropdown';
 import './ReportDashboardPanel.css';
@@ -412,7 +413,7 @@ function statusFromRow(row: ReportRow | undefined): StatusKey {
   if (raw.includes('sakit')) return 'sakit';
   if (raw.includes('izin')) return 'izin';
   if (raw.includes('tidak_sesuai') || raw.includes('tidak sesuai')) return 'tidak_sesuai';
-  if (raw.includes('pulang') || (row.checkout_diff_minutes ?? 0) > 0) return 'pulang_cepat';
+  if (isEarlyCheckout(row)) return 'pulang_cepat';
   if ((row.late_minutes ?? row.menit_terlambat ?? 0) > 0) return 'terlambat';
   if (row.check_in_at && !row.check_out_at) return 'berlangsung';
   if (row.check_in_at) return 'hadir';

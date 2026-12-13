@@ -16,6 +16,7 @@ import {
   calculateAttendance,
   createQueuedScan,
   hasPermissionOutBeforeReturn,
+  isEarlyCheckout,
   mergeDailyAttendanceState,
   remainingScanCooldownMs,
   shouldApplyAttendanceCooldown,
@@ -1335,7 +1336,7 @@ function exportStatusCode(row?: ReportRow): string {
   if (raw.includes('sakit')) return 'S';
   if (raw.includes('izin')) return 'I';
   if (raw.includes('tidak_sesuai') || raw.includes('tidak sesuai')) return 'HS';
-  if (raw.includes('pulang') || (row.checkout_diff_minutes ?? 0) > 0) return 'PC';
+  if (isEarlyCheckout(row)) return 'PC';
   if ((row.late_minutes ?? row.menit_terlambat ?? 0) > 0) return 'TL';
   if (row.check_in_at && !row.check_out_at) return 'B';
   if (row.check_in_at) return 'H';
