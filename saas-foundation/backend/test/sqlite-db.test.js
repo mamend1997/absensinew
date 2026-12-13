@@ -55,6 +55,27 @@ test('SQLite adapter adds the profile photo column to existing users tables', as
   assert.ok(columns.some((column) => column.column_name === 'profile_photo_data'));
 });
 
+test('SQLite adapter adds missing employee sync cursors to existing databases', async (t) => {
+  const pool = createTestPool(t);
+  await pool.initializeSchema();
+  await pool.execute(
+    'ALTER TABLE school_google_sheets_sync_state DROP COLUMN last_synced_employee_record_id',
+  );
+  await pool.execute(
+    'ALTER TABLE school_google_sheets_sync_state DROP COLUMN last_synced_employee_log_id',
+  );
+
+  await pool.initializeSchema();
+
+  const columns = await pool.getTableColumns('school_google_sheets_sync_state');
+  assert.ok(columns.some((column) =>
+    column.column_name === 'last_synced_employee_record_id',
+  ));
+  assert.ok(columns.some((column) =>
+    column.column_name === 'last_synced_employee_log_id',
+  ));
+});
+
 test('MySQL runtime migrations upgrade operational settings for online saves', async () => {
   const statements = [];
   const pool = {

@@ -379,6 +379,26 @@ export function createSqlitePool(sqlitePath) {
         database.exec('ALTER TABLE users ADD COLUMN profile_photo_data TEXT DEFAULT NULL');
       }
 
+      const syncStateColumns = database.prepare(
+        "SELECT name FROM pragma_table_info('school_google_sheets_sync_state')",
+      ).all();
+      if (syncStateColumns.length) {
+        const existingSyncStateColumns = new Set(
+          syncStateColumns.map((column) => column.name),
+        );
+        for (const column of [
+          'last_synced_employee_record_id',
+          'last_synced_employee_log_id',
+        ]) {
+          if (!existingSyncStateColumns.has(column)) {
+            database.exec(
+              `ALTER TABLE school_google_sheets_sync_state
+               ADD COLUMN "${column}" INTEGER NOT NULL DEFAULT 0`,
+            );
+          }
+        }
+      }
+
       const reference = new DatabaseSync(':memory:');
       try {
         reference.exec(schema);
