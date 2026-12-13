@@ -1791,7 +1791,9 @@ export default function ReportDashboardPanel({
                 <td>{timeLabel(row.check_out_at, timeZone)}</td>
                 <td>{minuteLabel(row.checkout_diff_minutes)}</td>
                 <td>{recapPeriod === 'monthly' ? row.monthlyTotals.attendanceCount : '—'}</td>
-                <td>{recapPeriod === 'monthly' ? row.monthlyTotals.lateMinutes : '—'}</td>
+                <td>{recapPeriod === 'monthly'
+                  ? row.monthlyTotals.lateMinutes.toLocaleString('id-ID', { maximumFractionDigits: 1 })
+                  : '—'}</td>
                 <td>{recapPeriod === 'monthly' ? minuteLabel(row.monthlyTotals.checkoutDiffMinutes) : '—'}</td>
                 <td className="report-recap-actions">
                   {tab === 'teachers' ? <>
