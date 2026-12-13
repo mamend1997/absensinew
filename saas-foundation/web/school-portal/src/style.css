@@ -1102,7 +1102,9 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .scan-target::before { width: min(86%,520px); height: 50%; border: 2px solid rgba(255,255,255,.7); border-radius: 17px; content: ''; box-shadow: 0 0 0 999px rgba(6,10,14,.14); }
 .scan-target-line { position: absolute; left: 7%; right: 7%; top: 50%; height: 2px; background: var(--scan-accent); box-shadow: 0 0 12px rgba(45,212,191,.8); animation: scan-line 2.4s ease-in-out infinite alternate; }
 @keyframes scan-line { from { transform: translateY(-42px); } to { transform: translateY(42px); } }
-.scan-camera-paused { position: absolute; inset: 0; display: grid; place-items: center; background: #121e31; color: var(--scan-content); font-size: 12px; }
+.scan-camera-paused { position: absolute; z-index: 2; inset: 0; display: grid; align-content: center; justify-items: center; gap: 12px; background: #121e31; color: var(--scan-content); font-size: 12px; }
+.scan-camera-reopen { min-height: 42px; border: 1px solid rgba(255,255,255,.3); border-radius: 999px; background: linear-gradient(135deg, #2dd4bf, #0f766e); padding: 0 18px; color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 6px 18px rgba(0,0,0,.3); cursor: pointer; }
+.scan-camera-reopen:hover:not(:disabled) { filter: brightness(1.08); }
 .scanner-wedge-form { display: grid; flex-shrink: 0; gap: 5px; margin: 10px 3px 0; color: var(--scan-content); }
 .scanner-wedge-form > label { color: var(--scan-content); font-size: 10px; font-weight: 500; }
 .scanner-wedge-controls { display: flex; gap: 8px; }
@@ -2281,6 +2283,8 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
     flex-direction: column;
     align-items: stretch;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     border: 1px solid #e2e8f0;
     border-radius: 12px;
     background: #fff;
@@ -2303,6 +2307,12 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-item.subnav-item.active {
     background: #dbeafe;
     color: #1d4ed8;
+  }
+  .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-group-toggle,
+  .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-group-toggle .nav-label,
+  .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-group-toggle .nav-icon,
+  .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-group-toggle .chevron {
+    color: #475569;
   }
   .portal-shell:not(.scanner-active) .side-nav .nav-item,
   .portal-shell:not(.scanner-active) .side-nav .nav-group-toggle,
@@ -2764,12 +2774,10 @@ code,
   flex-wrap: wrap;
   gap: 6px;
   margin: 0;
-  border: 1px solid rgba(255,255,255,.2);
-  border-radius: 12px;
-  background: rgba(7,15,28,.78);
-  padding: 6px;
-  box-shadow: 0 4px 14px rgba(0,0,0,.2);
-  backdrop-filter: blur(8px);
+  border: 0;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
 }
 .portal-shell .scanner-page .scan-history-toolbar > .button {
   min-height: 31px;

@@ -1618,6 +1618,7 @@ export default function App() {
   const [manualCode, setManualCode] = useState('');
   const [manualAttendanceOpen, setManualAttendanceOpen] = useState(false);
   const [manualAttendanceTarget, setManualAttendanceTarget] = useState<'participant' | 'employee'>('participant');
+  const [manualClassroomId, setManualClassroomId] = useState('');
   const [manualParticipantId, setManualParticipantId] = useState('');
   const [manualAttendanceBusy, setManualAttendanceBusy] = useState(false);
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<Set<string>>(new Set());
@@ -1686,7 +1687,6 @@ export default function App() {
   const [scannerPreferences, setScannerPreferences] = useState(initialScannerPreferences);
   const [scannerPreferencesReady, setScannerPreferencesReady] = useState(false);
   const scannerPreferencesRef = useRef(scannerPreferences);
-  const [cameraResumeDelayElapsed, setCameraResumeDelayElapsed] = useState(false);
   const [scannerPinForm, setScannerPinForm] = useState('');
   const [scannerMenuOpen, setScannerMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -1729,6 +1729,7 @@ export default function App() {
   const [attendanceEventSelection, setAttendanceEventSelection] = useState('');
   const [holidayForm, setHolidayForm] = useState({ date: '', name: '' });
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraRotation, setCameraRotation] = useState(initialScannerPreferences.cameraManualRotation);
   const [cameraControlsExpanded, setCameraControlsExpanded] = useState(false);
   const [attendanceSessionMode, setAttendanceSessionMode] = useState<
@@ -1746,7 +1747,6 @@ export default function App() {
   const cameraFrameRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
   const cameraStartGenerationRef = useRef(0);
-  const cameraResumeTimerRef = useRef<number | undefined>(undefined);
   const cameraRotationRef = useRef(initialScannerPreferences.cameraManualRotation);
   const autoCameraRotationRef = useRef(0);
   const cameraScreenAngleRef = useRef(0);
@@ -2287,13 +2287,7 @@ export default function App() {
   useEffect(() => {
     if (!session || page !== 'scanner' || !scannerPreferencesReady || scannerIdle) return;
     const screenOrientation = window.screen.orientation;
-    let resumedFromBackground = document.hidden;
     const stopCamera = () => {
-      if (cameraResumeTimerRef.current !== undefined) {
-        window.clearTimeout(cameraResumeTimerRef.current);
-        cameraResumeTimerRef.current = undefined;
-      }
-      setCameraResumeDelayElapsed(false);
       cameraStartGenerationRef.current += 1;
       controlsRef.current?.stop();
       controlsRef.current = null;
@@ -2303,20 +2297,10 @@ export default function App() {
         video.srcObject = null;
       }
       setCameraActive(false);
+      setCameraStarting(false);
     };
     const resumeCamera = () => {
       if (document.hidden) return;
-      if (resumedFromBackground) {
-        resumedFromBackground = false;
-        setCameraResumeDelayElapsed(false);
-        if (cameraResumeTimerRef.current !== undefined) {
-          window.clearTimeout(cameraResumeTimerRef.current);
-        }
-        cameraResumeTimerRef.current = window.setTimeout(() => {
-          setCameraResumeDelayElapsed(true);
-          cameraResumeTimerRef.current = undefined;
-        }, 700);
-      }
       void startCamera(scannerPreferencesRef.current);
     };
     const updateCameraRotation = () => {
@@ -3788,6 +3772,7 @@ export default function App() {
           status_sync: 'pending',
         };
         await syncManager().enqueue(scan);
+        setQueueRefreshVersion((current) => current + 1);
         await refreshPendingCount();
         const successMessage = `${matchedParticipant.full_name} hadir di event ${event.name}.`;
         showScanFeedback(successMessage, true);
@@ -3932,6 +3917,7 @@ export default function App() {
       );
       await attendanceStateStore.put(mergeDailyAttendanceState(latestState, scan));
       await stateTransaction.done;
+      setQueueRefreshVersion((current) => current + 1);
       const attendanceStatus = calculation.status === 'check_out' || calculation.status === 'pulang'
         ? 'pulang'
         : calculation.status === 'izin_keluar'
@@ -4009,6 +3995,7 @@ export default function App() {
                 mergeDailyAttendanceState(null, correctedScan),
               );
               await correctedState.done;
+              setQueueRefreshVersion((current) => current + 1);
               try {
                 await syncPending();
               } catch (reason) {
@@ -4131,6 +4118,7 @@ export default function App() {
     const video = videoRef.current;
     if (!video) return;
     const generation = ++cameraStartGenerationRef.current;
+    setCameraStarting(true);
     let controls: { stop: () => void } | null = null;
     try {
       const fastScan = preferences.scanSpeed === 'fast';
@@ -4173,11 +4161,6 @@ export default function App() {
         if (controlsRef.current === controls) controlsRef.current = null;
         return;
       }
-      if (cameraResumeTimerRef.current !== undefined) {
-        window.clearTimeout(cameraResumeTimerRef.current);
-        cameraResumeTimerRef.current = undefined;
-      }
-      setCameraResumeDelayElapsed(true);
     } catch (reason) {
       controls?.stop();
       if (controlsRef.current === controls) controlsRef.current = null;
@@ -4188,6 +4171,8 @@ export default function App() {
       }
       setCameraActive(false);
       setMessage(reason instanceof Error ? reason.message : 'Kamera tidak dapat dibuka. Periksa izin kamera.', true);
+    } finally {
+      if (cameraStartGenerationRef.current === generation) setCameraStarting(false);
     }
   }
 
@@ -6483,6 +6468,7 @@ export default function App() {
     setScannerMenuPin('');
     if (target === 'manual-attendance') {
       if (scannerAttendanceMode === 'event') setManualAttendanceTarget('participant');
+      setManualClassroomId('');
       setManualParticipantId('');
       setManualAttendanceOpen(true);
     } else if (target === 'reset-history') {
@@ -6553,6 +6539,7 @@ export default function App() {
         const saved = await handleScan(employee.qr_code, 'MANUAL_INPUT');
         if (saved) {
           setManualAttendanceOpen(false);
+          setManualClassroomId('');
           setManualParticipantId('');
           setManualAttendanceTarget('participant');
           setPage('scanner');
@@ -6562,9 +6549,11 @@ export default function App() {
       }
       return;
     }
-    const participant = participants.find((item) => String(item.id) === manualParticipantId);
+    const participant = participants.find((item) =>
+      String(item.id) === manualParticipantId && item.classroom_id === manualClassroomId,
+    );
     if (!participant) {
-      setError('Pilih peserta terlebih dahulu.');
+      setError('Pilih kelas dan nama peserta terlebih dahulu.');
       return;
     }
     setManualAttendanceBusy(true);
@@ -6573,6 +6562,7 @@ export default function App() {
       if (saved) {
         setAttendanceSessionMode('auto');
         setManualAttendanceOpen(false);
+        setManualClassroomId('');
         setManualParticipantId('');
         setManualAttendanceTarget('participant');
         setPage('scanner');
@@ -8001,8 +7991,15 @@ export default function App() {
                     </>}
                   </div>
                   {cameraActive && <div className="scan-target"><span className="scan-target-line" /></div>}
-                  {!cameraActive && !cameraResumeDelayElapsed && (
-                    <div className="scan-camera-paused">Kamera dijeda</div>
+                  {!cameraActive && (
+                    <div className="scan-camera-paused">
+                      <span aria-live="polite">{cameraStarting ? 'Membuka kamera…' : 'Kamera dijeda'}</span>
+                      <button
+                        type="button"
+                        className="scan-camera-reopen"
+                        onClick={() => void startCamera(scannerPreferencesRef.current)}
+                      >{cameraStarting ? 'Buka lebih cepat' : 'Buka kamera'}</button>
+                    </div>
                   )}
                   <div className="scan-history-actions scan-history-toolbar" aria-label="Aksi riwayat absensi">
                     {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
@@ -8043,7 +8040,7 @@ export default function App() {
                   eventOnly={scannerAttendanceMode === 'event'}
                   eventId={attendanceEventId}
                   headerless
-                  maxItems={3}
+                  showAll
                 />
               </section>
               {scanPopup && <div className="scan-feedback-layer" aria-live={scanPopup.success ? 'polite' : 'assertive'}>
@@ -8081,6 +8078,7 @@ export default function App() {
             onDownload={(options) => void downloadAttendanceExcel(options)}
             onAddAttendance={(target = 'participant') => {
               setManualAttendanceTarget(scannerAttendanceMode === 'event' ? 'participant' : target);
+              setManualClassroomId('');
               setManualParticipantId('');
               setManualAttendanceOpen(true);
             }}
@@ -9494,20 +9492,37 @@ export default function App() {
               ariaLabel="Pilih kategori absensi"
               onChange={(value) => {
                 setManualAttendanceTarget(value === 'employee' ? 'employee' : 'participant');
+                setManualClassroomId('');
                 setManualParticipantId('');
               }}
             />
           </label>
+          {manualAttendanceTarget === 'participant' && <label>Pilih kelas
+            <SearchableDropdown
+              value={manualClassroomId}
+              options={classrooms.map((classroom) => ({ value: classroom.id, label: classroom.name }))}
+              placeholder="Pilih kelas"
+              searchPlaceholder="Ketik nama kelas untuk mencari"
+              ariaLabel="Pilih kelas peserta didik"
+              onChange={(value) => {
+                setManualClassroomId(value);
+                setManualParticipantId('');
+              }}
+            />
+          </label>}
           <label>Pilih nama
             <SearchableDropdown
               value={manualParticipantId}
               options={manualAttendanceTarget === 'employee'
                 ? staffRecords
                   .map((staff) => ({ value: String(staff.id), label: formatDisplayName(staff.name) }))
-                : participants.map((participant) => ({ value: String(participant.id), label: formatDisplayName(participant.full_name) }))}
+                : participants
+                  .filter((participant) => participant.classroom_id === manualClassroomId)
+                  .map((participant) => ({ value: String(participant.id), label: formatDisplayName(participant.full_name) }))}
               placeholder={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta didik'}
-              searchPlaceholder="Pilih nama"
-              showSearch={false}
+              searchPlaceholder="Ketik nama untuk mencari"
+              disabled={manualAttendanceTarget === 'participant' && !manualClassroomId}
+              showSearch
               ariaLabel={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta didik'}
               onChange={setManualParticipantId}
             />
@@ -9515,6 +9530,7 @@ export default function App() {
           <div className="pin-modal-actions">
             <button type="button" className="button secondary" disabled={manualAttendanceBusy} onClick={() => {
               setManualAttendanceOpen(false);
+              setManualClassroomId('');
               setManualParticipantId('');
               setManualAttendanceTarget('participant');
             }}>Batal</button>
@@ -9634,9 +9650,10 @@ function RecentServerScanList({ token, schoolId, timeZone, refreshKey }: { token
   </div>;
 }
 
-function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '', headerless = false, maxItems = 8 }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string; headerless?: boolean; maxItems?: number }) {
+function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '', headerless = false, showAll = false }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string; headerless?: boolean; showAll?: boolean }) {
   const [items, setItems] = useState<QueuedScan[]>([]);
   const [participantNames, setParticipantNames] = useState<Map<string, string>>(new Map());
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let active = true;
     void database(schoolId).then(async (db) => {
@@ -9651,7 +9668,8 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
             : scan.jenis_absen !== 'custom_event') &&
           (!todayOnly || scan.attendance_date === initialDate),
         );
-        setItems(filtered.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp)).slice(0, maxItems));
+        const ordered = filtered.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp));
+        setItems(showAll ? ordered : ordered.slice(0, 8));
         setParticipantNames(new Map(participants.map((participant) => [
           String(participant.id),
           participant.full_name,
@@ -9659,8 +9677,11 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
       }
     }).catch((error: unknown) => console.error('Riwayat lokal gagal dimuat.', error));
     return () => { active = false; };
-  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId, maxItems]);
-  return <div className={`table-scroll${headerless ? ' is-headerless' : ''}`}><table aria-label={headerless ? 'Riwayat scan absensi' : undefined}>
+  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId, showAll]);
+  useEffect(() => {
+    if (headerless && scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+  }, [items, headerless]);
+  return <div ref={scrollContainerRef} className={`table-scroll${headerless ? ' is-headerless' : ''}`}><table aria-label={headerless ? 'Riwayat scan absensi' : undefined}>
     {!headerless && <thead><tr><th>Nama</th>{!compact && <th>Tanggal</th>}<th>Waktu</th><th>Status</th><th>Status server</th></tr></thead>}
     <tbody>
     {items.map((item) => <tr key={item.id_unik}>
@@ -9680,6 +9701,6 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
             : 'Masuk Kembali'}</td>
       <td><span className={`tag ${item.status_sync}`}>{item.status_sync === 'synced' ? 'Tersimpan di server' : 'Belum ke server'}</span></td>
     </tr>)}
-    {!items.length && <tr><td colSpan={compact ? 4 : 5} className="empty">{eventOnly ? 'Belum ada absensi event tersimpan di perangkat ini.' : 'Belum ada scan hari ini.'}</td></tr>}
+    {!items.length && <tr><td colSpan={compact ? 4 : 5} className="empty">{eventOnly ? 'Belum ada absensi event tersimpan di perangkat ini.' : headerless ? 'Belum ada riwayat scan.' : 'Belum ada scan hari ini.'}</td></tr>}
   </tbody></table></div>;
 }
