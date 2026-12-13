@@ -1095,8 +1095,6 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .camera-session-dropdown.searchable-dropdown-trigger:focus-visible,
 .camera-session-dropdown.searchable-dropdown-trigger.is-open { border-color: rgba(226,232,240,.45); background: rgba(255,255,255,.12); box-shadow: none; }
 .camera-session-dropdown.searchable-dropdown-trigger i { width: 6px; height: 6px; flex-basis: 6px; border-color: currentColor; }
-.camera-facing-select { min-height: 30px; max-width: 150px; border: 1px solid rgba(226,232,240,.2); border-radius: 8px; background: rgba(255,255,255,.08); padding: 0 7px; color: #f1f5f9; font-size: 10px; font-weight: 500; }
-.camera-facing-select option { background: #fff; color: #0f172a; }
 .camera-control-panel button.is-selected { border-color: rgba(45,212,191,.65); background: rgba(20,129,111,.65); color: #e6fffa; }
 .camera-rotation-mode { display: flex; gap: 3px; }
 .camera-rotation-mode button { padding: 0 7px; }
@@ -1481,7 +1479,6 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .camera-control-panel { top: 6px; left: 6px; gap: 4px; padding: 4px; }
   .camera-control-panel button { min-height: 27px; padding: 0 6px; font-size: 9px; }
   .camera-session-dropdown.searchable-dropdown-trigger { width: 100px; min-height: 27px; flex-basis: 100px; padding: 0 5px; font-size: 9px; }
-  .camera-facing-select { min-height: 27px; max-width: 132px; padding: 0 5px; font-size: 9px; }
   .scanner-wedge-form { gap: 4px; margin: 7px 1px 0; }
   .scanner-wedge-controls { gap: 6px; }
   .scanner-wedge-controls input { min-height: 34px; padding: 6px 8px; font-size: 10px; }
@@ -1500,7 +1497,6 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 }
 .scan-manual-button { min-height: 36px; border: 1px solid rgba(45,212,191,.45); background: rgba(45,212,191,.15); color: #d7fff6; padding: 0 12px; font-size: 10px; }
 .manual-attendance-modal { width: min(460px, 100%); justify-items: stretch; text-align: left; }
-.manual-attendance-modal h2, .manual-attendance-modal p { text-align: center; }
 .manual-attendance-modal label { display: grid; gap: 6px; color: #37463f; font-size: 12px; font-weight: 500; }
 .manual-attendance-modal input, .manual-attendance-modal select { width: 100%; }
 .role-list-panel { display: grid; gap: 12px; }
@@ -2759,10 +2755,21 @@ code,
   box-shadow: none;
 }
 .portal-shell .scanner-page .scan-history-toolbar {
-  align-self: stretch;
-  justify-content: flex-end;
+  position: absolute;
+  z-index: 4;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 6px;
-  margin: 4px 0 0;
+  margin: 0;
+  border: 1px solid rgba(255,255,255,.2);
+  border-radius: 12px;
+  background: rgba(7,15,28,.78);
+  padding: 6px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.2);
+  backdrop-filter: blur(8px);
 }
 .portal-shell .scanner-page .scan-history-toolbar > .button {
   min-height: 31px;
@@ -2823,9 +2830,11 @@ code,
   }
   .portal-shell .scanner-page .scan-menu-trigger { width: 32px; height: 32px; }
   .portal-shell .scanner-page .scan-history-toolbar {
-    justify-content: flex-end;
+    right: 7px;
+    bottom: 7px;
+    left: 7px;
     gap: 4px;
-    margin-top: 3px;
+    padding: 4px;
   }
   .portal-shell .scanner-page .scan-history-toolbar > .button {
     min-height: 26px;

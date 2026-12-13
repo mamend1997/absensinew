@@ -1618,7 +1618,6 @@ export default function App() {
   const [manualCode, setManualCode] = useState('');
   const [manualAttendanceOpen, setManualAttendanceOpen] = useState(false);
   const [manualAttendanceTarget, setManualAttendanceTarget] = useState<'participant' | 'employee'>('participant');
-  const [manualAttendanceQuery, setManualAttendanceQuery] = useState('');
   const [manualParticipantId, setManualParticipantId] = useState('');
   const [manualAttendanceBusy, setManualAttendanceBusy] = useState(false);
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<Set<string>>(new Set());
@@ -6483,7 +6482,7 @@ export default function App() {
     setScannerMenuOpen(false);
     setScannerMenuPin('');
     if (target === 'manual-attendance') {
-      setManualAttendanceQuery('');
+      if (scannerAttendanceMode === 'event') setManualAttendanceTarget('participant');
       setManualParticipantId('');
       setManualAttendanceOpen(true);
     } else if (target === 'reset-history') {
@@ -6554,7 +6553,6 @@ export default function App() {
         const saved = await handleScan(employee.qr_code, 'MANUAL_INPUT');
         if (saved) {
           setManualAttendanceOpen(false);
-          setManualAttendanceQuery('');
           setManualParticipantId('');
           setManualAttendanceTarget('participant');
           setPage('scanner');
@@ -6575,7 +6573,6 @@ export default function App() {
       if (saved) {
         setAttendanceSessionMode('auto');
         setManualAttendanceOpen(false);
-        setManualAttendanceQuery('');
         setManualParticipantId('');
         setManualAttendanceTarget('participant');
         setPage('scanner');
@@ -7892,28 +7889,6 @@ export default function App() {
                 <div className={`scan-welcome${lastScan ? ' scan-welcome-feedback' : ''}`} aria-live="polite"><span className="scan-welcome-track">{lastScan || settings.scan_welcome_message}</span></div>
               </header>
 
-              <div className="scan-history-actions scan-history-toolbar" aria-label="Aksi riwayat absensi">
-                {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
-                <button
-                  type="button"
-                  className={`button small attendance-mode-button ${scannerAttendanceMode === 'event' ? 'event-mode' : 'regular-mode'}`}
-                  onClick={requestAttendanceModeChange}
-                >{scannerAttendanceMode === 'event' ? 'Absensi Reguler' : 'Absensi Event'}</button>
-                <button
-                  type="button"
-                  className="button secondary small history-export-button"
-                  disabled={offlineExportBusy}
-                  onClick={() => void saveOfflineHistoryExcel()}
-                >{offlineExportBusy ? 'Menyiapkan…' : 'Simpan Excel'}</button>
-                <button
-                  type="button"
-                  className="button secondary small history-share-button"
-                  disabled={offlineExportBusy}
-                  onClick={() => void shareOfflineHistoryExcel()}
-                >Bagikan</button>
-                <button type="button" className="button danger small history-reset-button" onClick={() => requestScannerMenu('reset-history')}>Reset riwayat</button>
-              </div>
-
               <div className="scan-camera-shell">
                 <div ref={cameraFrameRef} className={`scan-camera-frame ${cameraActive ? 'camera-live' : ''}`}>
                   <video
@@ -8029,6 +8004,27 @@ export default function App() {
                   {!cameraActive && !cameraResumeDelayElapsed && (
                     <div className="scan-camera-paused">Kamera dijeda</div>
                   )}
+                  <div className="scan-history-actions scan-history-toolbar" aria-label="Aksi riwayat absensi">
+                    {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
+                    <button
+                      type="button"
+                      className={`button small attendance-mode-button ${scannerAttendanceMode === 'event' ? 'event-mode' : 'regular-mode'}`}
+                      onClick={requestAttendanceModeChange}
+                    >{scannerAttendanceMode === 'event' ? 'Absensi Reguler' : 'Absensi Event'}</button>
+                    <button
+                      type="button"
+                      className="button secondary small history-export-button"
+                      disabled={offlineExportBusy}
+                      onClick={() => void saveOfflineHistoryExcel()}
+                    >{offlineExportBusy ? 'Menyiapkan…' : 'Simpan Excel'}</button>
+                    <button
+                      type="button"
+                      className="button secondary small history-share-button"
+                      disabled={offlineExportBusy}
+                      onClick={() => void shareOfflineHistoryExcel()}
+                    >Bagikan</button>
+                    <button type="button" className="button danger small history-reset-button" onClick={() => requestScannerMenu('reset-history')}>Reset riwayat</button>
+                  </div>
                 </div>
               </div>
 
@@ -8084,8 +8080,7 @@ export default function App() {
             }}
             onDownload={(options) => void downloadAttendanceExcel(options)}
             onAddAttendance={(target = 'participant') => {
-              setManualAttendanceTarget(target);
-              setManualAttendanceQuery('');
+              setManualAttendanceTarget(scannerAttendanceMode === 'event' ? 'participant' : target);
               setManualParticipantId('');
               setManualAttendanceOpen(true);
             }}
@@ -9484,43 +9479,42 @@ export default function App() {
         </form>
       </div>}
       {manualAttendanceOpen && <div className="pin-modal-backdrop" role="presentation">
-        <section className="pin-modal manual-attendance-modal" role="dialog" aria-modal="true" aria-labelledby="manual-attendance-title">
-         <h2 id="manual-attendance-title">{manualAttendanceTarget === 'employee'
-           ? 'Pilih pegawai'
-           : scannerAttendanceMode === 'event'
-             ? 'Pilih peserta event'
-             : 'Pilih peserta'}</h2>
-         <p>{scannerAttendanceMode === 'event'
-           ? `Absensi akan dicatat pada event ${customAttendanceEvents.find((item) => item.id === attendanceEventId)?.name ?? 'yang dipilih'} dan terpisah dari absensi reguler.`
-           : 'Status Masuk atau Pulang ditentukan otomatis mengikuti catatan hari ini.'}</p>
-          <label>{manualAttendanceTarget === 'employee' ? 'Cari nama atau jabatan pegawai' : 'Cari nama, kode, atau kelas'}
-            <span className="manual-attendance-search">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
-              <input type="search" autoFocus value={manualAttendanceQuery} onChange={(event) => setManualAttendanceQuery(event.target.value)} placeholder="Cari nama, kode, atau kelas" />
-            </span>
+        <section className="pin-modal manual-attendance-modal" role="dialog" aria-modal="true" aria-label="Absensi manual">
+          <label>Pilih kategori
+            <SearchableDropdown
+              value={manualAttendanceTarget}
+              options={[
+                { value: 'participant', label: 'Peserta Didik' },
+                { value: 'employee', label: 'Pegawai' },
+              ]}
+              placeholder="Pilih kategori"
+              searchPlaceholder="Pilih kategori"
+              showSearch={false}
+              disabled={scannerAttendanceMode === 'event'}
+              ariaLabel="Pilih kategori absensi"
+              onChange={(value) => {
+                setManualAttendanceTarget(value === 'employee' ? 'employee' : 'participant');
+                setManualParticipantId('');
+              }}
+            />
           </label>
-          <label>{manualAttendanceTarget === 'employee' ? 'Pegawai' : 'Peserta'}
+          <label>Pilih nama
             <SearchableDropdown
               value={manualParticipantId}
               options={manualAttendanceTarget === 'employee'
                 ? staffRecords
-                  .filter((staff) => {
-                    const query = manualAttendanceQuery.trim().toLocaleLowerCase('id');
-                    return !query || [staff.name, staff.position, staff.phone ?? '']
-                      .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query));
-                  })
-                  .map((staff) => ({ value: String(staff.id), label: formatDisplayName(staff.name), detail: staff.position }))
-                : participants.map((participant) => ({ value: String(participant.id), label: formatDisplayName(participant.full_name), detail: participant.classroom_name }))}
-              placeholder={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta'}
-              searchPlaceholder={manualAttendanceTarget === 'employee' ? 'Cari nama pegawai' : 'Cari nama peserta'}
-              ariaLabel={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta'}
+                  .map((staff) => ({ value: String(staff.id), label: formatDisplayName(staff.name) }))
+                : participants.map((participant) => ({ value: String(participant.id), label: formatDisplayName(participant.full_name) }))}
+              placeholder={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta didik'}
+              searchPlaceholder="Pilih nama"
+              showSearch={false}
+              ariaLabel={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta didik'}
               onChange={setManualParticipantId}
             />
           </label>
           <div className="pin-modal-actions">
             <button type="button" className="button secondary" disabled={manualAttendanceBusy} onClick={() => {
               setManualAttendanceOpen(false);
-              setManualAttendanceQuery('');
               setManualParticipantId('');
               setManualAttendanceTarget('participant');
             }}>Batal</button>
