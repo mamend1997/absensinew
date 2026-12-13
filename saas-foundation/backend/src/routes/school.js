@@ -3575,8 +3575,8 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
             a.participant_name_snapshot AS participant_name,
             a.classroom_name_snapshot AS classroom_name, a.attendance_date, a.event_type,
             a.client_timestamp_utc, a.attendance_status, a.late_minutes, a.scan_method,
-            COALESCE(a.scheduled_check_out, o.check_out_start,
-              w.check_out_start, s.check_out_start) AS scheduled_check_out,
+            COALESCE(o.check_out_start, w.check_out_start,
+              s.check_out_start, a.scheduled_check_out) AS scheduled_check_out,
             s.timezone
        FROM attendance_logs a JOIN participants p
          ON p.id = a.participant_id AND p.sekolah_id = a.sekolah_id
