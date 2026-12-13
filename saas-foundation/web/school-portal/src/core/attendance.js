@@ -11,9 +11,10 @@ function parseTime(value, fieldName) {
 
 /**
  * @param {{attendance_status?: string | null, check_out_at?: string | null,
- *   checkout_diff_minutes?: number | null}} row
+ *   check_out_event_type?: string | null, checkout_diff_minutes?: number | null}} row
  */
 export function isEarlyCheckout(row) {
+  if (row.check_out_event_type === 'permission_check_out') return false;
   const status = String(row.attendance_status ?? '')
     .toLocaleLowerCase('id')
     .replace(/\s+/g, '_');

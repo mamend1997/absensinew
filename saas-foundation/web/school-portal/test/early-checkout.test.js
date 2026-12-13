@@ -18,6 +18,15 @@ test('a checkout before schedule is marked as early', () => {
   }), true);
 });
 
+test('permission checkout is not marked as early, even when it is before schedule', () => {
+  assert.equal(isEarlyCheckout({
+    attendance_status: 'pulang_cepat',
+    check_out_event_type: 'permission_check_out',
+    check_out_at: '2026-12-11T07:00:00.000Z',
+    checkout_diff_minutes: -15,
+  }), false);
+});
+
 test('an explicit early-checkout status is preserved', () => {
   assert.equal(isEarlyCheckout({ attendance_status: 'pulang_cepat' }), true);
 });
