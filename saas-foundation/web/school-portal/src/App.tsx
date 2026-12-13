@@ -7892,6 +7892,28 @@ export default function App() {
                 <div className={`scan-welcome${lastScan ? ' scan-welcome-feedback' : ''}`} aria-live="polite"><span className="scan-welcome-track">{lastScan || settings.scan_welcome_message}</span></div>
               </header>
 
+              <div className="scan-history-actions scan-history-toolbar" aria-label="Aksi riwayat absensi">
+                {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
+                <button
+                  type="button"
+                  className={`button small attendance-mode-button ${scannerAttendanceMode === 'event' ? 'event-mode' : 'regular-mode'}`}
+                  onClick={requestAttendanceModeChange}
+                >{scannerAttendanceMode === 'event' ? 'Absensi Reguler' : 'Absensi Event'}</button>
+                <button
+                  type="button"
+                  className="button secondary small history-export-button"
+                  disabled={offlineExportBusy}
+                  onClick={() => void saveOfflineHistoryExcel()}
+                >{offlineExportBusy ? 'Menyiapkan…' : 'Simpan Excel'}</button>
+                <button
+                  type="button"
+                  className="button secondary small history-share-button"
+                  disabled={offlineExportBusy}
+                  onClick={() => void shareOfflineHistoryExcel()}
+                >Bagikan</button>
+                <button type="button" className="button danger small history-reset-button" onClick={() => requestScannerMenu('reset-history')}>Reset riwayat</button>
+              </div>
+
               <div className="scan-camera-shell">
                 <div ref={cameraFrameRef} className={`scan-camera-frame ${cameraActive ? 'camera-live' : ''}`}>
                   <video
@@ -7943,18 +7965,22 @@ export default function App() {
                       )}
                     />}
                     {cameraControlsExpanded && <>
-                      <select
-                        className="camera-facing-select"
-                        aria-label="Pilih kamera depan atau belakang"
+                      <SearchableDropdown
+                        className="camera-session-dropdown camera-facing-dropdown"
+                        ariaLabel="Pilih kamera depan atau belakang"
                         value={scannerPreferences.cameraFacing}
-                        onChange={(event) => void updateScannerPreferences({
+                        options={[
+                          { value: 'environment', label: 'Kamera Belakang' },
+                          { value: 'user', label: 'Kamera Depan' },
+                        ]}
+                        placeholder="Pilih kamera"
+                        searchPlaceholder="Cari kamera"
+                        showSearch={false}
+                        onChange={(value) => void updateScannerPreferences({
                           ...scannerPreferencesRef.current,
-                          cameraFacing: event.target.value === 'user' ? 'user' : 'environment',
+                          cameraFacing: value === 'user' ? 'user' : 'environment',
                         })}
-                      >
-                        <option value="environment">Kamera Belakang</option>
-                        <option value="user">Kamera Depan</option>
-                      </select>
+                      />
                       <div className="camera-rotation-mode" role="group" aria-label="Mode rotasi kamera">
                         <button
                           type="button"
@@ -8015,35 +8041,13 @@ export default function App() {
               </form>}
 
               <section className="scan-history-card">
-                <div className="scan-history-heading">
-                  <div><h2>Riwayat absen</h2></div>
-                  <div className="scan-history-actions">
-                    {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
-                    <button
-                      type="button"
-                      className={`button small attendance-mode-button ${scannerAttendanceMode === 'event' ? 'event-mode' : 'regular-mode'}`}
-                      onClick={requestAttendanceModeChange}
-                    >{scannerAttendanceMode === 'event' ? 'Absensi Reguler' : 'Absensi Event'}</button>
-                    <button
-                      type="button"
-                      className="button secondary small history-export-button"
-                      disabled={offlineExportBusy}
-                      onClick={() => void saveOfflineHistoryExcel()}
-                    >{offlineExportBusy ? 'Menyiapkan…' : 'Simpan Excel'}</button>
-                    <button
-                      type="button"
-                      className="button secondary small history-share-button"
-                      disabled={offlineExportBusy}
-                      onClick={() => void shareOfflineHistoryExcel()}
-                    >Bagikan</button>
-                    <button type="button" className="button secondary small history-reset-button" onClick={() => requestScannerMenu('reset-history')}>Reset riwayat</button>
-                  </div>
-                </div>
                 <LocalQueueList
                   schoolId={session.school.id}
                   refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
                   eventOnly={scannerAttendanceMode === 'event'}
                   eventId={attendanceEventId}
+                  headerless
+                  maxItems={3}
                 />
               </section>
               {scanPopup && <div className="scan-feedback-layer" aria-live={scanPopup.success ? 'polite' : 'assertive'}>
@@ -9636,7 +9640,7 @@ function RecentServerScanList({ token, schoolId, timeZone, refreshKey }: { token
   </div>;
 }
 
-function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '' }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string }) {
+function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '', headerless = false, maxItems = 8 }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string; headerless?: boolean; maxItems?: number }) {
   const [items, setItems] = useState<QueuedScan[]>([]);
   const [participantNames, setParticipantNames] = useState<Map<string, string>>(new Map());
   useEffect(() => {
@@ -9653,7 +9657,7 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
             : scan.jenis_absen !== 'custom_event') &&
           (!todayOnly || scan.attendance_date === initialDate),
         );
-        setItems(filtered.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp)).slice(0, 8));
+        setItems(filtered.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp)).slice(0, maxItems));
         setParticipantNames(new Map(participants.map((participant) => [
           String(participant.id),
           participant.full_name,
@@ -9661,8 +9665,10 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
       }
     }).catch((error: unknown) => console.error('Riwayat lokal gagal dimuat.', error));
     return () => { active = false; };
-  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId]);
-  return <div className="table-scroll"><table><thead><tr><th>Nama</th>{!compact && <th>Tanggal</th>}<th>Waktu</th><th>Status</th><th>Status server</th></tr></thead><tbody>
+  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId, maxItems]);
+  return <div className={`table-scroll${headerless ? ' is-headerless' : ''}`}><table aria-label={headerless ? 'Riwayat scan absensi' : undefined}>
+    {!headerless && <thead><tr><th>Nama</th>{!compact && <th>Tanggal</th>}<th>Waktu</th><th>Status</th><th>Status server</th></tr></thead>}
+    <tbody>
     {items.map((item) => <tr key={item.id_unik}>
       <td>{formatDisplayName(item.participant_name ?? participantNames.get(item.id_peserta) ?? 'Nama tidak tersedia')}</td>
       {!compact && <td>{formatAttendanceDate(item.attendance_date)}</td>}

@@ -2743,6 +2743,122 @@ code,
   }
 }
 
+.portal-shell .scanner-page .scan-header-top { gap: 6px; }
+.portal-shell .scanner-page .scan-brand { min-width: 0; flex: 1 1 auto; gap: 7px; }
+.portal-shell .scanner-page .scan-header-actions { flex-shrink: 0; gap: 5px; }
+.portal-shell .scanner-page .scan-manual-button {
+  min-height: 32px;
+  padding: 0 7px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.portal-shell .scanner-page .scan-brand .brand-mark.has-logo {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.portal-shell .scanner-page .scan-history-toolbar {
+  align-self: stretch;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+.portal-shell .scanner-page .scan-history-toolbar > .button {
+  min-height: 31px;
+  padding: 0 9px;
+  font-size: 10px;
+}
+.scanner-page[data-school-theme] .scan-history-toolbar .history-reset-button {
+  border-color: #fecaca;
+  background: #fff1f2;
+  color: #b91c1c;
+}
+.scanner-page[data-school-theme] .scan-history-toolbar .history-reset-button:hover:not(:disabled) {
+  border-color: #fca5a5;
+  background: #fee2e2;
+  color: #991b1b;
+}
+.portal-shell .scanner-page .scan-history-card {
+  height: 184px;
+  min-height: 184px;
+  flex: 0 0 184px;
+  margin-top: 0;
+  padding: 8px;
+}
+.portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless {
+  height: 166px;
+}
+.portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+@media (max-width: 650px) {
+  .portal-shell .scanner-page .scan-date-time {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+    white-space: nowrap;
+  }
+  .portal-shell .scanner-page .scan-date {
+    overflow: hidden;
+    font-size: 8px;
+    text-overflow: clip;
+    white-space: nowrap;
+  }
+  .portal-shell .scanner-page .scan-clock { font-size: 10px; }
+  .portal-shell .scanner-page .scan-header-actions { gap: 3px; }
+  .portal-shell .scanner-page .connection-chip {
+    min-height: 29px;
+    gap: 5px;
+    padding: 0 5px;
+    font-size: 8px;
+  }
+  .portal-shell .scanner-page .scan-manual-button {
+    min-height: 29px;
+    max-width: 108px;
+    padding: 0 6px;
+    font-size: 8px;
+  }
+  .portal-shell .scanner-page .scan-menu-trigger { width: 32px; height: 32px; }
+  .portal-shell .scanner-page .scan-history-toolbar {
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 3px;
+  }
+  .portal-shell .scanner-page .scan-history-toolbar > .button {
+    min-height: 26px;
+    padding: 0 5px;
+    font-size: 8.5px;
+  }
+  .portal-shell .scanner-page .scan-history-card {
+    height: 174px;
+    min-height: 174px;
+    flex-basis: 174px;
+    padding: 7px;
+  }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless {
+    height: 158px;
+  }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless td {
+    overflow-wrap: anywhere;
+    padding: 4px 3px;
+    font-size: 8px;
+    line-height: 1.25;
+    vertical-align: middle;
+  }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless td:nth-child(1) { width: 29%; }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless td:nth-child(2) { width: 21%; }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless td:nth-child(3) { width: 13%; }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless td:nth-child(4) { width: 16%; }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless td:nth-child(5) { width: 21%; }
+  .portal-shell .scanner-page .scan-history-card .table-scroll.is-headerless .tag {
+    padding: 2px 3px;
+    font-size: 7px;
+  }
+}
+
 @media print {
   .portal-shell.initial-entry .side-nav,
   .portal-shell.initial-entry .topbar {
