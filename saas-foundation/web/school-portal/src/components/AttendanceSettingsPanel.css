@@ -382,6 +382,36 @@
 .custom-event-actions .button { width: 36px; min-height: 36px; padding: 0; }
 .custom-event-actions svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .custom-event-empty { border: 1px dashed #ccd5e4; border-radius: 14px; padding: 28px; color: #68758a; text-align: center; }
+.custom-event-statistics-modal { width: min(1440px, 100%); grid-template-rows: auto minmax(0, 1fr) auto; }
+.custom-event-statistics-content { display: grid; min-height: 0; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 14px; overflow: hidden; padding: 16px; }
+.custom-event-statistics-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, .75fr); align-items: end; gap: 12px; }
+.custom-event-statistics-filters > label { display: grid; min-width: 0; gap: 6px; color: #51617b; font-size: 12px; }
+.custom-event-statistics-filters .attendance-search { min-height: 42px; }
+.custom-event-statistics-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.custom-event-statistics-summary article { display: grid; min-width: 0; gap: 6px; border: 1px solid #e1e7f2; border-radius: 12px; background: #fff; padding: 12px 14px; }
+.custom-event-statistics-summary article span { color: #68758a; font-size: 11px; }
+.custom-event-statistics-summary article strong { color: #1a2945; font-size: 22px; line-height: 1.15; }
+.custom-event-statistics-table-wrap { min-height: 0; overflow: auto; border: 1px solid #e1e7f2; border-radius: 12px; background: #fff; }
+.custom-event-statistics-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; color: #263652; font-size: 12px; }
+.custom-event-statistics-table th,
+.custom-event-statistics-table td { min-width: 72px; border-bottom: 1px solid #edf0f5; padding: 9px 10px; text-align: center; white-space: nowrap; }
+.custom-event-statistics-table thead th { position: sticky; z-index: 1; top: 0; background: #f7f9fc; color: #52617a; font-size: 11px; font-weight: 600; }
+.custom-event-statistics-table th:first-child { min-width: 190px; text-align: left; }
+.custom-event-statistics-table tbody th { background: #fff; font-weight: 500; }
+.custom-event-statistics-table tbody th > span,
+.custom-event-statistics-table tbody th > small { display: block; }
+.custom-event-statistics-table tbody th > small { margin-top: 3px; color: #7a8799; font-size: 10px; }
+.custom-event-statistics-table tbody tr:last-child > * { border-bottom: 0; }
+.custom-event-statistics-status-cell { min-width: 50px !important; }
+.event-matrix-status { display: inline-grid; width: 26px; height: 26px; place-items: center; border: 1px solid #e5eaf2; border-radius: 8px; background: #f5f7fb; color: #8792a3; font-size: 11px; font-weight: 600; }
+.event-matrix-status.is-present { border-color: #b7e5ce; background: #e9f8ef; color: #198754; }
+.event-matrix-status.is-absent { border-color: #e5eaf2; background: #f5f7fb; color: #8792a3; }
+.custom-event-attendance-total { color: #1a2945; font-weight: 600; }
+.custom-event-statistics-empty { padding: 28px !important; color: #68758a; text-align: center !important; }
+.custom-event-statistics-message,
+.custom-event-statistics-error { align-self: center; justify-self: center; margin: 0; }
+.custom-event-statistics-message { color: #68758a; font-size: 13px; }
+.custom-event-statistics-content > .table-pagination { margin: 0; }
 .custom-event-date-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .custom-event-target-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 8px; }
 .custom-event-target-grid label { display: flex; min-height: 0; align-items: center; gap: 8px; border: 1px solid #dfe5ef; border-radius: 9px; padding: 5px 9px; cursor: pointer; line-height: 1.2; }
@@ -431,4 +461,11 @@
   .custom-event-date-grid,
   .custom-event-target-grid,
   .custom-event-option-list { grid-template-columns: 1fr; }
+  .custom-event-statistics-modal { height: calc(100dvh - 16px); max-height: calc(100dvh - 16px); }
+  .custom-event-statistics-content { gap: 10px; padding: 10px; }
+  .custom-event-statistics-filters,
+  .custom-event-statistics-summary { grid-template-columns: 1fr 1fr; }
+  .custom-event-statistics-summary article { padding: 10px; }
+  .custom-event-statistics-summary article strong { font-size: 19px; }
+  .custom-event-statistics-table th:first-child { min-width: 150px; }
 }

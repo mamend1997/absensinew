@@ -3582,6 +3582,36 @@ router.get('/attendance/recent', requireSchoolUser, requirePermission('attendanc
   res.json({ attendance: rows });
 }));
 
+router.get('/attendance/custom-events/report', requireSchoolUser,
+  requirePermission('attendance.view'), asyncRoute(async (req, res) => {
+    const eventId = String(req.query.event_id ?? '');
+    const from = req.query.from;
+    const to = req.query.to;
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(eventId)) {
+      throw fail(400, 'ID event tidak valid.', 'VALIDATION_ERROR');
+    }
+    if (!validDate(from) || !validDate(to) || from > to ||
+        (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 > 366) {
+      throw fail(400, 'Gunakan from/to YYYY-MM-DD dengan rentang maksimal 367 hari.', 'VALIDATION_ERROR');
+    }
+    const scope = classroomScope(req.schoolUser, 'p');
+    const [rows] = await pool.execute(
+      `SELECT CAST(a.participant_id AS CHAR) AS participant_id,
+              a.participant_code_snapshot AS participant_code,
+              a.participant_name_snapshot AS participant_name,
+              a.classroom_name_snapshot AS classroom_name,
+              a.attendance_date, a.client_timestamp_utc, a.scan_method
+         FROM custom_event_attendance a
+         JOIN participants p
+           ON p.id = a.participant_id AND p.sekolah_id = a.sekolah_id
+        WHERE a.sekolah_id = ? AND a.event_id = ?
+          AND a.attendance_date BETWEEN ? AND ?${scope.sql}
+        ORDER BY a.attendance_date DESC, a.client_timestamp_utc DESC, a.id DESC`,
+      [req.schoolUser.sekolah_id, eventId, from, to, ...scope.params],
+    );
+    res.json({ event_id: eventId, from, to, attendance: rows });
+  }));
+
 router.get('/attendance/report', requireSchoolUser, requirePermission('attendance.view'), asyncRoute(async (req, res) => {
   const from = req.query.from;
   const to = req.query.to;

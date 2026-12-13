@@ -31,7 +31,10 @@ import { getDefaultPage, getPageFromLocation, getPathForPage, isMobileEnvironmen
 import ActivityLogPanel from './components/ActivityLogPanel';
 import AttendanceSettingsPanel from './components/AttendanceSettingsPanel';
 import ClockTimePicker from './components/ClockTimePicker';
-import CustomSchedulePanel from './components/CustomSchedulePanel';
+import CustomSchedulePanel, {
+  type CustomEventAttendanceRow,
+  type CustomScheduleParticipant,
+} from './components/CustomSchedulePanel';
 import DatePicker from './components/DatePicker';
 import PhoneDisplay from './components/PhoneDisplay';
 import ProfilePhotoInput from './components/ProfilePhotoInput';
@@ -4306,6 +4309,24 @@ export default function App() {
     }
   }, [reportClassroom, reportRangeFrom, reportRangeTo, reportView, session?.token]);
 
+  const loadCustomEventAttendance = useCallback(async (
+    eventId: string,
+    from: string,
+    to: string,
+  ): Promise<CustomEventAttendanceRow[]> => {
+    if (!session?.token) throw new Error('Sesi sekolah tidak tersedia untuk memuat statistik event.');
+    const query = new URLSearchParams({ event_id: eventId, from, to });
+    const result = await request<unknown>(
+      `/school/attendance/custom-events/report?${query}`,
+      session.token,
+    );
+    return unwrapArray<CustomEventAttendanceRow>(result, 'attendance').map((row) => ({
+      ...row,
+      participant_id: String(row.participant_id),
+      attendance_date: String(row.attendance_date).slice(0, 10),
+    }));
+  }, [session?.token]);
+
   useEffect(() => {
     if (!session || page !== 'dashboard' ||
         !hasPermission(session.user.permissions, 'attendance.view')) return;
@@ -8494,9 +8515,23 @@ export default function App() {
               {page === 'settings-custom-schedule' && <CustomSchedulePanel
                 schoolId={String(session.school.id)}
                 classes={classrooms.map((item) => ({ id: item.id, name: item.name, detail: item.unit_name || '' }))}
-                extracurriculars={extracurriculars.map((item) => ({ id: item.id, name: item.name, detail: item.description }))}
+                extracurriculars={extracurriculars.map((item) => ({
+                  id: item.id,
+                  name: item.name,
+                  detail: item.description,
+                  member_ids: item.member_ids ?? [],
+                }))}
+                participants={participants.map((participant): CustomScheduleParticipant => ({
+                  id: participant.id,
+                  full_name: participant.full_name,
+                  participant_code: participant.participant_code,
+                  classroom_id: participant.classroom_id,
+                  classroom_name: participant.classroom_name,
+                  is_active: participant.is_active,
+                }))}
+                timeZone={settings.timezone || session.school.timezone || 'Asia/Jakarta'}
+                loadEventAttendance={loadCustomEventAttendance}
                 onBack={() => setPage('settings-attendance')}
-                onNotice={setNotice}
                 requestConfirmation={requestConfirmation}
               />}
               {page === 'settings-schedule' && <div className="heading-actions"><button type="button" className="button secondary" onClick={() => setPage('settings-attendance')}>Kembali ke Pengaturan Absensi</button></div>}
