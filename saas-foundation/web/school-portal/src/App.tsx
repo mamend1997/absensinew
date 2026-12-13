@@ -7767,12 +7767,19 @@ export default function App() {
 
               <article className="panel dashboard-recent-card">
                 <div className="section-title"><div><h2>Scan Terbaru Hari Ini</h2></div></div>
-                <LocalQueueList
-                  schoolId={session.school.id}
-                  refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
-                  todayOnly
-                  compact
-                />
+                {can('attendance.view')
+                  ? <RecentServerScanList
+                    token={session.token}
+                    schoolId={session.school.id}
+                    timeZone={settings.timezone}
+                    refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
+                  />
+                  : <LocalQueueList
+                    schoolId={session.school.id}
+                    refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
+                    todayOnly
+                    compact
+                  />}
               </article>
             </section>
           )}
@@ -9500,6 +9507,109 @@ export default function App() {
 function formatAttendanceDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return match ? `${match[3]}/${match[2]}/${match[1]}` : '—';
+}
+
+interface RecentAttendanceScan {
+  id_unik: string;
+  participant_id: string;
+  participant_name: string;
+  attendance_date: string;
+  event_type: string;
+  client_timestamp: string;
+  person_type: 'participant' | 'employee';
+  status_sync: 'pending' | 'synced';
+}
+
+interface ServerRecentAttendanceScan extends Omit<RecentAttendanceScan, 'client_timestamp' | 'status_sync'> {
+  client_timestamp_utc: string;
+}
+
+function RecentServerScanList({ token, schoolId, timeZone, refreshKey }: { token: string; schoolId: string | number; timeZone: string; refreshKey: string }) {
+  const [items, setItems] = useState<RecentAttendanceScan[]>([]);
+  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
+  const [pendingScans, setPendingScans] = useState<RecentAttendanceScan[]>([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const attendanceDate = schoolDateAt(new Date(), timeZone || 'Asia/Jakarta');
+    void database(schoolId).then((db) => db.getAll('queue')).then((scans) => {
+      if (!active) return;
+      setPendingScans(scans
+        .filter((scan) => scan.status_sync === 'pending' &&
+          scan.jenis_absen !== 'custom_event' &&
+          scan.attendance_date === attendanceDate)
+        .map((scan) => ({
+          id_unik: scan.id_unik,
+          participant_id: String(scan.id_peserta),
+          participant_name: scan.participant_name ?? 'Nama tidak tersedia',
+          attendance_date: scan.attendance_date,
+          event_type: scan.jenis_absen,
+          client_timestamp: scan.client_timestamp,
+          person_type: scan.person_type ?? 'participant',
+          status_sync: 'pending',
+        })));
+      setLocalError('');
+    }).catch((reason: unknown) => {
+      if (active) setLocalError(reason instanceof Error ? reason.message : 'Antrean lokal gagal dimuat.');
+    });
+    const load = () => {
+      void request<{ attendance: ServerRecentAttendanceScan[] }>('/school/attendance/recent', token, {
+        signal: controller.signal,
+      }).then((result) => {
+        if (!active) return;
+        setItems(result.attendance.map((scan) => ({
+          ...scan,
+          client_timestamp: scan.client_timestamp_utc,
+          status_sync: 'synced',
+        })));
+        setError('');
+        setLoading(false);
+      }).catch((reason: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        setError(reason instanceof Error ? reason.message : 'Scan terbaru gagal dimuat.');
+        setLoading(false);
+      });
+    };
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [token, schoolId, timeZone, refreshKey]);
+
+  const eventLabel = (eventType: string) => {
+    if (eventType === 'check_in') return 'Masuk';
+    if (eventType === 'check_out') return 'Pulang';
+    if (eventType === 'permission_check_out') return 'Izin Pulang';
+    if (eventType === 'permission_out') return 'Izin Keluar';
+    return 'Masuk Kembali';
+  };
+  const visibleItems = Array.from(new Map(
+    [...pendingScans, ...items]
+      .map((item) => [item.id_unik, item] as const),
+  ).values())
+    .sort((left, right) => new Date(right.client_timestamp).getTime() - new Date(left.client_timestamp).getTime())
+    .slice(0, 8);
+  const warning = [error, localError].filter(Boolean).join(' · ');
+
+  return <div className="table-scroll">
+    {warning && visibleItems.length > 0 && <p role="alert">{warning}</p>}
+    <table><thead><tr><th>Nama</th><th>Waktu</th><th>Status</th><th>Status server</th></tr></thead><tbody>
+      {visibleItems.map((item) => <tr key={`${item.person_type}-${item.id_unik}`}>
+        <td>{formatDisplayName(item.participant_name)}</td>
+        <td>{toLocalTime(item.client_timestamp)}</td>
+        <td>{eventLabel(item.event_type)}</td>
+        <td><span className={`tag ${item.status_sync}`}>{item.status_sync === 'synced' ? 'Tersimpan di server' : 'Belum ke server'}</span></td>
+      </tr>)}
+      {!visibleItems.length && <tr><td colSpan={4} className="empty">
+        {warning || (loading ? 'Memuat scan terbaru…' : 'Belum ada scan hari ini.')}
+      </td></tr>}
+    </tbody></table>
+  </div>;
 }
 
 function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '' }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string }) {

@@ -33,6 +33,10 @@ function localDateTimeParts(timestamp, timeZone) {
   };
 }
 
+export function schoolDateAt(timestamp, timeZone) {
+  return localDateTimeParts(timestamp, timeZone).date;
+}
+
 function isWorkingDay(value, fallback) {
   if (value == null) return fallback;
   if (typeof value === 'boolean') return value;

@@ -7,7 +7,7 @@ import {
 import {
   createProviderPayment, getDuitkuPaymentMethods,
 } from '../core/billing.js';
-import { calculateAttendance } from '../core/attendance.js';
+import { calculateAttendance, schoolDateAt } from '../core/attendance.js';
 import { inTransaction, pool } from '../db.js';
 import {
   asyncRoute, fail, parseJson, requireFields,
@@ -3530,6 +3530,57 @@ router.post('/attendance/custom-events/sync-batch/session', requireSchoolUser,
   requirePermission('scanner.use'), syncCustomEventAttendanceBatch);
 router.post('/attendance/permissions/sync-batch/session', requireSchoolUser,
   requirePermission('scanner.use'), syncPermissionBatch);
+
+router.get('/attendance/recent', requireSchoolUser, requirePermission('attendance.view'), asyncRoute(async (req, res) => {
+  const schoolId = req.schoolUser.sekolah_id;
+  const [[settings]] = await pool.execute(
+    'SELECT timezone FROM operational_settings WHERE sekolah_id = ?',
+    [schoolId],
+  );
+  const attendanceDate = schoolDateAt(new Date(), settings?.timezone ?? 'Asia/Jakarta');
+  const scope = classroomScope(req.schoolUser, 'p');
+  const [rows] = await pool.execute(
+    `SELECT id_unik, participant_id, participant_name, attendance_date,
+            event_type, client_timestamp_utc, person_type
+       FROM (
+         SELECT a.id_unik, CAST(a.participant_id AS CHAR) AS participant_id,
+                a.participant_name_snapshot AS participant_name, a.attendance_date,
+                a.event_type, a.client_timestamp_utc, 'participant' AS person_type
+           FROM attendance_logs a JOIN participants p
+             ON p.id = a.participant_id AND p.sekolah_id = a.sekolah_id
+          WHERE a.sekolah_id = ? AND a.attendance_date = ?
+            AND a.event_type IN ('check_in', 'check_out', 'permission_check_out',
+              'permission_out', 'permission_in')${scope.sql}
+         UNION ALL
+         SELECT a.id_unik, CAST(a.employee_id AS CHAR) AS participant_id,
+                a.employee_name_snapshot AS participant_name, a.attendance_date,
+                a.event_type, a.client_timestamp_utc, 'employee' AS person_type
+           FROM employee_attendance_records a
+          WHERE a.sekolah_id = ? AND a.attendance_date = ?
+            AND a.event_type IN ('check_in', 'check_out', 'permission_check_out',
+              'permission_out', 'permission_in')
+         UNION ALL
+         SELECT a.id_unik, CAST(a.user_id AS CHAR) AS participant_id,
+                a.employee_name_snapshot AS participant_name, a.attendance_date,
+                a.event_type, a.client_timestamp_utc, 'employee' AS person_type
+           FROM employee_attendance_logs a
+           JOIN users u ON u.id = a.user_id AND u.sekolah_id = a.sekolah_id
+           JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+          WHERE a.sekolah_id = ? AND a.attendance_date = ?
+            AND r.role_key <> 'admin-sekolah'
+            AND a.event_type IN ('check_in', 'check_out', 'permission_check_out',
+              'permission_out', 'permission_in')
+       ) recent_scans
+      ORDER BY client_timestamp_utc DESC, id_unik DESC
+      LIMIT 8`,
+    [
+      schoolId, attendanceDate, ...scope.params,
+      schoolId, attendanceDate,
+      schoolId, attendanceDate,
+    ],
+  );
+  res.json({ attendance: rows });
+}));
 
 router.get('/attendance/report', requireSchoolUser, requirePermission('attendance.view'), asyncRoute(async (req, res) => {
   const from = req.query.from;

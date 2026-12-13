@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calculateAttendance, createQueuedScan } from '../src/core/attendance.js';
+import { calculateAttendance, createQueuedScan, schoolDateAt } from '../src/core/attendance.js';
 import {
   aggregateAttendanceReport,
   aggregatePermissionAttendanceReport,
@@ -105,6 +105,10 @@ const settings = {
   lateness_tolerance_minutes: 5,
   check_out_start: '15:00:00',
 };
+
+test('school date uses the configured timezone across a UTC date boundary', () => {
+  assert.equal(schoolDateAt(new Date('2025-01-01T18:00:00.000Z'), 'Asia/Jakarta'), '2025-01-02');
+});
 
 test('attendance calculation uses tenant timezone and tolerance', () => {
   const onTime = calculateAttendance({
