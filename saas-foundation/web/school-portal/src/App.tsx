@@ -32,6 +32,7 @@ import ActivityLogPanel from './components/ActivityLogPanel';
 import AttendanceSettingsPanel from './components/AttendanceSettingsPanel';
 import ClockTimePicker from './components/ClockTimePicker';
 import CustomSchedulePanel from './components/CustomSchedulePanel';
+import DatePicker from './components/DatePicker';
 import PhoneDisplay from './components/PhoneDisplay';
 import ProfilePhotoInput from './components/ProfilePhotoInput';
 import SearchableDropdown from './components/SearchableDropdown';
@@ -7551,23 +7552,24 @@ export default function App() {
               <h2>Pilih paket</h2>
               <div className="form-grid">
                 <label>Paket
-                  <select value={billingPlan} onChange={(event) => setBillingPlan(event.target.value as 'monthly' | 'lifetime')}>
-                    <option value="monthly">Bulanan · {rupiah(billingData.prices.monthly)}</option>
-                    <option value="lifetime">Lifetime · {rupiah(billingData.prices.lifetime)}</option>
-                  </select>
+                  <SearchableDropdown value={billingPlan} options={[
+                    { value: 'monthly', label: `Bulanan · ${rupiah(billingData.prices.monthly)}` },
+                    { value: 'lifetime', label: `Lifetime · ${rupiah(billingData.prices.lifetime)}` },
+                  ]} placeholder="Pilih paket" searchPlaceholder="Cari paket" showSearch={false} ariaLabel="Pilih paket" onChange={(value) => setBillingPlan(value as 'monthly' | 'lifetime')} />
                 </label>
                 <label>Payment gateway
-                  <select value={billingProvider} onChange={(event) => setBillingProvider(event.target.value as 'xendit' | 'duitku' | 'kasera')}>
-                    {billingData.providers.xendit && <option value="xendit">Xendit</option>}
-                    {billingData.providers.duitku && <option value="duitku">Duitku</option>}
-                    {billingData.providers.kasera && <option value="kasera">Kasera</option>}
-                  </select>
+                  <SearchableDropdown value={billingProvider} options={[
+                    ...(billingData.providers.xendit ? [{ value: 'xendit', label: 'Xendit' }] : []),
+                    ...(billingData.providers.duitku ? [{ value: 'duitku', label: 'Duitku' }] : []),
+                    ...(billingData.providers.kasera ? [{ value: 'kasera', label: 'Kasera' }] : []),
+                  ]} placeholder="Pilih payment gateway" searchPlaceholder="Cari gateway" showSearch={false} ariaLabel="Pilih payment gateway" onChange={(value) => setBillingProvider(value as 'xendit' | 'duitku' | 'kasera')} />
                 </label>
                 <label>Email bukti pembayaran<input type="email" autoComplete="email" required maxLength={255} value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} /></label>
                 {billingProvider === 'duitku' && <label>Metode pembayaran
-                  <select required value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
-                    {paymentMethods.map((method) => <option key={method.code} value={method.code}>{method.name}{method.fee ? ` · biaya ${rupiah(method.fee)}` : ''}</option>)}
-                  </select>
+                  <SearchableDropdown required value={paymentMethod} options={paymentMethods.map((method) => ({
+                    value: method.code,
+                    label: `${method.name}${method.fee ? ` · biaya ${rupiah(method.fee)}` : ''}`,
+                  }))} placeholder="Pilih metode pembayaran" searchPlaceholder="Cari metode pembayaran" ariaLabel="Pilih metode pembayaran" onChange={setPaymentMethod} />
                 </label>}
                 <div className="billing-total"><span>Total</span><strong>{rupiah(billingPlan === 'lifetime' ? billingData.prices.lifetime : billingData.prices.monthly)}</strong></div>
                 <button className="button primary" disabled={billingBusy || (!billingData.providers.xendit && !billingData.providers.duitku && !billingData.providers.kasera) || (billingProvider === 'duitku' && !paymentMethod)}>
@@ -7641,7 +7643,7 @@ export default function App() {
                         <strong>{entry.action}</strong>
                         <span>{entry.target}</span>
                         {entry.note && <small>{entry.note}</small>}
-                        <time dateTime={entry.timestamp} title={new Date(entry.timestamp).toLocaleString('id-ID')}>
+                        <time dateTime={entry.timestamp} data-tooltip={new Date(entry.timestamp).toLocaleString('id-ID')}>
                           {notificationRelativeTime(entry.timestamp)}
                         </time>
                       </span>
@@ -7687,9 +7689,9 @@ export default function App() {
             </button>
           </div>
 
-          {can('dashboard.view') && <button data-page="dashboard" aria-current={page === 'dashboard' ? 'page' : undefined} className={page === 'dashboard' ? 'nav-item active' : 'nav-item'} onClick={() => { setMobileNavOpen(false); setPage('dashboard'); }} title="Beranda"><span className="nav-icon"><SidebarIcon kind="home" /></span><span className="nav-label">Beranda</span></button>}
-          {can('scanner.use') && <button data-page="scanner" className="nav-item" onClick={() => { setMobileNavOpen(false); setPage('scanner'); }} title="Absensi Kehadiran"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Absensi Kehadiran</span>{pendingCount > 0 && <span className="nav-badge">{pendingCount}</span>}</button>}
-          {can('attendance.view') && <button data-page="reports" aria-current={page === 'reports' ? 'page' : undefined} className={page === 'reports' ? 'nav-item active' : 'nav-item'} onClick={() => { setMobileNavOpen(false); setPage('reports'); }} title="Monitoring Kehadiran"><span className="nav-icon"><SidebarIcon kind="monitor" /></span><span className="nav-label">Monitoring Kehadiran</span></button>}
+          {can('dashboard.view') && <button data-page="dashboard" aria-current={page === 'dashboard' ? 'page' : undefined} className={page === 'dashboard' ? 'nav-item active' : 'nav-item'} onClick={() => { setMobileNavOpen(false); setPage('dashboard'); }} data-tooltip="Beranda"><span className="nav-icon"><SidebarIcon kind="home" /></span><span className="nav-label">Beranda</span></button>}
+          {can('scanner.use') && <button data-page="scanner" className="nav-item" onClick={() => { setMobileNavOpen(false); setPage('scanner'); }} data-tooltip="Absensi Kehadiran"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Absensi Kehadiran</span>{pendingCount > 0 && <span className="nav-badge">{pendingCount}</span>}</button>}
+          {can('attendance.view') && <button data-page="reports" aria-current={page === 'reports' ? 'page' : undefined} className={page === 'reports' ? 'nav-item active' : 'nav-item'} onClick={() => { setMobileNavOpen(false); setPage('reports'); }} data-tooltip="Monitoring Kehadiran"><span className="nav-icon"><SidebarIcon kind="monitor" /></span><span className="nav-label">Monitoring Kehadiran</span></button>}
 
           {(can('settings.operational.view') || can('participants.view') || can('school.users.view') || can('school.roles.view')) && <div className="nav-master-group">
             <button className="nav-group-toggle" type="button" aria-expanded={masterMenuOpen} onClick={() => {
@@ -7698,17 +7700,17 @@ export default function App() {
                 if (!open) setSettingsMenuOpen(false);
                 return !open;
               });
-            }} title="Master Data">
+            }} data-tooltip="Master Data">
               <span className="nav-icon"><SidebarIcon kind="master" /></span>
               <span className="nav-label">Master Data</span>
               <svg className={masterMenuOpen ? 'chevron is-open' : 'chevron'} viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
             </button>
             <div className={masterMenuOpen ? 'nav-submenu is-open' : 'nav-submenu'}>
-              {can('settings.operational.view') && <button className={page === 'settings-identity' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('identity')} title="Identitas Sekolah"><span className="nav-icon"><SidebarIcon kind="identity" /></span><span className="nav-label">Identitas Sekolah</span></button>}
-              {can('school.users.view') || can('school.users.edit') ? <button className={page === 'roles' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('roles'); }} title="Data Pegawai"><span className="nav-icon"><SidebarIcon kind="staff" /></span><span className="nav-label">Data Pegawai</span></button> : null}
-              {can('participants.view') && <button className={page === 'participants' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('participants'); }} title="Data Siswa"><span className="nav-icon"><SidebarIcon kind="students" /></span><span className="nav-label">Data Siswa</span></button>}
-              {can('participants.view') && <button className={page === 'classrooms' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('classrooms'); }} title="Data Kelas"><span className="nav-icon"><SidebarIcon kind="classroom" /></span><span className="nav-label">Data Kelas</span></button>}
-              {can('participants.view') && <button className={page === 'extracurriculars' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('extracurriculars'); }} title="Data Ekstrakurikuler"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Data Ekstrakurikuler</span></button>}
+              {can('settings.operational.view') && <button className={page === 'settings-identity' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('identity')} data-tooltip="Identitas Sekolah"><span className="nav-icon"><SidebarIcon kind="identity" /></span><span className="nav-label">Identitas Sekolah</span></button>}
+              {can('school.users.view') || can('school.users.edit') ? <button className={page === 'roles' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('roles'); }} data-tooltip="Data Pegawai"><span className="nav-icon"><SidebarIcon kind="staff" /></span><span className="nav-label">Data Pegawai</span></button> : null}
+              {can('participants.view') && <button className={page === 'participants' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('participants'); }} data-tooltip="Data Siswa"><span className="nav-icon"><SidebarIcon kind="students" /></span><span className="nav-label">Data Siswa</span></button>}
+              {can('participants.view') && <button className={page === 'classrooms' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('classrooms'); }} data-tooltip="Data Kelas"><span className="nav-icon"><SidebarIcon kind="classroom" /></span><span className="nav-label">Data Kelas</span></button>}
+              {can('participants.view') && <button className={page === 'extracurriculars' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('extracurriculars'); }} data-tooltip="Data Ekstrakurikuler"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Data Ekstrakurikuler</span></button>}
             </div>
           </div>}
 
@@ -7719,22 +7721,22 @@ export default function App() {
                 if (!open) setMasterMenuOpen(false);
                 return !open;
               });
-            }} title="Pengaturan">
+            }} data-tooltip="Pengaturan">
               <span className="nav-icon"><SidebarIcon kind="settings" /></span><span className="nav-label">Pengaturan</span>
               <svg className={settingsMenuOpen ? 'chevron is-open' : 'chevron'} viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
             </button>
             <div className={settingsMenuOpen ? 'nav-submenu is-open' : 'nav-submenu'}>
-              <button className={page === 'settings-scanner' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('scanner')} title="Pengaturan Scanner"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Pengaturan Scanner</span></button>
-              <button className={page === 'settings-attendance' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('attendance')} title="Pengaturan Absensi"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Pengaturan Absensi</span></button>
-              {(can('school.users.view') || can('school.users.edit') || can('school.roles.view') || can('school.roles.edit')) && <button className={page === 'accounts' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setSettingsMenuOpen(true); setMasterMenuOpen(false); setPage('accounts'); }} title="Manajemen Pengguna"><span className="nav-icon"><SidebarIcon kind="accounts" /></span><span className="nav-label">Manajemen Pengguna</span></button>}
-              <button className={page === 'settings-gateway' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('gateway')} title="WA Gateway"><span className="nav-icon"><SidebarIcon kind="gateway" /></span><span className="nav-label">WA Gateway</span></button>
-              {session.user.role_key === 'admin-sekolah' && <button className={page === 'settings-backup' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('backup')} title="Backup dan Restore"><span className="nav-icon"><SidebarIcon kind="backup" /></span><span className="nav-label">Backup dan Restore</span></button>}
-              <button className={page === 'settings-trash' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('trash')} title="Kotak Sampah"><span className="nav-icon"><SidebarIcon kind="trash" /></span><span className="nav-label">Kotak Sampah</span></button>
-              <button className={page === 'settings-activity-log' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('activity-log')} title="Log aktivitas"><span className="nav-icon"><SidebarIcon kind="activity" /></span><span className="nav-label">Log aktivitas</span></button>
+              <button className={page === 'settings-scanner' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('scanner')} data-tooltip="Pengaturan Scanner"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Pengaturan Scanner</span></button>
+              <button className={page === 'settings-attendance' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('attendance')} data-tooltip="Pengaturan Absensi"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Pengaturan Absensi</span></button>
+              {(can('school.users.view') || can('school.users.edit') || can('school.roles.view') || can('school.roles.edit')) && <button className={page === 'accounts' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setSettingsMenuOpen(true); setMasterMenuOpen(false); setPage('accounts'); }} data-tooltip="Manajemen Pengguna"><span className="nav-icon"><SidebarIcon kind="accounts" /></span><span className="nav-label">Manajemen Pengguna</span></button>}
+              <button className={page === 'settings-gateway' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('gateway')} data-tooltip="WA Gateway"><span className="nav-icon"><SidebarIcon kind="gateway" /></span><span className="nav-label">WA Gateway</span></button>
+              {session.user.role_key === 'admin-sekolah' && <button className={page === 'settings-backup' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('backup')} data-tooltip="Backup dan Restore"><span className="nav-icon"><SidebarIcon kind="backup" /></span><span className="nav-label">Backup dan Restore</span></button>}
+              <button className={page === 'settings-trash' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('trash')} data-tooltip="Kotak Sampah"><span className="nav-icon"><SidebarIcon kind="trash" /></span><span className="nav-label">Kotak Sampah</span></button>
+              <button className={page === 'settings-activity-log' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('activity-log')} data-tooltip="Log aktivitas"><span className="nav-icon"><SidebarIcon kind="activity" /></span><span className="nav-label">Log aktivitas</span></button>
             </div>
           </div>}
 
-          <button className={page === 'downloads' || page === 'billing' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => { setMobileNavOpen(false); setPage('downloads'); }} title="Layanan Aplikasi"><span className="nav-icon"><SidebarIcon kind="app" /></span><span className="nav-label">Layanan Aplikasi</span></button>
+          <button className={page === 'downloads' || page === 'billing' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => { setMobileNavOpen(false); setPage('downloads'); }} data-tooltip="Layanan Aplikasi"><span className="nav-icon"><SidebarIcon kind="app" /></span><span className="nav-label">Layanan Aplikasi</span></button>
         </nav>}
         <main key={page} className={`${page === 'scanner' ? 'content scanner-kiosk page-transition' : 'content page-transition'}${page === 'settings-schedule' ? ' default-schedule-page' : ''}`}>
           {page === 'dashboard' && can('dashboard.view') && (
@@ -7746,7 +7748,7 @@ export default function App() {
                 <button type="button" className="button banner-button" onClick={() => setPage('scanner')}>Mulai Absensi</button>
               </article>
               <div className="modern-kpi-grid">
-                <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon blue"><KpiIcon kind="teacher" /></span><button type="button" onClick={() => setPage('settings-attendance')}>Lihat Semua</button></div><p>Kehadiran Pegawai</p><strong>0 / 0</strong><small>Belum ada data pegawai aktif atau kehadiran hari ini</small><div className="kpi-progress"><span style={{ width: '0%' }} /></div></article>
+                <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon blue"><KpiIcon kind="teacher" /></span><button type="button" onClick={() => setPage('reports')}>Lihat Semua</button></div><p>Kehadiran Pegawai</p><strong>0 / 0</strong><small>Belum ada data pegawai aktif atau kehadiran hari ini</small><div className="kpi-progress"><span style={{ width: '0%' }} /></div></article>
                 <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon green"><KpiIcon kind="student" /></span><button type="button" onClick={() => setPage('reports')}>Lihat Semua</button></div><p>Kehadiran Peserta Didik</p><strong>{presentStudentCount} / {activeStudentCount}</strong><small>Hadir hari ini dari total {activeStudentCount} peserta aktif lokal</small><div className="kpi-progress"><span style={{ width: `${attendancePercentage}%` }} /></div></article>
                 <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon violet"><KpiIcon kind="attendance" /></span><button type="button" onClick={() => setPage('reports')}>Lihat Semua</button></div><p>Persentase Kehadiran Hari Ini</p><strong>{attendancePercentage}%</strong><small>{presentStudentCount} hadir dari {activeStudentCount} peserta aktif</small><div className="kpi-progress"><span style={{ width: `${attendancePercentage}%` }} /></div></article>
                 <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon amber"><KpiIcon kind="classroom" /></span><button type="button" onClick={() => setPage('participants')}>Lihat Semua</button></div><p>Rata-Rata Siswa per Kelas</p><strong>{averageStudentsLabel}</strong><small>Dari {activeStudentCount} siswa di {activeClassroomCount} kelas aktif</small><div className="kpi-progress"><span style={{ width: activeClassroomCount > 0 ? '72%' : '0%' }} /></div></article>
@@ -8252,7 +8254,7 @@ export default function App() {
                           <td><strong>{item.instructor_name || '-'}</strong><small>{item.instructor_type === 'external' ? 'Pembina Eksternal' : 'Pembina Internal'}</small></td>
                           <td><strong>{item.day || '-'}</strong><small>{item.start_time && item.end_time ? `${item.start_time}–${item.end_time} WIB` : '-'}</small></td>
                           <td>{item.quota ? `${item.quota} orang` : '-'}</td>
-                          <td><span title={item.description || '-'}>{item.description ? (item.description.length > 24 ? `${item.description.slice(0, 24)}…` : item.description) : '-'}</span></td>
+                          <td><span data-tooltip={item.description || '-'}>{item.description ? (item.description.length > 24 ? `${item.description.slice(0, 24)}…` : item.description) : '-'}</span></td>
                           <td><div className="extracurricular-actions"><button type="button" className="extracurricular-action view" aria-label={`Detail ${item.name}`} onClick={() => setExtracurricularDetail(item)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <button type="button" className="extracurricular-action edit" aria-label={`Edit ${item.name}`} onClick={() => openEditExtracurricular(item)}><TableActionIcon kind="edit" /></button>}{can('participants.delete') && <button type="button" className="extracurricular-action delete" aria-label={`Hapus ${item.name}`} onClick={() => void deleteExtracurricular(item)}><TableActionIcon kind="delete" /></button>}</div></td>
                         </tr>)}
                       {!extracurriculars.length && <tr><td colSpan={7} className="empty">Belum ada data ekstrakurikuler.</td></tr>}
@@ -8333,13 +8335,14 @@ export default function App() {
                         setParticipantImportResult(null);
                         setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, full_name: event.target.value } : item));
                       }} /></td>
-                      <td><select aria-label={`Kelas baris ${row.source_row}`} required value={row.classroom_id} onChange={(event) => {
+                      <td><SearchableDropdown ariaLabel={`Kelas baris ${row.source_row}`} required value={row.classroom_id} options={classrooms.map((classroom) => ({
+                        value: classroom.id,
+                        label: classroom.name,
+                        detail: `${classroom.unit_name ? `${classroom.unit_name} · ` : ''}ID ${classroom.id}`,
+                      }))} placeholder="Pilih kelas" searchPlaceholder="Cari kelas" onChange={(value) => {
                         setParticipantImportResult(null);
-                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, classroom_id: event.target.value } : item));
-                      }}>
-                        <option value="">Pilih kelas</option>
-                        {classrooms.map((classroom) => <option key={classroom.id} value={classroom.id}>{classroom.name}{classroom.unit_name ? ` · ${classroom.unit_name}` : ''} (ID {classroom.id})</option>)}
-                      </select></td>
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, classroom_id: value } : item));
+                      }} /></td>
                       <td><input aria-label={`QR atau barcode baris ${row.source_row}`} maxLength={160} value={row.qr_code} onChange={(event) => {
                         setParticipantImportResult(null);
                         setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, qr_code: event.target.value } : item));
@@ -8481,6 +8484,7 @@ export default function App() {
                   }))}
                 onOpenDefaultSchedule={() => setPage('settings-schedule')}
                 onOpenCustomSchedule={() => setPage('settings-custom-schedule')}
+                requestConfirmation={requestConfirmation}
               />}
               {page === 'settings-activity-log' && can('settings.operational.view') && <ActivityLogPanel
                 schoolId={String(session.school.id)}
@@ -8492,6 +8496,8 @@ export default function App() {
                 classes={classrooms.map((item) => ({ id: item.id, name: item.name, detail: item.unit_name || '' }))}
                 extracurriculars={extracurriculars.map((item) => ({ id: item.id, name: item.name, detail: item.description }))}
                 onBack={() => setPage('settings-attendance')}
+                onNotice={setNotice}
+                requestConfirmation={requestConfirmation}
               />}
               {page === 'settings-schedule' && <div className="heading-actions"><button type="button" className="button secondary" onClick={() => setPage('settings-attendance')}>Kembali ke Pengaturan Absensi</button></div>}
               {page === 'settings-scanner' && can('settings.operational.edit') && <section className="panel scanner-preference-panel">
@@ -8527,7 +8533,7 @@ export default function App() {
                       <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={30} value={schoolIdentityExtra.contact} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, contact: numericDigits(event.target.value) }))} placeholder="Nomor kontak sekolah" />
                     </label>
                     <label>Email
-                      <input type="email" inputMode="email" autoComplete="email" pattern="[^ @]+@[^ @]+[.][^ @]+" title="Masukkan email dengan format nama@domain.tld" maxLength={254} value={schoolIdentityExtra.email} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, email: event.target.value }))} placeholder="Email sekolah" />
+                      <input type="email" inputMode="email" autoComplete="email" pattern="[^ @]+@[^ @]+[.][^ @]+" data-tooltip="Masukkan email dengan format nama@domain.tld" data-validation-message="Masukkan email dengan format nama@domain.tld." maxLength={254} value={schoolIdentityExtra.email} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, email: event.target.value }))} placeholder="Email sekolah" />
                     </label>
                     <label>Alamat
                       <input maxLength={255} value={schoolIdentityExtra.address} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, address: event.target.value }))} placeholder="Alamat sekolah" />
@@ -8661,16 +8667,16 @@ export default function App() {
               </form>}
               {page === 'settings-schedule' && can('settings.operational.edit') && <form className="panel holiday-form" onSubmit={(event) => void addHoliday(event)}>
                 <div><h2>Hari libur khusus</h2><p className="muted">Tanggal libur sekolah di luar jadwal mingguan.</p></div>
-                <div className="form-grid"><label>Tanggal<input type="date" required value={holidayForm.date} onChange={(event) => setHolidayForm((current) => ({ ...current, date: event.target.value }))} /></label><label>Nama libur<input required value={holidayForm.name} onChange={(event) => setHolidayForm((current) => ({ ...current, name: event.target.value }))} /></label><button className="button secondary">Tambah libur</button></div>
+                <div className="form-grid"><label>Tanggal<DatePicker ariaLabel="tanggal libur" required value={holidayForm.date} onChange={(date) => setHolidayForm((current) => ({ ...current, date }))} /></label><label>Nama libur<input required value={holidayForm.name} onChange={(event) => setHolidayForm((current) => ({ ...current, name: event.target.value }))} /></label><button className="button secondary">Tambah libur</button></div>
                 <ul className="holiday-list">{operationalForm.holidays.map((holiday) => <li key={`${holiday.date}-${holiday.name}`}><span>{holiday.date} · {holiday.name}</span><button type="button" className="text-button" onClick={() => setOperationalForm((current) => ({ ...current, holidays: current.holidays.filter((item) => item !== holiday) }))}>Hapus</button></li>)}</ul>
               </form>}
               {page === 'settings-schedule' && can('participants.edit') && <section className="panel participant-schedule-settings">
                 <div><h2>Jadwal khusus peserta</h2><p className="muted">Pilih peserta untuk mengatur jam masuk dan pulang per hari. Jam kosong memakai jadwal sekolah.</p></div>
                 <label>Pilih peserta
-                  <select value={scheduleParticipantId} onChange={(event) => openParticipantSchedule(event.target.value)}>
-                    <option value="">Pilih peserta</option>
-                    {participants.map((participant) => <option key={participant.id} value={participant.id}>{formatDisplayName(participant.full_name)}</option>)}
-                  </select>
+                  <SearchableDropdown value={scheduleParticipantId} options={participants.map((participant) => ({
+                    value: participant.id,
+                    label: formatDisplayName(participant.full_name),
+                  }))} placeholder="Pilih peserta" searchPlaceholder="Cari nama peserta" ariaLabel="Pilih peserta" onChange={openParticipantSchedule} />
                 </label>
                 {scheduleParticipantId && <>
                   <div className="participant-schedule-grid">{weekDays.flatMap((name, weekday) => [
@@ -8700,8 +8706,8 @@ export default function App() {
                   <label className="school-whatsapp-toggle"><input type="checkbox" checked={whatsappSettings.is_enabled} onChange={(event) => setWhatsappSettings((current) => ({ ...current, is_enabled: event.target.checked }))} /> Aktifkan konfigurasi gateway</label>
                   <div className="heading-actions">
                     <button className="button primary" disabled={whatsappBusy}>{whatsappBusy ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
-                    <button className="button secondary" type="button" title={!whatsappSettings.is_configured ? 'Simpan konfigurasi gateway terlebih dahulu.' : !/^8[0-9]{6,12}$/.test(whatsappTestPhone) ? 'Masukkan nomor WhatsApp tes yang valid.' : undefined} disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured || !/^8[0-9]{6,12}$/.test(whatsappTestPhone)} onClick={() => void testSchoolWhatsappGateway()}>{whatsappTestBusy ? 'Mengirim tes…' : 'Tes WA gateway'}</button>
-                    <button className="button secondary" type="button" title={!whatsappSettings.is_configured ? 'Belum ada konfigurasi gateway untuk dihapus.' : undefined} disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured} onClick={() => void clearSchoolWhatsappSettings()}>Hapus konfigurasi</button>
+                    <button className="button secondary" type="button" data-tooltip={!whatsappSettings.is_configured ? 'Simpan konfigurasi gateway terlebih dahulu.' : !/^8[0-9]{6,12}$/.test(whatsappTestPhone) ? 'Masukkan nomor WhatsApp tes yang valid.' : undefined} disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured || !/^8[0-9]{6,12}$/.test(whatsappTestPhone)} onClick={() => void testSchoolWhatsappGateway()}>{whatsappTestBusy ? 'Mengirim tes…' : 'Tes WA gateway'}</button>
+                    <button className="button secondary" type="button" data-tooltip={!whatsappSettings.is_configured ? 'Belum ada konfigurasi gateway untuk dihapus.' : undefined} disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured} onClick={() => void clearSchoolWhatsappSettings()}>Hapus konfigurasi</button>
                   </div>
                   <span className={`gateway-status ${whatsappSettings.is_enabled && whatsappSettings.is_configured ? 'ready' : ''}`}>
                     {whatsappSettings.is_enabled && whatsappSettings.is_configured ? '● Aktif' : '○ Belum aktif'}
@@ -8817,7 +8823,7 @@ export default function App() {
                   </label>
                   <div className="account-users-actions">
                     {can('school.roles.view') && <button type="button" className="button secondary" onClick={() => setRoleManagementModalOpen(true)}>Pengaturan role</button>}
-                    {can('school.users.edit') && <button type="button" className="button primary" disabled={!connected} title={!connected ? 'Tambah pengguna memerlukan koneksi internet' : undefined} onClick={openNewAccountUser}>Tambah pengguna</button>}
+                    {can('school.users.edit') && <button type="button" className="button primary" disabled={!connected} data-tooltip={!connected ? 'Tambah pengguna memerlukan koneksi internet' : undefined} onClick={openNewAccountUser}>Tambah pengguna</button>}
                   </div>
                 </div>
                 <div className="account-users-table-wrap">
@@ -8862,8 +8868,8 @@ export default function App() {
                           <td><PhoneDisplay value={user.whatsapp_phone} /></td>
                           <td><div className="account-user-status-cell"><span className={`account-user-status ${isActive ? 'is-active' : 'is-inactive'}`}>{isActive ? 'Aktif' : 'Nonaktif'}</span>{pendingAccountUserIds.has(id) && <small>Menunggu sinkronisasi</small>}</div></td>
                           <td><div className="account-user-row-actions">
-                            {can('school.users.edit') && <button type="button" className="account-user-action edit" aria-label={`Edit ${formatDisplayName(user.display_name)}`} title="Edit pengguna" onClick={() => void openEditAccountUser(user)}><TableActionIcon kind="edit" /></button>}
-                            {can('school.users.delete') && <button type="button" className="account-user-action delete" disabled={isCurrentUser} aria-label={`Pindahkan ${formatDisplayName(user.display_name)} ke Kotak Sampah`} title={isCurrentUser ? 'Akun yang sedang digunakan tidak dapat dihapus' : 'Pindahkan ke Kotak Sampah'} onClick={() => void moveEmployeeToTrash(user)}><TableActionIcon kind="delete" /></button>}
+                            {can('school.users.edit') && <button type="button" className="account-user-action edit" aria-label={`Edit ${formatDisplayName(user.display_name)}`} data-tooltip="Edit pengguna" onClick={() => void openEditAccountUser(user)}><TableActionIcon kind="edit" /></button>}
+                            {can('school.users.delete') && <button type="button" className="account-user-action delete" disabled={isCurrentUser} aria-label={`Pindahkan ${formatDisplayName(user.display_name)} ke Kotak Sampah`} data-tooltip={isCurrentUser ? 'Akun yang sedang digunakan tidak dapat dihapus' : 'Pindahkan ke Kotak Sampah'} onClick={() => void moveEmployeeToTrash(user)}><TableActionIcon kind="delete" /></button>}
                           </div></td>
                         </tr>;
                       })}

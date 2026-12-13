@@ -161,7 +161,7 @@ export default function TrashPanel({
               <th>Ringkasan</th>
               <th>Dihapus</th>
               <th>Oleh</th>
-              <th title="Item dihapus permanen setelah 30 hari">Sisa hari</th>
+              <th data-tooltip="Item dihapus permanen setelah 30 hari">Sisa hari</th>
               <th>Aksi</th>
             </tr>
           </thead>
@@ -175,10 +175,10 @@ export default function TrashPanel({
                 <td>{item.actor_name}</td>
                 <td>{item.remaining_days}</td>
                 <td className="trash-actions">
-                  <button type="button" className="trash-icon-action restore" disabled={busy} aria-label={`Pulihkan ${item.summary}`} title="Pulihkan" onClick={() => void restoreItem(item)}>
+                  <button type="button" className="trash-icon-action restore" disabled={busy} aria-label={`Pulihkan ${item.summary}`} data-tooltip="Pulihkan" onClick={() => void restoreItem(item)}>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.64 6.36"/><path d="M3 4v7h7"/></svg>
                   </button>
-                  <button type="button" className="trash-icon-action permanent-delete" disabled={busy} aria-label={`Hapus permanen ${item.summary}`} title="Hapus permanen" onClick={() => void permanentlyDelete(item)}>
+                  <button type="button" className="trash-icon-action permanent-delete" disabled={busy} aria-label={`Hapus permanen ${item.summary}`} data-tooltip="Hapus permanen" onClick={() => void permanentlyDelete(item)}>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="m5 7 1 13h12l1-13M9 7V4h6v3"/></svg>
                   </button>
                 </td>

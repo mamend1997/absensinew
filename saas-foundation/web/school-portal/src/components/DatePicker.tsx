@@ -151,6 +151,7 @@ export default function DatePicker({
             value={value}
             pattern="\d{4}-\d{2}-\d{2}"
             required
+            data-validation-message={`Pilih ${ariaLabel}.`}
             disabled={disabled}
             tabIndex={-1}
             aria-hidden="true"

@@ -26,6 +26,18 @@ body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; font-weight: 600; }
 input, select, textarea { font-weight: 400; }
+input[type="file"]::file-selector-button {
+  border: 0;
+  border-radius: 7px;
+  background: #edf3ff;
+  margin-right: 8px;
+  padding: 7px 10px;
+  color: #315cf4;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+input[type="file"]::file-selector-button:hover { background: #e2ebff; }
 .login-shell { display: grid; min-height: 100vh; place-items: center; padding: 22px; background: radial-gradient(circle at 16% 10%, #284c3c, #172b27 48%, #101e1c); }
 .login-card { display: grid; width: min(420px, 100%); gap: 15px; border: 1px solid #dfe7df; border-radius: 22px; background: #fff; padding: 34px; box-shadow: 0 24px 80px #06120f55; }
 .brand-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; background: #d7f0dc; color: #1c6b46; font: 600 14px var(--font-family-base); }
@@ -2302,6 +2314,10 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
     border-radius: 8px;
     color: #475569;
     background: #fff;
+  }
+  .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-item.nav-group-toggle.settings-parent {
+    grid-template-columns: 20px minmax(0, 1fr) 18px;
+    align-items: center;
   }
   .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-item.active,
   .portal-shell:not(.scanner-active) .side-nav.is-mobile-open .nav-item.subnav-item.active {

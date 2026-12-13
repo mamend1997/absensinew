@@ -64,6 +64,7 @@ interface AttendanceSettingsPanelProps {
   teachers: AttendanceMasterOption[];
   onOpenDefaultSchedule: () => void;
   onOpenCustomSchedule: () => void;
+  requestConfirmation: (dialog: { title: string; message: string; confirmLabel: string }) => Promise<boolean>;
 }
 
 const STORAGE_KEY_PREFIX = 'ruang_hadir_attendance_schedules';
@@ -329,7 +330,7 @@ function OptionPicker({
   );
 }
 
-export default function AttendanceSettingsPanel({ schoolId, classes, students, teachers, onOpenDefaultSchedule, onOpenCustomSchedule }: AttendanceSettingsPanelProps) {
+export default function AttendanceSettingsPanel({ schoolId, classes, students, teachers, onOpenDefaultSchedule, onOpenCustomSchedule, requestConfirmation }: AttendanceSettingsPanelProps) {
   const storageKey = `${STORAGE_KEY_PREFIX}:${schoolId}`;
   const [schedules, setSchedules] = useState<AttendanceSchedule[]>(() => readSchedules(storageKey));
   const [search, setSearch] = useState('');
@@ -450,8 +451,12 @@ export default function AttendanceSettingsPanel({ schoolId, classes, students, t
     }
   }
 
-  function deleteSchedule(schedule: AttendanceSchedule) {
-    if (!window.confirm(`Hapus pengaturan absensi "${schedule.name}"?`)) return;
+  async function deleteSchedule(schedule: AttendanceSchedule) {
+    if (!await requestConfirmation({
+      title: 'Hapus pengaturan absensi?',
+      message: `Pengaturan "${schedule.name}" akan dihapus.`,
+      confirmLabel: 'Hapus',
+    })) return;
     const nextSchedules = schedules.filter((item) => item.id !== schedule.id);
     try {
       localStorage.setItem(storageKey, JSON.stringify(nextSchedules));
@@ -511,9 +516,9 @@ export default function AttendanceSettingsPanel({ schoolId, classes, students, t
             <td><div className="attendance-target-labels">{targetLabels(schedule).map((label) => <span key={label}>{label}</span>)}</div></td>
             <td><span className={`attendance-status ${schedule.active ? 'is-active' : 'is-inactive'}`}>{schedule.active ? 'Aktif' : 'Nonaktif'}</span></td>
             <td><div className="attendance-row-actions">
-              <button type="button" className="button secondary small" aria-label={`Lihat ${schedule.name}`} title="Lihat" onClick={() => openExisting(schedule, 'view')}><Icon kind="view" /></button>
-              <button type="button" className="button secondary small" aria-label={`Edit ${schedule.name}`} title="Edit" onClick={() => openExisting(schedule, 'edit')}><Icon kind="edit" /></button>
-              <button type="button" className="button danger small" aria-label={`Hapus ${schedule.name}`} title="Hapus" onClick={() => deleteSchedule(schedule)}><Icon kind="delete" /></button>
+              <button type="button" className="button secondary small" aria-label={`Lihat ${schedule.name}`} data-tooltip="Lihat" onClick={() => openExisting(schedule, 'view')}><Icon kind="view" /></button>
+              <button type="button" className="button secondary small" aria-label={`Edit ${schedule.name}`} data-tooltip="Edit" onClick={() => openExisting(schedule, 'edit')}><Icon kind="edit" /></button>
+              <button type="button" className="button danger small" aria-label={`Hapus ${schedule.name}`} data-tooltip="Hapus" onClick={() => void deleteSchedule(schedule)}><Icon kind="delete" /></button>
             </div></td>
           </tr>)}
           {!visibleSchedules.length && <tr><td className="empty" colSpan={7}>{schedules.length ? 'Tidak ada pengaturan yang cocok dengan pencarian atau filter.' : 'Belum ada pengaturan absensi. Tambahkan jadwal pertama.'}</td></tr>}

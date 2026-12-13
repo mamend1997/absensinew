@@ -53,6 +53,8 @@ interface CustomSchedulePanelProps {
   classes: CustomScheduleMasterOption[];
   extracurriculars: CustomScheduleMasterOption[];
   onBack: () => void;
+  onNotice: (message: string) => void;
+  requestConfirmation: (dialog: { title: string; message: string; confirmLabel: string }) => Promise<boolean>;
 }
 
 const WEEKDAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
@@ -202,7 +204,7 @@ function SelectionPicker({ title, triggerLabel, options, selectedIds, disabled, 
   </div>;
 }
 
-export default function CustomSchedulePanel({ schoolId, classes, extracurriculars, onBack }: CustomSchedulePanelProps) {
+export default function CustomSchedulePanel({ schoolId, classes, extracurriculars, onBack, onNotice, requestConfirmation }: CustomSchedulePanelProps) {
   const storageKey = `${STORAGE_KEY_PREFIX}_${schoolId}`;
   const [events, setEvents] = useState<CustomEvent[]>(() => readEvents(storageKey));
   const [search, setSearch] = useState('');
@@ -297,8 +299,12 @@ export default function CustomSchedulePanel({ schoolId, classes, extracurricular
     setModalMode(null);
   }
 
-  function deleteEvent(event: CustomEvent) {
-    if (!window.confirm(`Hapus event ${event.name}?`)) return;
+  async function deleteEvent(event: CustomEvent) {
+    if (!await requestConfirmation({
+      title: 'Hapus event absensi?',
+      message: `Event "${event.name}" akan dihapus.`,
+      confirmLabel: 'Hapus',
+    })) return;
     const nextEvents = events.filter((item) => item.id !== event.id);
     localStorage.setItem(storageKey, JSON.stringify(nextEvents));
     setEvents(nextEvents);
@@ -331,7 +337,7 @@ export default function CustomSchedulePanel({ schoolId, classes, extracurricular
           {visibleEvents.map((event) => <article className="custom-event-card" key={event.id}>
             <div className="custom-event-main"><div className="custom-event-title"><span className="custom-event-icon">⚙</span><div><h2>{event.name}</h2><span className={`attendance-status ${event.active ? 'is-active' : 'is-inactive'}`}>{event.active ? 'Aktif' : 'Tidak Aktif'}</span></div></div><p>{formatRange(event.startDate, event.endDate)}</p><p>{event.weekdays.map((day) => WEEKDAYS[day]).join(', ')}</p><p>Target: {targetLabel(event)}</p></div>
             <div className="custom-event-schedule"><span>Jadwal hari ini / berikutnya</span><strong>{nextSchedule(event)}</strong><small>Clock-in {event.checkInTime || '—'} · Toleransi {event.checkInTolerance} menit</small><small>{event.requiredCheckOut ? `Clock-out ${event.checkOutTime || '—'} · Toleransi ${event.checkOutTolerance} menit` : 'Clock-out tidak wajib'}</small></div>
-            <div className="custom-event-rate"><span>Persentase rata-rata hadir</span><strong>0%</strong><small>Belum ada data kehadiran</small><div className="custom-event-actions"><button type="button" className="button secondary small" aria-label={`Lihat ${event.name}`} onClick={() => openExisting(event, 'view')}><Icon kind="view" /></button><button type="button" className="button secondary small" aria-label={`Edit ${event.name}`} onClick={() => openExisting(event, 'edit')}><Icon kind="edit" /></button><button type="button" className="button secondary small" aria-label={`Statistik ${event.name}`} onClick={() => window.alert(`Statistik ${event.name} belum tersedia.`)}><Icon kind="chart" /></button><button type="button" className="button danger small" aria-label={`Hapus ${event.name}`} onClick={() => deleteEvent(event)}><Icon kind="delete" /></button></div></div>
+            <div className="custom-event-rate"><span>Persentase rata-rata hadir</span><strong>0%</strong><small>Belum ada data kehadiran</small><div className="custom-event-actions"><button type="button" className="button secondary small" aria-label={`Lihat ${event.name}`} onClick={() => openExisting(event, 'view')}><Icon kind="view" /></button><button type="button" className="button secondary small" aria-label={`Edit ${event.name}`} onClick={() => openExisting(event, 'edit')}><Icon kind="edit" /></button><button type="button" className="button secondary small" aria-label={`Statistik ${event.name}`} onClick={() => onNotice(`Statistik ${event.name} belum tersedia.`)}><Icon kind="chart" /></button><button type="button" className="button danger small" aria-label={`Hapus ${event.name}`} onClick={() => void deleteEvent(event)}><Icon kind="delete" /></button></div></div>
           </article>)}
           {!visibleEvents.length && <div className="custom-event-empty">Belum ada event. Tambahkan event pertama.</div>}
         </div>

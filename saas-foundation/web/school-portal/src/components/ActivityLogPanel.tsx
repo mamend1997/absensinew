@@ -84,7 +84,7 @@ export default function ActivityLogPanel({ schoolId, onNotice, requestConfirmati
               type="button"
               className="activity-log-delete"
               aria-label={`Hapus log aktivitas ${entry.action}`}
-              title="Hapus log permanen"
+              data-tooltip="Hapus log permanen"
               disabled={busy}
               onClick={() => void removeEntry(entry)}
             >

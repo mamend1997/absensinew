@@ -126,6 +126,7 @@ export default function ClockTimePicker({
             value={value}
             pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?"
             required
+            data-validation-message={`Pilih ${ariaLabel}.`}
             disabled={disabled}
             tabIndex={-1}
             aria-hidden="true"

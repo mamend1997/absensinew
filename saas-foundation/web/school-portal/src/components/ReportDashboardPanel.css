@@ -629,6 +629,7 @@
 .report-matrix-table .report-matrix-total td { background: #eef4ff; color: #203052; font-weight: 600; }
 .report-status-code { display: inline-grid; width: 27px; height: 27px; place-items: center; border-radius: 8px; font-size: 9px; font-weight: 600; }
 .report-status-button {
+  position: relative;
   display: inline-grid;
   width: 100%;
   min-height: 38px;
@@ -637,6 +638,8 @@
   background: transparent;
   cursor: pointer;
 }
+.report-status-button:hover,
+.report-status-button:focus-visible { z-index: 10; }
 .report-status-button:hover .report-status-code {
   transform: scale(1.08);
   transition: transform 160ms ease;
@@ -1111,13 +1114,9 @@
 .report-period-control .searchable-dropdown-trigger { min-height: 42px; }
 .report-view-mode-control { display: flex; align-items: center; gap: 7px; color: #34435c; font-size: 10px; white-space: nowrap; }
 .report-view-mode-dropdown { width: 160px; min-height: 40px; }
-.report-recap-date-control input {
+.report-recap-date-control .custom-date-trigger {
   width: 180px;
   min-height: 42px;
-  border: 1px solid #dce3ef;
-  border-radius: 10px;
-  background: #fff;
-  padding: 0 10px;
   color: #34435c;
   font-size: 12px;
 }
@@ -1335,7 +1334,7 @@
 @media (max-width: 620px) {
   .report-period-control,
   .report-recap-date-control,
-  .report-recap-date-control input { width: 100%; }
+  .report-recap-date-control .custom-date-trigger { width: 100%; }
   .report-view-mode-control { justify-content: space-between; }
   .report-recap-table-section { padding: 12px; }
   .report-detail-times { grid-template-columns: 1fr; }

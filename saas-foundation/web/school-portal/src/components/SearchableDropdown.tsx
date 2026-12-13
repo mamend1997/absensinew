@@ -114,12 +114,14 @@ export default function SearchableDropdown({
 
   return (
     <>
-      <button
+      <span className="searchable-dropdown-control">
+        <button
         ref={triggerRef}
         type="button"
         className={['searchable-dropdown-trigger', open && 'is-open', className].filter(Boolean).join(' ')}
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-required={required && !disabled || undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => {
@@ -129,7 +131,23 @@ export default function SearchableDropdown({
       >
         <span className={selected ? '' : 'is-placeholder'}>{selected?.label ?? placeholder}</span>
         <i aria-hidden="true" />
-      </button>
+        </button>
+        {required && <input
+          className="searchable-dropdown-validation"
+          type="text"
+          value={value}
+          required
+          disabled={disabled}
+          data-validation-message={`Pilih ${placeholder.toLocaleLowerCase('id')}.`}
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={() => {}}
+          onInvalid={(event) => {
+            event.preventDefault();
+            triggerRef.current?.focus();
+          }}
+        />}
+      </span>
       {open && createPortal(
         <div
           ref={popoverRef}
@@ -176,7 +194,6 @@ export default function SearchableDropdown({
             ))}
             {!filtered.length && <p>Data tidak ditemukan</p>}
           </div>
-          {required && !value && <input type="hidden" value="" required aria-hidden="true" />}
         </div>,
         document.body,
       )}

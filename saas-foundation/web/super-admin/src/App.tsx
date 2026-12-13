@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import ClockTimePicker from '../../school-portal/src/components/ClockTimePicker';
+import DatePicker from '../../school-portal/src/components/DatePicker';
+import SearchableDropdown from '../../school-portal/src/components/SearchableDropdown';
 
 const TOKEN_KEY = 'saas_super_admin_token';
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
@@ -69,6 +71,12 @@ interface ResetCredentials {
 }
 
 type PasswordResetMode = 'generate' | 'custom';
+
+interface ConfirmationDialog {
+  title: string;
+  message: string;
+  confirmLabel: string;
+}
 
 interface BillingPrices {
   monthly_price: number;
@@ -334,6 +342,22 @@ export default function App() {
   const [passwordResetMode, setPasswordResetMode] = useState<PasswordResetMode>('generate');
   const [customAdminPassword, setCustomAdminPassword] = useState('');
   const [showCustomAdminPassword, setShowCustomAdminPassword] = useState(false);
+  const [confirmationDialog, setConfirmationDialog] = useState<ConfirmationDialog | null>(null);
+  const confirmationResolverRef = useRef<((accepted: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    if (!confirmationDialog) return;
+    const bodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') resolveConfirmation(false);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [confirmationDialog]);
 
   useEffect(() => {
     let active = true;
@@ -773,6 +797,20 @@ export default function App() {
     setError('');
   }
 
+  function requestConfirmation(dialog: ConfirmationDialog) {
+    return new Promise<boolean>((resolve) => {
+      confirmationResolverRef.current = resolve;
+      setConfirmationDialog(dialog);
+    });
+  }
+
+  function resolveConfirmation(accepted: boolean) {
+    const resolve = confirmationResolverRef.current;
+    confirmationResolverRef.current = null;
+    setConfirmationDialog(null);
+    resolve?.(accepted);
+  }
+
   async function resetSchoolPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!passwordResetTarget) return;
@@ -781,7 +819,11 @@ export default function App() {
       return;
     }
     const school = passwordResetTarget;
-    if (!window.confirm(`Ganti kata sandi akun Admin ${school.name}${school.admin_username ? ` (${school.admin_username})` : ''}? Kata sandi saat ini langsung diganti.`)) return;
+    if (!await requestConfirmation({
+      title: 'Ganti kata sandi admin?',
+      message: `Kata sandi akun Admin ${school.name}${school.admin_username ? ` (${school.admin_username})` : ''} akan langsung diganti.`,
+      confirmLabel: 'Ganti kata sandi',
+    })) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -1118,7 +1160,11 @@ export default function App() {
       setError('Kode manual harus tepat 4 digit.');
       return;
     }
-    if (!window.confirm(`Buat kode sekolah baru untuk ${school.name}? Kode lama tidak bisa digunakan untuk login.`)) {
+    if (!await requestConfirmation({
+      title: 'Buat kode sekolah baru?',
+      message: `Kode baru untuk ${school.name} akan menggantikan kode lama. Kode lama tidak dapat digunakan untuk login.`,
+      confirmLabel: 'Buat kode baru',
+    })) {
       return;
     }
     setBusy(true);
@@ -1244,7 +1290,11 @@ export default function App() {
   }
 
   async function clearWhatsappGateway() {
-    if (!window.confirm('Hapus URL dan token gateway WhatsApp? Pendaftaran OTP akan berhenti sampai gateway diatur lagi.')) return;
+    if (!await requestConfirmation({
+      title: 'Hapus konfigurasi gateway?',
+      message: 'URL dan token gateway WhatsApp akan dihapus. Pendaftaran OTP berhenti sampai gateway diatur kembali.',
+      confirmLabel: 'Hapus konfigurasi',
+    })) return;
     setGatewayBusy(true);
     setError('');
     setNotice('');
@@ -1474,9 +1524,15 @@ export default function App() {
                 Aktifkan Duitku
               </label>
               <label>Environment
-                <select value={paymentGatewayForm.duitku_environment} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, duitku_environment: event.target.value as PaymentGatewayForm['duitku_environment'] }))}>
-                  <option value="production">Production</option><option value="sandbox">Sandbox</option>
-                </select>
+                <SearchableDropdown
+                  value={paymentGatewayForm.duitku_environment}
+                  options={[{ value: 'production', label: 'Production' }, { value: 'sandbox', label: 'Sandbox' }]}
+                  placeholder="Pilih environment"
+                  searchPlaceholder="Cari environment"
+                  showSearch={false}
+                  ariaLabel="Pilih environment Duitku"
+                  onChange={(value) => setPaymentGatewayForm((current) => ({ ...current, duitku_environment: value as PaymentGatewayForm['duitku_environment'] }))}
+                />
               </label>
               <label>Merchant code
                 <input autoComplete="off" value={paymentGatewayForm.duitku_merchant_code} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, duitku_merchant_code: event.target.value }))} placeholder={paymentGatewaySettings?.duitku.merchant_code_hint ? `Tersimpan (${paymentGatewaySettings.duitku.merchant_code_hint}); kosongkan untuk mempertahankan` : 'Masukkan merchant code Duitku'} />
@@ -1681,9 +1737,20 @@ export default function App() {
             <label>Nama sekolah<input required maxLength={180} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value, slug: current.slug || slugify(event.target.value) }))} /></label>
             <label>Slug unik<input required maxLength={100} pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => setForm((current) => ({ ...current, slug: slugify(event.target.value) }))} /></label>
             <label>Status
-              <select value={form.subscription_status} onChange={(event) => setForm((current) => ({ ...current, subscription_status: event.target.value as SubscriptionStatus }))}>
-                <option value="trial">Uji coba</option><option value="aktif">Aktif</option><option value="lifetime">Lifetime</option><option value="suspend">Ditangguhkan</option>
-              </select>
+              <SearchableDropdown
+                value={form.subscription_status}
+                options={[
+                  { value: 'trial', label: 'Uji coba' },
+                  { value: 'aktif', label: 'Aktif' },
+                  { value: 'lifetime', label: 'Lifetime' },
+                  { value: 'suspend', label: 'Ditangguhkan' },
+                ]}
+                placeholder="Pilih status"
+                searchPlaceholder="Cari status"
+                showSearch={false}
+                ariaLabel="Pilih status langganan"
+                onChange={(value) => setForm((current) => ({ ...current, subscription_status: value as SubscriptionStatus }))}
+              />
             </label>
             <label>Kuota peserta<input type="number" min={1} max={1000000} required value={form.participant_quota} onChange={(event) => setForm((current) => ({ ...current, participant_quota: Number(event.target.value) }))} /></label>
             <label>Username Admin awal<input required maxLength={80} value={form.initial_admin.username} onChange={(event) => setForm((current) => ({ ...current, initial_admin: { ...current.initial_admin, username: event.target.value } }))} /></label>
@@ -1705,13 +1772,21 @@ export default function App() {
                     <td>
                       <div className="status-control">
                         <span className={`status-dot ${school.subscription_status}`} />
-                        <select
+                        <SearchableDropdown
+                          className="super-status-dropdown"
                           aria-label={`Status ${school.name}`}
                           value={school.subscription_status}
-                          onChange={(event) => setSchools((current) => current.map((item) => item.id === school.id ? { ...item, subscription_status: event.target.value as SubscriptionStatus } : item))}
-                        >
-                          <option value="trial">Uji coba</option><option value="aktif">Aktif</option><option value="lifetime">Lifetime</option><option value="suspend">Ditangguhkan</option>
-                        </select>
+                          options={[
+                            { value: 'trial', label: 'Uji coba' },
+                            { value: 'aktif', label: 'Aktif' },
+                            { value: 'lifetime', label: 'Lifetime' },
+                            { value: 'suspend', label: 'Ditangguhkan' },
+                          ]}
+                          placeholder="Pilih status"
+                          searchPlaceholder="Cari status"
+                          showSearch={false}
+                          onChange={(value) => setSchools((current) => current.map((item) => item.id === school.id ? { ...item, subscription_status: value as SubscriptionStatus } : item))}
+                        />
                       </div>
                     </td>
                     <td><input className="quota-input" type="number" min={1} value={school.participant_quota} onChange={(event) => setSchools((current) => current.map((item) => item.id === school.id ? { ...item, participant_quota: Number(event.target.value) } : item))} /></td>
@@ -1785,17 +1860,43 @@ export default function App() {
               </span>
             </label>
             <label>Status langganan
-              <select value={schoolEditForm.subscription_status} onChange={(event) => setSchoolEditForm((current) => ({ ...current, subscription_status: event.target.value as SubscriptionStatus }))}>
-                <option value="trial">Uji coba</option><option value="aktif">Aktif</option><option value="lifetime">Lifetime</option><option value="suspend">Ditangguhkan</option>
-              </select>
+              <SearchableDropdown
+                value={schoolEditForm.subscription_status}
+                options={[
+                  { value: 'trial', label: 'Uji coba' },
+                  { value: 'aktif', label: 'Aktif' },
+                  { value: 'lifetime', label: 'Lifetime' },
+                  { value: 'suspend', label: 'Ditangguhkan' },
+                ]}
+                placeholder="Pilih status"
+                searchPlaceholder="Cari status"
+                showSearch={false}
+                ariaLabel="Pilih status langganan"
+                onChange={(value) => setSchoolEditForm((current) => ({ ...current, subscription_status: value as SubscriptionStatus }))}
+              />
             </label>
             <label>Masa aktif hingga (UTC)
-              <input
-                type="datetime-local"
-                required={schoolEditForm.subscription_status === 'aktif'}
-                value={schoolEditForm.subscription_expires_at}
-                onChange={(event) => setSchoolEditForm((current) => ({ ...current, subscription_expires_at: event.target.value }))}
-              />
+              <div className="super-datetime-control">
+                <DatePicker
+                  ariaLabel="tanggal masa aktif"
+                  required={schoolEditForm.subscription_status === 'aktif'}
+                  value={schoolEditForm.subscription_expires_at.slice(0, 10)}
+                  onChange={(date) => setSchoolEditForm((current) => {
+                    const time = current.subscription_expires_at.slice(11, 16) || '00:00';
+                    return { ...current, subscription_expires_at: date ? `${date}T${time}` : '' };
+                  })}
+                />
+                <ClockTimePicker
+                  ariaLabel="jam masa aktif"
+                  required={schoolEditForm.subscription_status === 'aktif'}
+                  disabled={!schoolEditForm.subscription_expires_at.slice(0, 10)}
+                  value={schoolEditForm.subscription_expires_at.slice(11, 16)}
+                  onChange={(time) => setSchoolEditForm((current) => ({
+                    ...current,
+                    subscription_expires_at: `${current.subscription_expires_at.slice(0, 10)}T${time}`,
+                  }))}
+                />
+              </div>
             </label>
             <label>Kuota peserta<input type="number" min={1} max={1000000} required value={schoolEditForm.participant_quota} onChange={(event) => setSchoolEditForm((current) => ({ ...current, participant_quota: Number(event.target.value) }))} /></label>
             <div className="edit-school-password">
@@ -1834,10 +1935,18 @@ export default function App() {
             <p className="muted">{passwordResetTarget.name}{passwordResetTarget.admin_username ? ` · ${passwordResetTarget.admin_username}` : ''}. Kata sandi lama langsung dinonaktifkan.</p>
             {error && <div className="alert error">{error}</div>}
             <label>Metode pembuatan kata sandi
-              <select value={passwordResetMode} onChange={(event) => { setPasswordResetMode(event.target.value as PasswordResetMode); setError(''); }}>
-                <option value="generate">Generate acak dengan simbol</option>
-                <option value="custom">Tentukan sendiri</option>
-              </select>
+              <SearchableDropdown
+                value={passwordResetMode}
+                options={[
+                  { value: 'generate', label: 'Generate acak dengan simbol' },
+                  { value: 'custom', label: 'Tentukan sendiri' },
+                ]}
+                placeholder="Pilih metode"
+                searchPlaceholder="Cari metode"
+                showSearch={false}
+                ariaLabel="Pilih metode pembuatan kata sandi"
+                onChange={(value) => { setPasswordResetMode(value as PasswordResetMode); setError(''); }}
+              />
             </label>
             {passwordResetMode === 'generate'
               ? <p className="muted">Sistem membuat sandi acak 18 karakter yang selalu berisi huruf besar, angka, dan simbol.</p>
@@ -1871,6 +1980,21 @@ export default function App() {
               <button className="button primary" onClick={() => setResetCredentials(null)}>Selesai</button>
             </div>
           </div>
+        </div>
+      )}
+      {confirmationDialog && (
+        <div className="super-confirm-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) resolveConfirmation(false);
+        }}>
+          <section className="super-confirm-card" role="dialog" aria-modal="true" aria-labelledby="super-confirm-title" aria-describedby="super-confirm-message">
+            <span className="super-confirm-icon" aria-hidden="true">?</span>
+            <h2 id="super-confirm-title">{confirmationDialog.title}</h2>
+            <p id="super-confirm-message">{confirmationDialog.message}</p>
+            <div className="super-confirm-actions">
+              <button type="button" className="button secondary" autoFocus onClick={() => resolveConfirmation(false)}>Batal</button>
+              <button type="button" className="button primary" onClick={() => resolveConfirmation(true)}>{confirmationDialog.confirmLabel}</button>
+            </div>
+          </section>
         </div>
       )}
     </main>

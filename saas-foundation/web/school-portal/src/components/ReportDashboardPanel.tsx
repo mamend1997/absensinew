@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import ClockTimePicker from './ClockTimePicker';
+import DatePicker from './DatePicker';
 import TablePagination, { TABLE_PAGE_SIZE } from './TablePagination';
 import { isEarlyCheckout } from '../core/attendance.js';
 import { formatDisplayName } from '../core/presentation';
@@ -1464,7 +1465,7 @@ export default function ReportDashboardPanel({
             </div>}
           </label>}
           {recapPeriod === 'daily' && <label className="report-recap-date-control">
-            <input type="date" aria-label="Pilih tanggal rekap" value={recapDate} onChange={(event) => changeRecapDate(event.target.value)} />
+            <DatePicker ariaLabel="tanggal rekap" value={recapDate} onChange={changeRecapDate} />
           </label>}
           <div className="report-range-control">
             <button type="button" className="report-filter-trigger" aria-expanded={rangePopoverOpen} onClick={() => rangePopoverOpen ? setRangePopoverOpen(false) : openRangePopover()}>
@@ -1709,7 +1710,7 @@ export default function ReportDashboardPanel({
                 type="button"
                 className="report-recap-date-sort"
                 aria-label={`Urutan tanggal ${recapDateSort === 'desc' ? 'terbaru ke terlama' : 'terlama ke terbaru'}. Klik untuk mengubah.`}
-                title={`Urutan ${recapDateSort === 'desc' ? 'terbaru ke terlama' : 'terlama ke terbaru'}`}
+                data-tooltip={`Urutan ${recapDateSort === 'desc' ? 'terbaru ke terlama' : 'terlama ke terbaru'}`}
                 onClick={() => {
                   setRecapDateSort((current) => current === 'desc' ? 'asc' : 'desc');
                   setRecapPage(1);
@@ -1818,17 +1819,17 @@ export default function ReportDashboardPanel({
                 <td>{recapPeriod === 'monthly' ? minuteLabel(row.monthlyTotals.checkoutDiffMinutes) : '—'}</td>
                 <td className="report-recap-actions">
                   {tab === 'teachers' ? <>
-                    <button type="button" className="button secondary small report-recap-icon-button" aria-label={`Lihat absensi ${formatDisplayName(row.participant_name)}`} title="Lihat detail" onClick={() => openDetail(target, row.attendance_date)}>
+                    <button type="button" className="button secondary small report-recap-icon-button" aria-label={`Lihat absensi ${formatDisplayName(row.participant_name)}`} data-tooltip="Lihat detail" onClick={() => openDetail(target, row.attendance_date)}>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>
                     </button>
-                    {canEdit && <button type="button" className="button danger small report-recap-icon-button" aria-label={`Hapus absensi ${formatDisplayName(row.participant_name)}`} title="Hapus absensi" onClick={() => setAttendanceRowToDelete(row)}>
+                    {canEdit && <button type="button" className="button danger small report-recap-icon-button" aria-label={`Hapus absensi ${formatDisplayName(row.participant_name)}`} data-tooltip="Hapus absensi" onClick={() => setAttendanceRowToDelete(row)}>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 4v5m6-5v5" /></svg>
                     </button>}
                   </> : <>
-                    <button type="button" className="button secondary small report-recap-icon-button" aria-label={`Lihat absensi ${formatDisplayName(row.participant_name)}`} title="Lihat detail" onClick={() => openDetail(target, row.attendance_date)}>
+                    <button type="button" className="button secondary small report-recap-icon-button" aria-label={`Lihat absensi ${formatDisplayName(row.participant_name)}`} data-tooltip="Lihat detail" onClick={() => openDetail(target, row.attendance_date)}>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>
                     </button>
-                    {canEdit && <button type="button" className="button danger small report-recap-icon-button" aria-label={`Hapus absensi ${formatDisplayName(row.participant_name)}`} title="Hapus absensi" onClick={() => setAttendanceRowToDelete(row)}>
+                    {canEdit && <button type="button" className="button danger small report-recap-icon-button" aria-label={`Hapus absensi ${formatDisplayName(row.participant_name)}`} data-tooltip="Hapus absensi" onClick={() => setAttendanceRowToDelete(row)}>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 4v5m6-5v5" /></svg>
                     </button>}
                   </>}
@@ -1904,7 +1905,43 @@ export default function ReportDashboardPanel({
             const presentCount = dates.filter((date) => isPresentStatus(rowFor(target.id, date))).length;
             const percentage = dates.length ? Math.round((presentCount / dates.length) * 100) : 0;
             const closing = collapsingGroups.has(group);
-            return <tr className={`report-matrix-target-row${closing ? ' is-closing' : ''}`} style={closing ? undefined : { animationDelay: `${Math.min(targetIndex * 8, 600)}ms` }} key={target.id}><td><input type="checkbox" aria-label={`Pilih ${tab === 'teachers' ? 'pegawai' : ''} ${target.name}`} checked={selectedTargets.has(target.id)} onChange={() => toggleTarget(target.id)} /></td><td>{targetIndex + 1}</td><td><strong>{target.name}</strong>{!employeeList && <small>{target.group}</small>}</td>{dates.map((date) => { const row = rowFor(target.id, date); const holiday = dateIsHoliday(date); const future = date > today; const disabled = holiday || future; return <td className={holiday ? 'report-date-holiday' : ''} key={date}><button type="button" className="report-status-button" disabled={disabled} title={holiday ? 'Tanggal libur atau bukan hari kerja' : future ? 'Tanggal belum terlewati' : statusTooltip(row, timeZone)} aria-label={`${target.name}, ${detailDateLabel(date)}, ${disabled ? 'Tidak dapat diubah' : statusLabel(row)}`} onClick={() => openDetail(target, date)}><span className={`report-status-code ${holiday ? 'is-holiday' : future ? 'is-future' : statusClass(row)}`}>{holiday ? '-' : statusCode(row)}</span></button></td>; })}<td>{presentCount}/{dates.length} ({percentage}%)</td></tr>;
+            return (
+              <tr
+                className={`report-matrix-target-row${closing ? ' is-closing' : ''}`}
+                style={closing ? undefined : { animationDelay: `${Math.min(targetIndex * 8, 600)}ms` }}
+                key={target.id}
+              >
+                <td><input type="checkbox" aria-label={`Pilih ${tab === 'teachers' ? 'pegawai' : ''} ${target.name}`} checked={selectedTargets.has(target.id)} onChange={() => toggleTarget(target.id)} /></td>
+                <td>{targetIndex + 1}</td>
+                <td><strong>{target.name}</strong>{!employeeList && <small>{target.group}</small>}</td>
+                {dates.map((date) => {
+                  const row = rowFor(target.id, date);
+                  const holiday = dateIsHoliday(date);
+                  const future = date > today;
+                  const disabled = holiday || future;
+                  const tooltip = holiday
+                    ? 'Tanggal libur atau bukan hari kerja'
+                    : future
+                      ? 'Tanggal belum terlewati'
+                      : statusTooltip(row, timeZone);
+                  return (
+                    <td className={holiday ? 'report-date-holiday' : ''} key={date}>
+                      <button
+                        type="button"
+                        className="report-status-button"
+                        disabled={disabled}
+                        data-tooltip={tooltip}
+                        aria-label={`${target.name}, ${detailDateLabel(date)}, ${disabled ? 'Tidak dapat diubah' : statusLabel(row)}`}
+                        onClick={() => openDetail(target, date)}
+                      >
+                        <span className={`report-status-code ${holiday ? 'is-holiday' : future ? 'is-future' : statusClass(row)}`}>{holiday ? '-' : statusCode(row)}</span>
+                      </button>
+                    </td>
+                  );
+                })}
+                <td>{presentCount}/{dates.length} ({percentage}%)</td>
+              </tr>
+            );
           })}
         </tbody>;
         })}
@@ -1968,22 +2005,27 @@ export default function ReportDashboardPanel({
         </div>}
         {<div className="report-detail-status-edit">
           <label>Status kehadiran
-            <select
+            <SearchableDropdown
               value={detailStatus}
               disabled={!detailEditMode}
-              onChange={(event) => {
-                const status = event.target.value as 'default' | 'sakit' | 'izin';
+              showSearch={false}
+              ariaLabel="Status kehadiran"
+              placeholder="Pilih status"
+              searchPlaceholder="Cari status"
+              options={[
+                { value: 'default', label: 'Default / sesuai waktu' },
+                { value: 'sakit', label: 'Sakit' },
+                { value: 'izin', label: 'Izin' },
+              ]}
+              onChange={(value) => {
+                const status = value as 'default' | 'sakit' | 'izin';
                 setDetailStatus(status);
                 if (status === 'sakit' || status === 'izin') {
                   setDetailCheckIn('');
                   setDetailCheckOut('');
                 }
               }}
-            >
-              <option value="default">Default / sesuai waktu</option>
-              <option value="sakit">Sakit</option>
-              <option value="izin">Izin</option>
-            </select>
+            />
           </label>
         </div>}
         {tab === 'participants' && <label className="report-detail-note">Catatan / alasan perubahan (opsional)
