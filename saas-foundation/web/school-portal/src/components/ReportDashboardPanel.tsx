@@ -122,7 +122,7 @@ type StatusKey = 'hadir' | 'berlangsung' | 'tidak_sesuai' | 'terlambat' | 'pulan
 
 const STATUS_META: Record<StatusKey, { label: string; code: string; color: string }> = {
   hadir: { label: 'Hadir', code: 'H', color: '#315cf4' },
-  berlangsung: { label: 'Berlangsung', code: 'H', color: '#315cf4' },
+  berlangsung: { label: 'Berlangsung', code: 'H', color: '#8ec5ff' },
   tidak_sesuai: { label: 'Hadir tidak sesuai jadwal', code: 'HS', color: '#3b82f6' },
   terlambat: { label: 'Terlambat', code: 'H', color: '#f4c542' },
   pulang_cepat: { label: 'Pulang Cepat', code: 'H', color: '#ef4444' },
@@ -420,9 +420,17 @@ function statusFromRow(row: ReportRow | undefined): StatusKey {
   return 'alfa';
 }
 
+function matrixStatusFromRow(row: ReportRow | undefined): StatusKey {
+  const status = statusFromRow(row);
+  return status === 'pulang_cepat' &&
+    (row?.late_minutes ?? row?.menit_terlambat ?? 0) > 0
+    ? 'terlambat'
+    : status;
+}
+
 function statusCode(row: ReportRow | undefined): string {
   if (!row) return '-';
-  const status = statusFromRow(row);
+  const status = matrixStatusFromRow(row);
   return status === 'terlambat' || status === 'pulang_cepat'
     ? 'H'
     : STATUS_META[status].code;
@@ -430,7 +438,7 @@ function statusCode(row: ReportRow | undefined): string {
 
 function statusLabel(row: ReportRow | undefined): string {
   if (!row) return '—';
-  const status = statusFromRow(row);
+  const status = matrixStatusFromRow(row);
   return status === 'berlangsung'
     ? 'Berlangsung'
     : status === 'terlambat'
@@ -456,7 +464,17 @@ function statusTooltip(row: ReportRow | undefined, timeZone: string): string {
 }
 
 function statusClass(row: ReportRow | undefined): string {
-  return row ? `report-status-${statusFromRow(row)}` : 'report-status-empty';
+  return row ? `report-status-${matrixStatusFromRow(row)}` : 'report-status-empty';
+}
+
+function clockInDetailLabel(row: ReportRow | undefined): string {
+  if (!row?.check_in_at) return '—';
+  return (row.late_minutes ?? row.menit_terlambat ?? 0) > 0 ? 'Terlambat' : 'Tercatat';
+}
+
+function clockOutDetailLabel(row: ReportRow | undefined): string {
+  if (!row?.check_out_at) return '—';
+  return isEarlyCheckout(row) ? 'Pulang Cepat' : 'Tercatat';
 }
 
 function isPresentStatus(row: ReportRow | undefined): boolean {
@@ -1949,8 +1967,8 @@ export default function ReportDashboardPanel({
           <textarea value={detailNote} maxLength={300} onChange={(event) => setDetailNote(event.target.value)} placeholder="Contoh: Koreksi lupa absen, izin keluar/pulang, atau dispensasi" />
         </label>}
         <div className="report-detail-times">
-          <article><span>Clock-in</span><strong>{timeLabel(detailAttendanceRow?.check_in_at, timeZone)}</strong><small>{statusLabel(detailAttendanceRow)}</small></article>
-          <article><span>Clock-out</span><strong>{timeLabel(detailAttendanceRow?.check_out_at, timeZone)}</strong><small>{detailAttendanceRow?.check_out_at ? 'Tercatat' : '—'}</small></article>
+          <article><span>Clock-in</span><strong>{timeLabel(detailAttendanceRow?.check_in_at, timeZone)}</strong><small>{clockInDetailLabel(detailAttendanceRow)}</small></article>
+          <article><span>Clock-out</span><strong>{timeLabel(detailAttendanceRow?.check_out_at, timeZone)}</strong><small>{clockOutDetailLabel(detailAttendanceRow)}</small></article>
           <article><span>Izin keluar</span><strong>{detailPermissionRows.length
             ? detailPermissionRows.map((row) => timeLabel(row.permission_out_at, timeZone)).join(', ')
             : '—'}</strong><small>{detailPermissionRows.length ? 'Tercatat' : 'Tidak ada catatan izin'}</small></article>

@@ -642,7 +642,7 @@
   transition: transform 160ms ease;
 }
 .report-status-hadir { background: #e8f1ff; color: #315cf4; }
-.report-status-berlangsung { background: #315cf4; color: #fff; }
+.report-status-berlangsung { background: #bfdbfe; color: #1d4ed8; }
 .report-status-tidak_sesuai { background: #e8f1ff; color: #2563eb; }
 .report-status-terlambat { background: #f4c542; color: #6b4e00; }
 .report-status-pulang_cepat { background: #ef4444; color: #fff; }
