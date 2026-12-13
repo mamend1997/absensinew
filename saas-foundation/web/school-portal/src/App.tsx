@@ -34,6 +34,7 @@ import AttendanceSettingsPanel from './components/AttendanceSettingsPanel';
 import BulkStudentTransitionModal from './components/BulkStudentTransitionModal';
 import ClockTimePicker from './components/ClockTimePicker';
 import CustomSchedulePanel, {
+  type CustomEventAttendanceExport,
   type CustomEventAttendanceRow,
   type CustomScheduleParticipant,
 } from './components/CustomSchedulePanel';
@@ -5856,6 +5857,88 @@ export default function App() {
       }
     }
 
+  async function exportCustomEventAttendance(options: CustomEventAttendanceExport) {
+    if (!session) return;
+    setBusy(true);
+    try {
+      const ExcelJS = await loadExcelJS();
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = 'Ruang Hadir';
+      workbook.created = new Date();
+      const eventSlug = options.eventName
+        .toLocaleLowerCase('id')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'event';
+      const attendanceByDate = new Map(options.attendanceRows.map((row) => [
+        `${row.participant_id}:${row.attendance_date}`,
+        row,
+      ]));
+      const matrix = workbook.addWorksheet('Matriks Event');
+      matrix.mergeCells('A1', exportColumnName(options.dates.length + 3) + '1');
+      matrix.getCell('A1').value = `STATISTIK KEHADIRAN EVENT · ${options.eventName}`;
+      matrix.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 14 };
+      matrix.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315CF4' } };
+      matrix.getRow(1).alignment = { horizontal: 'center', vertical: 'middle' };
+      matrix.addRow(['Rentang tanggal', options.from, options.to]);
+      matrix.addRow(['No', 'Nama Peserta', 'Kelas', ...options.dates, 'Total Hadir']);
+      const header = matrix.getRow(3);
+      header.font = { bold: true, color: { argb: 'FF203052' } };
+      header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EFFF' } };
+      header.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      options.participants.forEach((participant, index) => {
+        const statuses = options.dates.map((date) =>
+          attendanceByDate.has(`${participant.id}:${date}`) ? 'Hadir' : 'Belum hadir');
+        matrix.addRow([
+          index + 1,
+          formatDisplayName(participant.full_name),
+          participant.classroom_name || 'Tanpa kelas',
+          ...statuses,
+          statuses.filter((status) => status === 'Hadir').length,
+        ]);
+      });
+      matrix.columns.forEach((column, index) => { column.width = index === 1 ? 28 : index === 2 ? 18 : 16; });
+      matrix.views = [{ state: 'frozen', xSplit: 3, ySplit: 3 }];
+
+      const log = workbook.addWorksheet('Log Kehadiran');
+      log.addRow(['No', 'Nama Peserta', 'Kode Peserta', 'Kelas', 'Tanggal', 'Status', 'Waktu Hadir', 'Metode']);
+      const logHeader = log.getRow(1);
+      logHeader.font = { bold: true, color: { argb: 'FF203052' } };
+      logHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EFFF' } };
+      logHeader.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      let rowNumber = 1;
+      options.dates.forEach((date) => options.participants.forEach((participant) => {
+        const attendance = attendanceByDate.get(`${participant.id}:${date}`);
+        log.addRow([
+          rowNumber++,
+          formatDisplayName(participant.full_name),
+          participant.participant_code || '',
+          participant.classroom_name || 'Tanpa kelas',
+          date,
+          attendance ? 'Hadir' : 'Belum hadir',
+          attendance ? toLocalTime(attendance.client_timestamp_utc) : '',
+          attendance ? attendance.scan_method === 'MANUAL_INPUT' ? 'Input manual' : 'Scan' : '',
+        ]);
+      }));
+      log.columns.forEach((column, index) => { column.width = [8, 28, 20, 18, 14, 16, 14, 18][index] ?? 16; });
+      log.views = [{ state: 'frozen', ySplit: 1 }];
+
+      const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+      const url = URL.createObjectURL(new Blob([bytes.buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `statistik-event-${eventSlug}-${options.from}_${options.to}.xlsx`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setMessage('File Excel statistik event berhasil diunduh.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Unduhan Excel statistik event gagal dibuat.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function importParticipants(file: File) {
     setBusy(true);
     setParticipantImportResult(null);
@@ -9215,7 +9298,9 @@ export default function App() {
                   is_active: participant.is_active,
                 }))}
                 timeZone={settings.timezone || session.school.timezone || 'Asia/Jakarta'}
+                canExport={can('attendance.export')}
                 loadEventAttendance={loadCustomEventAttendance}
+                onExportAttendance={exportCustomEventAttendance}
                 onBack={() => setPage('settings-attendance')}
                 requestConfirmation={requestConfirmation}
               />}

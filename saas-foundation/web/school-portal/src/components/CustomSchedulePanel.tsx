@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ClockTimePicker from './ClockTimePicker';
 import DateRangePicker from './DateRangePicker';
+import ReportDashboardPanel from './ReportDashboardPanel';
 import SearchableDropdown from './SearchableDropdown';
-import TablePagination, { TABLE_PAGE_SIZE } from './TablePagination';
 import './AttendanceSettingsPanel.css';
 
 export interface CustomScheduleMasterOption {
@@ -30,6 +30,15 @@ export interface CustomEventAttendanceRow {
   attendance_date: string;
   client_timestamp_utc: string;
   scan_method: 'SCAN_QR' | 'MANUAL_INPUT';
+}
+
+export interface CustomEventAttendanceExport {
+  eventName: string;
+  from: string;
+  to: string;
+  dates: string[];
+  participants: CustomScheduleParticipant[];
+  attendanceRows: CustomEventAttendanceRow[];
 }
 
 type CustomTarget = 'school' | 'classes' | 'extracurricular';
@@ -75,7 +84,9 @@ interface CustomSchedulePanelProps {
   extracurriculars: CustomScheduleMasterOption[];
   participants: CustomScheduleParticipant[];
   timeZone: string;
+  canExport: boolean;
   loadEventAttendance: (eventId: string, from: string, to: string) => Promise<CustomEventAttendanceRow[]>;
+  onExportAttendance: (payload: CustomEventAttendanceExport) => Promise<void>;
   onBack: () => void;
   requestConfirmation: (dialog: { title: string; message: string; confirmLabel: string }) => Promise<boolean>;
 }
@@ -147,22 +158,6 @@ function scheduledDates(event: CustomEvent, from: string, to: string, today: str
     current.setUTCDate(current.getUTCDate() + 1);
   }
   return dates;
-}
-
-function formatMatrixDate(value: string) {
-  return new Intl.DateTimeFormat('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    timeZone: 'UTC',
-  }).format(new Date(`${value}T12:00:00Z`));
-}
-
-function formatClock(value: string, timeZone: string) {
-  const normalized = value.trim().replace(' ', 'T');
-  const date = new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(normalized) ? normalized : `${normalized}Z`);
-  return Number.isNaN(date.getTime())
-    ? '—'
-    : new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', timeZone }).format(date);
 }
 
 function formatRange(startDate: string, endDate: string): string {
@@ -278,7 +273,9 @@ export default function CustomSchedulePanel({
   extracurriculars,
   participants,
   timeZone,
+  canExport,
   loadEventAttendance,
+  onExportAttendance,
   onBack,
   requestConfirmation,
 }: CustomSchedulePanelProps) {
@@ -296,8 +293,6 @@ export default function CustomSchedulePanel({
   const [statisticsAttendance, setStatisticsAttendance] = useState<CustomEventAttendanceRow[]>([]);
   const [statisticsLoading, setStatisticsLoading] = useState(false);
   const [statisticsError, setStatisticsError] = useState('');
-  const [statisticsSearch, setStatisticsSearch] = useState('');
-  const [statisticsPage, setStatisticsPage] = useState(1);
 
   useEffect(() => {
     if (!statisticsEvent) return;
@@ -375,47 +370,73 @@ export default function CustomSchedulePanel({
     ? scheduledDates(statisticsEvent, statisticsRange.from, statisticsRange.to, today).reverse()
     : [], [statisticsEvent, statisticsRange, today]);
   const attendanceDateSet = useMemo(() => new Set(statisticsDates), [statisticsDates]);
-  const eventAttendanceRows = useMemo(() => statisticsAttendance.filter((row) =>
-    attendanceDateSet.has(String(row.attendance_date).slice(0, 10))), [attendanceDateSet, statisticsAttendance]);
   const eventTargetIds = useMemo(() => new Set(eventTargetParticipants.map((participant) => String(participant.id))),
     [eventTargetParticipants]);
-  const countedAttendanceRows = eventAttendanceRows.filter((row) =>
-    eventTargetIds.has(String(row.participant_id)));
-  const expectedAttendanceCount = eventTargetIds.size * statisticsDates.length;
-  const attendanceRate = expectedAttendanceCount
-    ? Math.min(100, Math.round(countedAttendanceRows.length / expectedAttendanceCount * 100))
-    : 0;
-  const statisticsParticipants = useMemo(() => {
-    const rows = new Map(eventTargetParticipants.map((participant) => [String(participant.id), participant]));
-    for (const attendance of eventAttendanceRows) {
-      const id = String(attendance.participant_id);
-      if (!rows.has(id)) {
-        rows.set(id, {
-          id,
-          full_name: attendance.participant_name,
-          participant_code: attendance.participant_code,
-          classroom_id: '',
-          classroom_name: attendance.classroom_name,
-        });
-      }
-    }
-    const query = statisticsSearch.trim().toLocaleLowerCase('id');
-    return [...rows.values()]
-      .filter((participant) => !query || [
-        participant.full_name,
-        participant.participant_code,
-        participant.classroom_name,
-      ].some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query)))
-      .sort((left, right) => left.full_name.localeCompare(right.full_name, 'id'));
-  }, [eventAttendanceRows, eventTargetParticipants, statisticsSearch]);
-  const statisticsPageCount = Math.max(1, Math.ceil(statisticsParticipants.length / TABLE_PAGE_SIZE));
-  const visibleStatisticsParticipants = statisticsParticipants.slice(
-    (Math.min(statisticsPage, statisticsPageCount) - 1) * TABLE_PAGE_SIZE,
-    Math.min(statisticsPage, statisticsPageCount) * TABLE_PAGE_SIZE,
-  );
+  const participantsById = useMemo(() => new Map(
+    participants.map((participant) => [String(participant.id), participant]),
+  ), [participants]);
+  const participantsByCode = useMemo(() => new Map(
+    participants
+      .filter((participant) => participant.participant_code)
+      .map((participant) => [String(participant.participant_code).trim().toLocaleLowerCase('id'), participant]),
+  ), [participants]);
+  const eventAttendanceRows = useMemo(() => statisticsAttendance.flatMap((row) => {
+    if (!attendanceDateSet.has(String(row.attendance_date).slice(0, 10))) return [];
+    const matchedParticipant = participantsById.get(String(row.participant_id)) ??
+      participantsByCode.get(String(row.participant_code ?? '').trim().toLocaleLowerCase('id'));
+    if (!matchedParticipant || !eventTargetIds.has(String(matchedParticipant.id))) return [];
+    return [{
+      ...row,
+      participant_id: String(matchedParticipant.id),
+      participant_code: matchedParticipant.participant_code || row.participant_code,
+      participant_name: matchedParticipant.full_name,
+      classroom_name: matchedParticipant.classroom_name || row.classroom_name,
+      attendance_date: String(row.attendance_date).slice(0, 10),
+    }];
+  }), [attendanceDateSet, eventTargetIds, participantsByCode, participantsById, statisticsAttendance]);
   const attendanceByParticipantDate = useMemo(() => new Map(
     eventAttendanceRows.map((row) => [`${row.participant_id}:${String(row.attendance_date).slice(0, 10)}`, row]),
   ), [eventAttendanceRows]);
+  const dashboardDates = useMemo(() => statisticsDates.slice().reverse(), [statisticsDates]);
+  const eventDashboardRows = useMemo(() => eventTargetParticipants.flatMap((participant) =>
+    dashboardDates.map((date) => {
+      const attendance = attendanceByParticipantDate.get(`${participant.id}:${date}`);
+      const name = participant.full_name.trim();
+      return {
+        attendance_date: date,
+        participant_id: String(participant.id),
+        participant_name: name && !/^AUTO[-_ ]/i.test(name) ? name : 'Peserta didik',
+        participant_code: participant.participant_code ?? '',
+        classroom_name: participant.classroom_name ?? '',
+        check_in_at: attendance?.client_timestamp_utc ?? null,
+        check_out_at: null,
+        attendance_status: attendance ? 'hadir' : 'alfa',
+        note: attendance?.scan_method === 'MANUAL_INPUT' ? 'Input manual' : attendance ? 'Scan' : null,
+      };
+    })),
+  [attendanceByParticipantDate, dashboardDates, eventTargetParticipants]);
+  const eventDashboardMode = useMemo(() => statisticsEvent ? {
+    name: statisticsEvent.name,
+    dates: dashboardDates,
+    onExport: () => {
+      void onExportAttendance({
+        eventName: statisticsEvent.name,
+        from: statisticsRange.from,
+        to: statisticsRange.to,
+        dates: dashboardDates,
+        participants: eventTargetParticipants,
+        attendanceRows: eventAttendanceRows,
+      });
+    },
+  } : undefined, [
+    dashboardDates,
+    eventAttendanceRows,
+    eventTargetParticipants,
+    onExportAttendance,
+    statisticsEvent,
+    statisticsRange.from,
+    statisticsRange.to,
+  ]);
 
   function openStatistics(event: CustomEvent) {
     setStatisticsEvent(event);
@@ -425,8 +446,6 @@ export default function CustomSchedulePanel({
     });
     setStatisticsAttendance([]);
     setStatisticsError('');
-    setStatisticsSearch('');
-    setStatisticsPage(1);
   }
 
   function closeStatistics() {
@@ -558,65 +577,48 @@ export default function CustomSchedulePanel({
             <button type="button" className="button secondary small" aria-label="Tutup statistik" onClick={closeStatistics}><Icon kind="close" /></button>
           </header>
           <div className="custom-event-statistics-content">
-            <div className="custom-event-statistics-filters">
-              <label>Rentang tanggal
-                <DateRangePicker
-                  ariaLabel="Rentang tanggal statistik event"
-                  startDate={statisticsRange.from}
-                  endDate={statisticsRange.to}
-                  onChange={(from, to) => {
-                    setStatisticsRange({ from, to });
-                    setStatisticsPage(1);
-                  }}
-                />
-              </label>
-              <label className="attendance-search"><Icon kind="search" /><span className="sr-only">Cari peserta</span><input type="search" value={statisticsSearch} onChange={(event) => { setStatisticsSearch(event.target.value); setStatisticsPage(1); }} placeholder="Cari nama, kode, atau kelas" /></label>
-            </div>
             {statisticsLoading ? <div className="custom-event-statistics-message" role="status">Memuat statistik event...</div>
               : statisticsError ? <div className="alert error custom-event-statistics-error" role="alert">{statisticsError}</div>
-                : <>
-                  <div className="custom-event-statistics-summary">
-                    <article><span>Peserta sasaran</span><strong>{eventTargetParticipants.length}</strong></article>
-                    <article><span>Hari terlaksana</span><strong>{statisticsDates.length}</strong></article>
-                    <article><span>Total hadir</span><strong>{eventAttendanceRows.length}</strong></article>
-                    <article><span>Persentase kehadiran</span><strong>{attendanceRate}%</strong></article>
-                  </div>
-                  <div className="custom-event-statistics-table-wrap">
-                    <table className="custom-event-statistics-table">
-                      <thead><tr><th>Nama Peserta</th><th>Kelas</th>{statisticsDates.map((date) => <th key={date}>{formatMatrixDate(date)}</th>)}<th>Kehadiran</th></tr></thead>
-                      <tbody>
-                        {visibleStatisticsParticipants.map((participant) => {
-                          const presentCount = statisticsDates.reduce((count, date) =>
-                            count + (attendanceByParticipantDate.has(`${participant.id}:${date}`) ? 1 : 0), 0);
-                          return <tr key={participant.id}>
-                            <th scope="row"><span>{participant.full_name}</span><small>{participant.participant_code || '—'}</small></th>
-                            <td>{participant.classroom_name || '—'}</td>
-                            {statisticsDates.map((date) => {
-                              const attendance = attendanceByParticipantDate.get(`${participant.id}:${date}`);
-                              const statusText = attendance
-                                ? `Hadir pukul ${formatClock(attendance.client_timestamp_utc, timeZone)} · ${attendance.scan_method === 'MANUAL_INPUT' ? 'Input manual' : 'Scan'}`
-                                : 'Belum hadir';
-                              return <td className="custom-event-statistics-status-cell" key={date}>
-                                <span className={`event-matrix-status${attendance ? ' is-present' : ' is-absent'}`} data-tooltip={`${participant.full_name} · ${formatDate(date)} · ${statusText}`} tabIndex={0} role="img" aria-label={`${participant.full_name}, ${formatDate(date)}, ${statusText}`}>{attendance ? 'H' : '–'}</span>
-                              </td>;
-                            })}
-                            <td><span className="custom-event-attendance-total">{presentCount}/{statisticsDates.length || 0}</span></td>
-                          </tr>;
-                        })}
-                        {!visibleStatisticsParticipants.length && <tr><td className="custom-event-statistics-empty" colSpan={statisticsDates.length + 3}>Tidak ada data peserta pada rentang tanggal ini.</td></tr>}
-                      </tbody>
-                    </table>
-                  </div>
-                  <TablePagination
-                    page={Math.min(statisticsPage, statisticsPageCount)}
-                    pageSize={TABLE_PAGE_SIZE}
-                    total={statisticsParticipants.length}
-                    itemLabel="peserta"
-                    onPageChange={setStatisticsPage}
-                  />
-                </>}
+                : <ReportDashboardPanel
+                  reportRows={eventDashboardRows}
+                  employeeReportRows={[]}
+                  permissionRows={[]}
+                  participants={eventTargetParticipants.map((participant) => ({
+                    id: String(participant.id),
+                    full_name: participant.full_name,
+                    classroom_id: participant.classroom_id,
+                    classroom_name: participant.classroom_name,
+                    participant_code: participant.participant_code,
+                    is_active: participant.is_active,
+                  }))}
+                  classrooms={classes.map(({ id, name }) => ({ id, name }))}
+                  employees={[]}
+                  reportRangeFrom={statisticsRange.from}
+                  reportRangeTo={statisticsRange.to}
+                  today={today}
+                  timeZone={timeZone}
+                  weeklySchedules={[]}
+                  holidays={[]}
+                  canExport={canExport}
+                  canEdit={false}
+                  onRangeChange={(from, to) => setStatisticsRange({ from, to })}
+                  onDownload={() => undefined}
+                  onAddAttendance={() => undefined}
+                  onClearTargets={async () => false}
+                  onClearAttendanceEntries={async () => false}
+                  onUpdateAttendance={async () => {
+                    throw new Error('Perubahan absensi tidak tersedia pada statistik event.');
+                  }}
+                  onApplyBulkAttendance={async (payloads) => ({
+                    succeeded: [],
+                    skipped: payloads,
+                    failures: [],
+                  })}
+                  onLoadIndividualMonth={async () => ({ attendance: [], permissions: [] })}
+                  eventMode={eventDashboardMode}
+                />}
           </div>
-          <footer className="attendance-modal-footer"><span>Data khusus event ini · Tanggal terbaru ditampilkan lebih dahulu.</span><button type="button" className="button secondary" onClick={closeStatistics}>Tutup</button></footer>
+          <footer className="attendance-modal-footer"><span>Data, filter, dan matriks dibatasi untuk event ini.</span><button type="button" className="button secondary" onClick={closeStatistics}>Tutup</button></footer>
         </section>
       </div>, document.body)}
 
