@@ -2952,7 +2952,7 @@ const syncPermissionBatch = asyncRoute(async (req, res) => {
         participantId: participant.id,
         settings,
       });
-      if (calculation.date !== attendanceDate) {
+      if (calculation.date !== record.attendance_date) {
         throw fail(400, 'Jam absensi harus berada pada tanggal yang dipilih.', 'VALIDATION_ERROR');
       }
       if (!calculation.status) throw new Error(calculation.reason);
