@@ -170,7 +170,10 @@ function detailDateLabel(value: string): string {
 
 function timeForInput(value: string | null | undefined, timeZone: string): string {
   if (!value) return '';
-  const date = new Date(value);
+  const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+    ? value
+    : `${value.replace(' ', 'T')}Z`;
+  const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('en-GB', {
     timeZone,
