@@ -35,9 +35,101 @@ runInNewContext(
   `${script}\nthis.buildMonthlySummary = buildMonthlySummary;\nthis.readAttendanceCorrections = readAttendanceCorrections;\nthis.readMonthlySummaryState = readMonthlySummaryState;\nthis.buildSummaryEditCorrections = buildSummaryEditCorrections;\nthis.saveMonthlySummaryCorrections = saveMonthlySummaryCorrections;\nthis.monthSheetName = monthSheetName;\nthis.monthKeyFromSheetName = monthKeyFromSheetName;\nthis.getSummarySheet = getSummarySheet;\nthis.groupAttendanceRecordsByMonth = groupAttendanceRecordsByMonth;\nthis.formatDateLabel = formatDateLabel;\nthis.shouldIncludeAfterClear = shouldIncludeAfterClear;\nthis.clearSupersededAttendanceClearCorrections = clearSupersededAttendanceClearCorrections;\nthis.unmergeSummaryHeaders = unmergeSummaryHeaders;\n  this.isValidResetPin = isValidResetPin;\n  this.permissionSheetName = permissionSheetName;\n  this.buildPermissionSummary = buildPermissionSummary;\nthis.permissionEventIdsForTimes = permissionEventIdsForTimes;\n  this.normalizeSummaryCorrectionValue = normalizeSummaryCorrectionValue;
   this.fillMissingScheduledCheckOut = fillMissingScheduledCheckOut;
   this.updateExistingAttendanceRecord = updateExistingAttendanceRecord;
+  this.buildAttendanceLogRows = buildAttendanceLogRows;
+  this.removeSupersededManualAttendanceRows = removeSupersededManualAttendanceRows;
+  this.isValidSyncRecord = isValidSyncRecord;
+  this.dataHeaders = DATA_HEADERS;
   this.showCheckoutDifferenceColumns = showCheckoutDifferenceColumns;`,
   sandbox,
 );
+
+test('Apps Script exports attendance log rows in the monitoring workbook format', () => {
+  const rows = sandbox.buildAttendanceLogRows([
+    {
+      participant_id: '17',
+      participant_name: 'Maman',
+      classroom_name: 'Kelas 1',
+      attendance_date: '2026-11-23',
+      event_type: 'check_in',
+      client_timestamp: '2026-11-23 01:15:00.000',
+      attendance_status: 'terlambat',
+      late_minutes: 5,
+    },
+    {
+      participant_id: '17',
+      participant_name: 'Maman',
+      classroom_name: 'Kelas 1',
+      attendance_date: '2026-11-23',
+      event_type: 'check_out',
+      client_timestamp: '2026-11-23 08:00:00.000',
+      scheduled_check_out: '15:00:00',
+      attendance_status: 'pulang',
+      late_minutes: 0,
+    },
+  ], 'Asia/Jakarta');
+
+  assert.equal(rows.length, 1);
+  assert.deepEqual(Array.from(rows[0]), [
+    1, 'Maman', 'Kelas 1', '2026-11-23', '08:15:00', '15:00:00',
+    5, 1, 1, 0, 0, 0, 'TL', 'Peserta Didik',
+  ]);
+});
+
+test('Apps Script replaces superseded manual clock events for the same person and date', () => {
+  const headers = Array.from(sandbox.dataHeaders);
+  const makeRow = (id, eventType) => headers.map((header) => ({
+    id_unik: id,
+    participant_id: '17',
+    attendance_date: '2026-11-23',
+    event_type: eventType,
+  }[header] || ''));
+  const rows = [
+    makeRow('old-in', 'check_in'),
+    makeRow('old-out', 'check_out'),
+    makeRow('permission-out', 'permission_out'),
+  ];
+  const sheet = {
+    getLastRow: () => rows.length + 1,
+    getRange(_row, _column, count) {
+      return {
+        getDisplayValues: () => rows.slice(0, count).map((row) => row.map(String)),
+      };
+    },
+    deleteRow(rowNumber) {
+      rows.splice(rowNumber - 2, 1);
+    },
+  };
+
+  const months = sandbox.removeSupersededManualAttendanceRows(sheet, [
+    {
+      participant_id: '17',
+      attendance_date: '2026-11-23',
+      event_type: 'check_in',
+      scan_method: 'MANUAL_INPUT',
+    },
+    {
+      participant_id: '17',
+      attendance_date: '2026-11-23',
+      event_type: 'permission_check_out',
+      scan_method: 'MANUAL_INPUT',
+    },
+  ]);
+
+  assert.deepEqual(Array.from(months), ['2026-11']);
+  assert.deepEqual(rows.map((row) => row[headers.indexOf('event_type')]), ['permission_out']);
+});
+
+test('Apps Script validates employee UUIDs without changing participant ID rules', () => {
+  const record = {
+    id_unik: 'employee-scan-1',
+    participant_id: '0eb6bb88-3c88-4ee9-9bdb-f83c21924377',
+    attendance_date: '2026-11-23',
+    event_type: 'check_in',
+    client_timestamp: '2026-11-23 01:15:00.000',
+  };
+  assert.equal(sandbox.isValidSyncRecord(record, 'employee'), true);
+  assert.equal(sandbox.isValidSyncRecord(record, 'participant'), false);
+});
 
 test('Apps Script builds monthly permission exit and return sheet', () => {
   assert.equal(sandbox.permissionSheetName('2026-11'), 'Izin November 2026');

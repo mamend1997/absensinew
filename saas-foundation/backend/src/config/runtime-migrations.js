@@ -6,6 +6,23 @@ export async function ensureRuntimeMigrations(pool) {
     return;
   }
 
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS school_trash (
+      id CHAR(36) NOT NULL,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      item_type VARCHAR(40) NOT NULL,
+      summary VARCHAR(255) NOT NULL,
+      snapshot_json JSON NOT NULL,
+      actor_name VARCHAR(150) NOT NULL,
+      deleted_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      expires_at DATETIME(3) NOT NULL,
+      PRIMARY KEY (id),
+      KEY idx_school_trash_expiry (sekolah_id, expires_at, deleted_at),
+      CONSTRAINT fk_school_trash_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   const [attendanceColumns] = await pool.execute(
     `SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance_logs'`,
@@ -198,6 +215,187 @@ export async function ensureRuntimeMigrations(pool) {
     );
   }
 
+  const [userColumns] = await pool.execute(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'`,
+  );
+  const userColumnNames = new Set(userColumns.map((column) => column.COLUMN_NAME));
+  if (userColumnNames.size && !userColumnNames.has('qr_code')) {
+    await pool.execute('ALTER TABLE users ADD COLUMN qr_code VARCHAR(160) NULL AFTER whatsapp_phone');
+  }
+  const [userIndexes] = await pool.execute(
+    `SELECT INDEX_NAME FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'`,
+  );
+  if (userColumnNames.size && !userIndexes.some((index) => index.INDEX_NAME === 'uq_users_school_qr_code')) {
+    await pool.execute('ALTER TABLE users ADD UNIQUE KEY uq_users_school_qr_code (sekolah_id, qr_code)');
+  }
+  if (userColumnNames.size) {
+    await pool.execute(
+      `UPDATE users u JOIN roles r ON r.sekolah_id = u.sekolah_id AND r.id = u.role_id
+          SET u.qr_code = CONCAT('EMP-', REPLACE(UUID(), '-', ''))
+        WHERE u.qr_code IS NULL AND r.role_key <> 'admin-sekolah'`,
+    );
+  }
+
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS employees (
+      id CHAR(36) NOT NULL,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      name VARCHAR(150) NOT NULL,
+      position VARCHAR(100) NOT NULL,
+      phone VARCHAR(32) NULL,
+      employee_code VARCHAR(80) NULL,
+      qr_code VARCHAR(160) NOT NULL,
+      gender ENUM('Laki-laki','Perempuan') NULL,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_employees_school_id (sekolah_id, id),
+      UNIQUE KEY uq_employees_school_qr_code (sekolah_id, qr_code),
+      UNIQUE KEY uq_employees_school_code (sekolah_id, employee_code),
+      CONSTRAINT fk_employees_school FOREIGN KEY (sekolah_id)
+          REFERENCES schools (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS staff_operational_overrides (
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      weekday TINYINT UNSIGNED NOT NULL,
+      check_in_deadline TIME NULL,
+      check_out_start TIME NULL,
+      PRIMARY KEY (sekolah_id, user_id, weekday),
+      CONSTRAINT fk_staff_override_user FOREIGN KEY (sekolah_id, user_id)
+        REFERENCES users (sekolah_id, id) ON DELETE CASCADE,
+      CONSTRAINT chk_staff_override_weekday CHECK (weekday BETWEEN 0 AND 6),
+      CONSTRAINT chk_staff_override_has_schedule CHECK (
+        check_in_deadline IS NOT NULL OR check_out_start IS NOT NULL
+      )
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS employee_attendance_logs (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      id_unik CHAR(36) NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      employee_code_snapshot VARCHAR(160) NOT NULL,
+      employee_name_snapshot VARCHAR(150) NOT NULL,
+      attendance_date DATE NOT NULL,
+      event_type ENUM('check_in','check_out','permission_check_out','permission_out','permission_in') NOT NULL,
+      client_timestamp_utc DATETIME(3) NOT NULL,
+      scheduled_check_out TIME NULL,
+      attendance_status ENUM('hadir','terlambat','pulang','izin_keluar','izin_masuk') NOT NULL,
+      late_minutes DECIMAL(7,1) UNSIGNED NOT NULL DEFAULT 0.0,
+      scan_method ENUM('SCAN_QR','MANUAL_INPUT') NOT NULL DEFAULT 'SCAN_QR',
+      server_received_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_employee_attendance_idempotency (sekolah_id, id_unik),
+      UNIQUE KEY uq_employee_attendance_daily_event (sekolah_id, user_id, attendance_date, event_type),
+      CONSTRAINT fk_employee_attendance_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE,
+      CONSTRAINT fk_employee_attendance_user FOREIGN KEY (sekolah_id, user_id)
+        REFERENCES users (sekolah_id, id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  const [employeeStatusColumns] = await pool.execute(
+    `SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employee_attendance_logs'
+        AND COLUMN_NAME IN ('event_type','attendance_status')`,
+  );
+  const employeeEventColumn = employeeStatusColumns.find((column) => column.COLUMN_NAME === 'event_type');
+  if (employeeEventColumn && !String(employeeEventColumn.COLUMN_TYPE).includes("'sakit'")) {
+    await pool.execute(
+      `ALTER TABLE employee_attendance_logs
+       MODIFY COLUMN event_type ENUM('check_in','check_out','permission_check_out','permission_out','permission_in','sakit','izin') NOT NULL`,
+    );
+  }
+  const employeeStatusColumn = employeeStatusColumns.find((column) => column.COLUMN_NAME === 'attendance_status');
+  if (employeeStatusColumn && !String(employeeStatusColumn.COLUMN_TYPE).includes("'sakit'")) {
+    await pool.execute(
+      `ALTER TABLE employee_attendance_logs
+       MODIFY COLUMN attendance_status ENUM('hadir','terlambat','pulang','izin_keluar','izin_masuk','sakit','izin') NOT NULL`,
+    );
+  }
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS employee_operational_overrides (
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      employee_id CHAR(36) NOT NULL,
+      weekday TINYINT UNSIGNED NOT NULL,
+      check_in_deadline TIME NULL,
+      check_out_start TIME NULL,
+      PRIMARY KEY (sekolah_id, employee_id, weekday),
+      CONSTRAINT fk_employee_override_employee FOREIGN KEY (sekolah_id, employee_id)
+        REFERENCES employees (sekolah_id, id) ON DELETE CASCADE,
+      CONSTRAINT chk_employee_override_weekday CHECK (weekday BETWEEN 0 AND 6),
+      CONSTRAINT chk_employee_override_has_schedule CHECK (
+        check_in_deadline IS NOT NULL OR check_out_start IS NOT NULL
+      )
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS employee_attendance_records (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      id_unik CHAR(36) NOT NULL,
+      employee_id CHAR(36) NOT NULL,
+      employee_code_snapshot VARCHAR(160) NOT NULL,
+      employee_name_snapshot VARCHAR(150) NOT NULL,
+      attendance_date DATE NOT NULL,
+      event_type ENUM('check_in','check_out','permission_check_out','permission_out','permission_in','sakit','izin') NOT NULL,
+      client_timestamp_utc DATETIME(3) NOT NULL,
+      scheduled_check_out TIME NULL,
+      attendance_status ENUM('hadir','terlambat','pulang','izin_keluar','izin_masuk','sakit','izin') NOT NULL,
+      late_minutes DECIMAL(7,1) UNSIGNED NOT NULL DEFAULT 0.0,
+      scan_method ENUM('SCAN_QR','MANUAL_INPUT') NOT NULL DEFAULT 'SCAN_QR',
+      server_received_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_employee_record_idempotency (sekolah_id, id_unik),
+      UNIQUE KEY uq_employee_record_daily_event (sekolah_id, employee_id, attendance_date, event_type),
+      KEY idx_employee_record_report (sekolah_id, attendance_date, employee_id),
+      CONSTRAINT fk_employee_record_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE,
+      CONSTRAINT fk_employee_record_employee FOREIGN KEY (sekolah_id, employee_id)
+        REFERENCES employees (sekolah_id, id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS custom_event_attendance (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      id_unik CHAR(36) NOT NULL,
+      participant_id BIGINT UNSIGNED NOT NULL,
+      device_id BIGINT UNSIGNED NULL,
+      recorded_by BIGINT UNSIGNED NULL,
+      participant_code_snapshot VARCHAR(64) NOT NULL,
+      participant_name_snapshot VARCHAR(160) NOT NULL,
+      classroom_name_snapshot VARCHAR(120) NOT NULL,
+      event_id VARCHAR(100) NOT NULL,
+      event_name VARCHAR(180) NOT NULL,
+      attendance_date DATE NOT NULL,
+      client_timestamp_utc DATETIME(3) NOT NULL,
+      server_received_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      scan_method ENUM('SCAN_QR','MANUAL_INPUT') NOT NULL DEFAULT 'SCAN_QR',
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_custom_event_scan (sekolah_id, id_unik),
+      UNIQUE KEY uq_custom_event_participant_daily (sekolah_id, participant_id, event_id, attendance_date),
+      KEY idx_custom_event_attendance_date (sekolah_id, event_id, attendance_date),
+      CONSTRAINT fk_custom_event_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE,
+      CONSTRAINT fk_custom_event_participant FOREIGN KEY (sekolah_id, participant_id)
+        REFERENCES participants (sekolah_id, id),
+      CONSTRAINT fk_custom_event_device FOREIGN KEY (sekolah_id, device_id)
+        REFERENCES scanner_devices (sekolah_id, id),
+      CONSTRAINT fk_custom_event_user FOREIGN KEY (sekolah_id, recorded_by)
+        REFERENCES users (sekolah_id, id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS participant_late_notifications (
       id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -281,6 +479,9 @@ export async function ensureRuntimeMigrations(pool) {
   const columnNames = new Set(columns.map((column) => column.COLUMN_NAME));
   if (columnNames.size && !columnNames.has('whatsapp_phone')) {
     await pool.execute('ALTER TABLE users ADD COLUMN whatsapp_phone VARCHAR(20) NULL AFTER display_name');
+  }
+  if (columnNames.size && !columnNames.has('profile_photo_data')) {
+    await pool.execute('ALTER TABLE users ADD COLUMN profile_photo_data MEDIUMTEXT NULL AFTER whatsapp_phone');
   }
   if (columnNames.size && !columnNames.has('auth_version')) {
     await pool.execute('ALTER TABLE users ADD COLUMN auth_version INT UNSIGNED NOT NULL DEFAULT 0 AFTER password_hash');
@@ -403,6 +604,8 @@ export async function ensureRuntimeMigrations(pool) {
     CREATE TABLE IF NOT EXISTS school_google_sheets_sync_state (
       sekolah_id BIGINT UNSIGNED NOT NULL,
       last_synced_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+      last_synced_employee_record_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+      last_synced_employee_log_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
       attendance_payload_version SMALLINT UNSIGNED NOT NULL DEFAULT 0,
       last_attempt_at DATETIME NULL,
       last_success_at DATETIME NULL,
@@ -419,6 +622,16 @@ export async function ensureRuntimeMigrations(pool) {
   if (!syncStateColumns.some((column) => column.COLUMN_NAME === 'attendance_payload_version')) {
     await pool.execute(
       'ALTER TABLE school_google_sheets_sync_state ADD COLUMN attendance_payload_version SMALLINT UNSIGNED NOT NULL DEFAULT 0 AFTER last_synced_id',
+    );
+  }
+  if (!syncStateColumns.some((column) => column.COLUMN_NAME === 'last_synced_employee_record_id')) {
+    await pool.execute(
+      'ALTER TABLE school_google_sheets_sync_state ADD COLUMN last_synced_employee_record_id BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER last_synced_id',
+    );
+  }
+  if (!syncStateColumns.some((column) => column.COLUMN_NAME === 'last_synced_employee_log_id')) {
+    await pool.execute(
+      'ALTER TABLE school_google_sheets_sync_state ADD COLUMN last_synced_employee_log_id BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER last_synced_employee_record_id',
     );
   }
   await pool.execute(

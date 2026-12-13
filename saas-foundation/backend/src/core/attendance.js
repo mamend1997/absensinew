@@ -43,6 +43,7 @@ export function calculateAttendance({
   eventType,
   clientTimestamp,
   participantId,
+  employeeId,
   settings,
 }) {
   if (!settings || typeof settings !== 'object') {
@@ -72,9 +73,13 @@ export function calculateAttendance({
   if (!working || holiday) {
     return { date, status: null, lateMinutes: 0, reason: 'non_working_day' };
   }
-  const override = settings.participant_overrides?.find(
+  const overrides = employeeId == null
+    ? settings.participant_overrides
+    : settings.staff_overrides;
+  const override = overrides?.find(
     (item) =>
-      String(item.participant_id) === String(participantId) &&
+      String(employeeId == null ? item.participant_id : item.user_id) ===
+        String(employeeId == null ? participantId : employeeId) &&
       Number(item.weekday) === weekday,
   );
   if (eventType === 'check_out' || eventType === 'permission_check_out') {

@@ -266,6 +266,21 @@ CREATE TABLE IF NOT EXISTS roles (
         ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS school_trash (
+    id CHAR(36) NOT NULL,
+    sekolah_id BIGINT UNSIGNED NOT NULL,
+    item_type VARCHAR(40) NOT NULL,
+    summary VARCHAR(255) NOT NULL,
+    snapshot_json JSON NOT NULL,
+    actor_name VARCHAR(150) NOT NULL,
+    deleted_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    expires_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_school_trash_expiry (sekolah_id, expires_at, deleted_at),
+    CONSTRAINT fk_school_trash_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS units (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     sekolah_id BIGINT UNSIGNED NOT NULL,
@@ -301,6 +316,8 @@ CREATE TABLE IF NOT EXISTS users (
     username VARCHAR(80) NOT NULL,
     display_name VARCHAR(150) NOT NULL,
     whatsapp_phone VARCHAR(20) NULL,
+    profile_photo_data MEDIUMTEXT NULL,
+    qr_code VARCHAR(160) NULL,
     password_hash VARCHAR(255) NOT NULL,
     auth_version INT UNSIGNED NOT NULL DEFAULT 0,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -317,6 +334,26 @@ CREATE TABLE IF NOT EXISTS users (
         REFERENCES roles (sekolah_id, id),
     CONSTRAINT fk_users_classroom FOREIGN KEY (sekolah_id, classroom_id)
         REFERENCES classrooms (sekolah_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS employees (
+    id CHAR(36) NOT NULL,
+    sekolah_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(150) NOT NULL,
+    position VARCHAR(100) NOT NULL,
+    phone VARCHAR(32) NULL,
+    employee_code VARCHAR(80) NULL,
+    qr_code VARCHAR(160) NOT NULL,
+    gender ENUM('Laki-laki', 'Perempuan') NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_employees_school_id (sekolah_id, id),
+    UNIQUE KEY uq_employees_school_qr_code (sekolah_id, qr_code),
+    UNIQUE KEY uq_employees_school_code (sekolah_id, employee_code),
+    CONSTRAINT fk_employees_school FOREIGN KEY (sekolah_id) REFERENCES schools (id)
+        ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS school_registration_challenges (
@@ -396,6 +433,36 @@ CREATE TABLE IF NOT EXISTS participant_operational_overrides (
         REFERENCES participants (sekolah_id, id) ON DELETE CASCADE,
     CONSTRAINT chk_participant_override_weekday CHECK (weekday BETWEEN 0 AND 6),
     CONSTRAINT chk_participant_override_has_schedule CHECK (
+        check_in_deadline IS NOT NULL OR check_out_start IS NOT NULL
+    )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS staff_operational_overrides (
+    sekolah_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    weekday TINYINT UNSIGNED NOT NULL,
+    check_in_deadline TIME NULL,
+    check_out_start TIME NULL,
+    PRIMARY KEY (sekolah_id, user_id, weekday),
+    CONSTRAINT fk_staff_override_user FOREIGN KEY (sekolah_id, user_id)
+        REFERENCES users (sekolah_id, id) ON DELETE CASCADE,
+    CONSTRAINT chk_staff_override_weekday CHECK (weekday BETWEEN 0 AND 6),
+    CONSTRAINT chk_staff_override_has_schedule CHECK (
+        check_in_deadline IS NOT NULL OR check_out_start IS NOT NULL
+    )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS employee_operational_overrides (
+    sekolah_id BIGINT UNSIGNED NOT NULL,
+    employee_id CHAR(36) NOT NULL,
+    weekday TINYINT UNSIGNED NOT NULL,
+    check_in_deadline TIME NULL,
+    check_out_start TIME NULL,
+    PRIMARY KEY (sekolah_id, employee_id, weekday),
+    CONSTRAINT fk_employee_override_employee FOREIGN KEY (sekolah_id, employee_id)
+        REFERENCES employees (sekolah_id, id) ON DELETE CASCADE,
+    CONSTRAINT chk_employee_override_weekday CHECK (weekday BETWEEN 0 AND 6),
+    CONSTRAINT chk_employee_override_has_schedule CHECK (
         check_in_deadline IS NOT NULL OR check_out_start IS NOT NULL
     )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -505,6 +572,55 @@ CREATE TABLE IF NOT EXISTS attendance_logs (
         OR
         (event_type = 'permission_in' AND attendance_status = 'izin_masuk' AND late_minutes = 0)
     )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS employee_attendance_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    sekolah_id BIGINT UNSIGNED NOT NULL,
+    id_unik CHAR(36) NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    employee_code_snapshot VARCHAR(160) NOT NULL,
+    employee_name_snapshot VARCHAR(150) NOT NULL,
+    attendance_date DATE NOT NULL,
+    event_type ENUM('check_in', 'check_out', 'permission_check_out', 'permission_out', 'permission_in') NOT NULL,
+    client_timestamp_utc DATETIME(3) NOT NULL,
+    scheduled_check_out TIME NULL,
+    attendance_status ENUM('hadir', 'terlambat', 'pulang', 'izin_keluar', 'izin_masuk') NOT NULL,
+    late_minutes DECIMAL(7,1) UNSIGNED NOT NULL DEFAULT 0.0,
+    scan_method ENUM('SCAN_QR', 'MANUAL_INPUT') NOT NULL DEFAULT 'SCAN_QR',
+    server_received_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_employee_attendance_idempotency (sekolah_id, id_unik),
+    UNIQUE KEY uq_employee_attendance_daily_event (sekolah_id, user_id, attendance_date, event_type),
+    CONSTRAINT fk_employee_attendance_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE,
+    CONSTRAINT fk_employee_attendance_user FOREIGN KEY (sekolah_id, user_id)
+        REFERENCES users (sekolah_id, id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS employee_attendance_records (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    sekolah_id BIGINT UNSIGNED NOT NULL,
+    id_unik CHAR(36) NOT NULL,
+    employee_id CHAR(36) NOT NULL,
+    employee_code_snapshot VARCHAR(160) NOT NULL,
+    employee_name_snapshot VARCHAR(150) NOT NULL,
+    attendance_date DATE NOT NULL,
+    event_type ENUM('check_in', 'check_out', 'permission_check_out', 'permission_out', 'permission_in', 'sakit', 'izin') NOT NULL,
+    client_timestamp_utc DATETIME(3) NOT NULL,
+    scheduled_check_out TIME NULL,
+    attendance_status ENUM('hadir', 'terlambat', 'pulang', 'izin_keluar', 'izin_masuk', 'sakit', 'izin') NOT NULL,
+    late_minutes DECIMAL(7,1) UNSIGNED NOT NULL DEFAULT 0.0,
+    scan_method ENUM('SCAN_QR', 'MANUAL_INPUT') NOT NULL DEFAULT 'SCAN_QR',
+    server_received_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_employee_record_idempotency (sekolah_id, id_unik),
+    UNIQUE KEY uq_employee_record_daily_event (sekolah_id, employee_id, attendance_date, event_type),
+    KEY idx_employee_record_report (sekolah_id, attendance_date, employee_id),
+    CONSTRAINT fk_employee_record_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE,
+    CONSTRAINT fk_employee_record_employee FOREIGN KEY (sekolah_id, employee_id)
+        REFERENCES employees (sekolah_id, id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS participant_late_notifications (

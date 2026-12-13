@@ -36,7 +36,12 @@ import {
   normalizeCameraRotation,
   rotateCameraByQuarterTurn,
 } from '../../web/school-portal/src/core/camera-orientation.js';
-import { getDefaultPage } from '../../web/school-portal/src/core/navigation.js';
+import {
+  getDefaultPage,
+  getPageFromLocation,
+  getPathForPage,
+  isMobileEnvironment,
+} from '../../web/school-portal/src/core/navigation.js';
 
 test('school codes keep leading zeroes, validate manual changes, and retry collisions', async () => {
   assert.equal(isValidSchoolCode('0042'), true);
@@ -177,6 +182,48 @@ test('checkout uses a participant-specific departure time for its weekday', () =
   assert.deepEqual(browserResult, beforeOverride);
   assert.equal(afterOverride.status, 'pulang');
   assert.equal(afterOverride.scheduledCheckOut, '14:30:00');
+});
+
+test('employee custom schedules apply only to that employee in server and browser calculations', () => {
+  const staffSettings = {
+    ...settings,
+    staff_overrides: [{
+      user_id: 'employee-1',
+      weekday: 1,
+      check_in_deadline: '08:10:00',
+      check_out_start: '14:30:00',
+    }],
+  };
+  const employeeCheckIn = calculateAttendance({
+    eventType: 'check_in',
+    clientTimestamp: '2026-11-23T01:08:00.000Z',
+    employeeId: 'employee-1',
+    settings: staffSettings,
+  });
+  const browserCheckIn = calculateBrowserAttendance({
+    eventType: 'check_in',
+    clientTimestamp: '2026-11-23T01:08:00.000Z',
+    employeeId: 'employee-1',
+    settings: staffSettings,
+  });
+  const employeeCheckOut = calculateAttendance({
+    eventType: 'check_out',
+    clientTimestamp: '2026-11-23T07:29:00.000Z',
+    employeeId: 'employee-1',
+    settings: staffSettings,
+  });
+  const participantCheckIn = calculateAttendance({
+    eventType: 'check_in',
+    clientTimestamp: '2026-11-23T01:08:00.000Z',
+    participantId: 'employee-1',
+    settings: staffSettings,
+  });
+
+  assert.equal(employeeCheckIn.status, 'hadir');
+  assert.deepEqual(browserCheckIn, employeeCheckIn);
+  assert.equal(employeeCheckOut.reason, 'before_check_out_start');
+  assert.equal(employeeCheckOut.scheduledCheckOut, '14:30:00');
+  assert.equal(participantCheckIn.status, 'terlambat');
 });
 
 test('attendance calculation retains seconds as tenths of a late minute', () => {
@@ -434,6 +481,38 @@ test('attendance report forces late minutes to zero when check-in status is not 
 
   assert.equal(rows[0].attendance_status, 'hadir');
   assert.equal(rows[0].late_minutes, 0);
+});
+
+test('attendance report identifies a permission check-out in the aggregated row', () => {
+  const rows = aggregateAttendanceReport([{
+    attendance_date: '2026-11-23',
+    participant_id: 'p1',
+    participant_code: 'P1',
+    participant_name: 'Peserta Satu',
+    classroom_name: 'Kelas 1',
+    event_type: 'permission_check_out',
+    client_timestamp_utc: '2026-11-23 08:05:00',
+  }]);
+
+  assert.equal(rows[0].check_out_event_type, 'permission_check_out');
+});
+
+test('attendance report represents employee sickness and leave statuses without check-in data', () => {
+  const rows = aggregateAttendanceReport([{
+    attendance_date: '2026-11-23',
+    participant_id: 'employee-1',
+    participant_code: 'E1',
+    participant_name: 'Pegawai Satu',
+    classroom_name: 'Guru',
+    event_type: 'izin',
+    attendance_status: 'izin',
+    client_timestamp_utc: '2026-11-23 01:00:00',
+  }]);
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].attendance_status, 'izin');
+  assert.equal(rows[0].check_in_at, null);
+  assert.equal(rows[0].check_out_at, null);
 });
 
 test('permission report pairs each return with one prior outing and leaves open outings undurated', () => {
@@ -704,22 +783,86 @@ test('offline scanner recognizes browser fetch failures without hiding API error
   assert.equal(isNetworkUnavailableError(new TypeError('Invalid URL')), false);
 });
 
-test('default route opens scanner for scanner users, including offline-capable sessions', () => {
+test('default route is scanner only on mobile and dashboard on desktop', () => {
   assert.equal(getDefaultPage({
     subscriptionExpired: false,
     billingReturn: false,
     canScan: true,
+    isMobile: true,
   }), 'scanner');
   assert.equal(getDefaultPage({
     subscriptionExpired: false,
     billingReturn: false,
+    canScan: true,
+    isMobile: false,
+  }), 'dashboard');
+  assert.equal(getDefaultPage({
+    subscriptionExpired: false,
+    billingReturn: false,
     canScan: false,
+    isMobile: true,
   }), 'dashboard');
   assert.equal(getDefaultPage({
     subscriptionExpired: true,
     billingReturn: false,
     canScan: true,
+    isMobile: true,
   }), 'billing');
+});
+
+test('mobile detection recognizes native, APK, mobile user agents, and touch viewports', () => {
+  assert.equal(isMobileEnvironment({ nativePlatform: true }), true);
+  assert.equal(isMobileEnvironment({ userAgent: 'RuangHadir/1.0 Android WebView' }), true);
+  assert.equal(isMobileEnvironment({ search: '?app=apk' }), true);
+  assert.equal(isMobileEnvironment({
+    userAgent: 'Mozilla/5.0 Desktop',
+    viewportWidth: 1440,
+    coarsePointer: false,
+  }), false);
+  assert.equal(isMobileEnvironment({
+    userAgent: 'Mozilla/5.0 Desktop',
+    viewportWidth: 700,
+    coarsePointer: true,
+  }), true);
+});
+
+test('explicit page query and hash routes override the environment default', () => {
+  assert.equal(getPageFromLocation('?page=dashboard', ''), 'dashboard');
+  assert.equal(getPageFromLocation('', '#scanner'), 'scanner');
+  assert.equal(getPageFromLocation('?page=monitoring', ''), 'reports');
+  assert.equal(getPageFromLocation('?page=unknown', ''), null);
+});
+
+test('clean page slugs resolve independently and map back to canonical paths', () => {
+  const slugs = [
+    ['/beranda', 'dashboard'],
+    ['/absensi-kehadiran', 'scanner'],
+    ['/monitoring-kehadiran', 'reports'],
+    ['/master-data/identitas-sekolah', 'settings-identity'],
+    ['/master-data/data-pegawai', 'roles'],
+    ['/master-data/data-siswa', 'participants'],
+    ['/master-data/data-kelas', 'classrooms'],
+    ['/pengaturan/scanner', 'settings-scanner'],
+    ['/pengaturan/absensi', 'settings-attendance'],
+    ['/pengaturan/jadwal', 'settings-schedule'],
+    ['/pengaturan/manajemen-pengguna', 'accounts'],
+    ['/pengaturan/wa-gateway', 'settings-gateway'],
+    ['/pengaturan/backup-restore', 'settings-backup'],
+    ['/pengaturan/kotak-sampah', 'settings-trash'],
+    ['/pengaturan/log-aktivitas', 'settings-activity-log'],
+    ['/layanan-aplikasi', 'downloads'],
+    ['/langganan', 'billing'],
+  ];
+  for (const [slug, page] of slugs) {
+    assert.equal(getPageFromLocation('', '', slug), page);
+    assert.equal(getPathForPage(page), slug);
+  }
+  assert.equal(getPageFromLocation('', '', '/pengaturan/manajemen-akun'), 'accounts');
+  assert.equal(getPageFromLocation('', '', '/beranda/'), 'dashboard');
+  assert.equal(getPageFromLocation('', '', '/login'), null);
+  assert.equal(getPageFromLocation('', '', '/tidak-dikenal'), null);
+  assert.equal(getPageFromLocation('?page=settings', ''), 'settings-scanner');
+  assert.equal(getPageFromLocation('?billing=return', ''), 'billing');
 });
 
 test('school login accepts supported token response keys and rejects malformed tokens', () => {

@@ -60,6 +60,53 @@ CREATE TABLE IF NOT EXISTS "attendance_logs" (
   CONSTRAINT "chk_attendance_status_event" CHECK (((("event_type" in ('check_out','permission_check_out')) and ("attendance_status" = 'pulang') and ("late_minutes" = 0)) or (("event_type" = 'check_in') and ("attendance_status" in ('hadir','terlambat')) and ((("attendance_status" = 'hadir') and ("late_minutes" = 0)) or (("attendance_status" = 'terlambat') and ("late_minutes" > 0)))) or (("event_type" = 'permission_out') and ("attendance_status" = 'izin_keluar') and ("late_minutes" = 0)) or (("event_type" = 'permission_in') and ("attendance_status" = 'izin_masuk') and ("late_minutes" = 0))))
 );
 
+CREATE TABLE IF NOT EXISTS "employee_attendance_logs" (
+  "id" INTEGER NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "id_unik" TEXT NOT NULL,
+  "user_id" INTEGER NOT NULL,
+  "employee_code_snapshot" TEXT NOT NULL,
+  "employee_name_snapshot" TEXT NOT NULL,
+  "attendance_date" TEXT NOT NULL,
+  "event_type" TEXT NOT NULL,
+  "client_timestamp_utc" TEXT NOT NULL,
+  "scheduled_check_out" TEXT DEFAULT NULL,
+  "attendance_status" TEXT NOT NULL,
+  "late_minutes" NUMERIC NOT NULL DEFAULT '0.0',
+  "scan_method" TEXT NOT NULL DEFAULT 'SCAN_QR',
+  "server_received_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("id"),
+  UNIQUE ("sekolah_id", "id_unik"),
+  UNIQUE ("sekolah_id", "user_id", "attendance_date", "event_type"),
+  CONSTRAINT "fk_employee_attendance_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE,
+  CONSTRAINT "fk_employee_attendance_user" FOREIGN KEY ("sekolah_id", "user_id") REFERENCES "users" ("sekolah_id", "id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "custom_event_attendance" (
+  "id" INTEGER NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "id_unik" TEXT NOT NULL,
+  "participant_id" INTEGER NOT NULL,
+  "device_id" INTEGER DEFAULT NULL,
+  "recorded_by" INTEGER DEFAULT NULL,
+  "participant_code_snapshot" TEXT NOT NULL,
+  "participant_name_snapshot" TEXT NOT NULL,
+  "classroom_name_snapshot" TEXT NOT NULL,
+  "event_id" TEXT NOT NULL,
+  "event_name" TEXT NOT NULL,
+  "attendance_date" TEXT NOT NULL,
+  "client_timestamp_utc" TEXT NOT NULL,
+  "server_received_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "scan_method" TEXT NOT NULL DEFAULT 'SCAN_QR',
+  PRIMARY KEY ("id"),
+  UNIQUE ("sekolah_id", "id_unik"),
+  UNIQUE ("sekolah_id", "participant_id", "event_id", "attendance_date"),
+  CONSTRAINT "fk_custom_event_device" FOREIGN KEY ("sekolah_id", "device_id") REFERENCES "scanner_devices" ("sekolah_id", "id"),
+  CONSTRAINT "fk_custom_event_participant" FOREIGN KEY ("sekolah_id", "participant_id") REFERENCES "participants" ("sekolah_id", "id"),
+  CONSTRAINT "fk_custom_event_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE,
+  CONSTRAINT "fk_custom_event_user" FOREIGN KEY ("sekolah_id", "recorded_by") REFERENCES "users" ("sekolah_id", "id")
+);
+
 CREATE TABLE IF NOT EXISTS "classrooms" (
   "id" INTEGER NOT NULL,
   "sekolah_id" INTEGER NOT NULL,
@@ -238,6 +285,20 @@ CREATE TABLE IF NOT EXISTS "roles" (
   CONSTRAINT "fk_roles_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS "school_trash" (
+  "id" TEXT NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "item_type" TEXT NOT NULL,
+  "summary" TEXT NOT NULL,
+  "snapshot_json" TEXT NOT NULL,
+  "actor_name" TEXT NOT NULL,
+  "deleted_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "expires_at" TEXT NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "fk_school_trash_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS "idx_school_trash_expiry" ON "school_trash" ("sekolah_id", "expires_at", "deleted_at");
+
 CREATE TABLE IF NOT EXISTS "scanner_devices" (
   "id" INTEGER NOT NULL,
   "sekolah_id" INTEGER NOT NULL,
@@ -278,6 +339,8 @@ CREATE TABLE IF NOT EXISTS "school_google_sheets_config" (
 CREATE TABLE IF NOT EXISTS "school_google_sheets_sync_state" (
   "sekolah_id" INTEGER NOT NULL,
   "last_synced_id" INTEGER NOT NULL DEFAULT '0',
+  "last_synced_employee_record_id" INTEGER NOT NULL DEFAULT '0',
+  "last_synced_employee_log_id" INTEGER NOT NULL DEFAULT '0',
   "attendance_payload_version" INTEGER NOT NULL DEFAULT '0',
   "last_attempt_at" TEXT DEFAULT NULL,
   "last_success_at" TEXT DEFAULT NULL,
@@ -458,6 +521,8 @@ CREATE TABLE IF NOT EXISTS "users" (
   "username" TEXT NOT NULL,
   "display_name" TEXT NOT NULL,
   "whatsapp_phone" TEXT DEFAULT NULL,
+  "profile_photo_data" TEXT DEFAULT NULL,
+  "qr_code" TEXT DEFAULT NULL,
   "password_hash" TEXT NOT NULL,
   "auth_version" INTEGER NOT NULL DEFAULT '0',
   "is_active" INTEGER NOT NULL DEFAULT '1',
@@ -471,6 +536,73 @@ CREATE TABLE IF NOT EXISTS "users" (
   CONSTRAINT "fk_users_role" FOREIGN KEY ("sekolah_id", "role_id") REFERENCES "roles" ("sekolah_id", "id"),
   CONSTRAINT "fk_users_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS "employees" (
+  "id" TEXT NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "name" TEXT NOT NULL,
+  "position" TEXT NOT NULL,
+  "phone" TEXT DEFAULT NULL,
+  "employee_code" TEXT DEFAULT NULL,
+  "qr_code" TEXT NOT NULL,
+  "gender" TEXT DEFAULT NULL,
+  "is_active" INTEGER NOT NULL DEFAULT '1',
+  "created_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("id"),
+  UNIQUE ("sekolah_id", "id"),
+  UNIQUE ("sekolah_id", "qr_code"),
+  UNIQUE ("sekolah_id", "employee_code"),
+  CONSTRAINT "fk_employees_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "staff_operational_overrides" (
+  "sekolah_id" INTEGER NOT NULL,
+  "user_id" INTEGER NOT NULL,
+  "weekday" INTEGER NOT NULL,
+  "check_in_deadline" TEXT DEFAULT NULL,
+  "check_out_start" TEXT DEFAULT NULL,
+  PRIMARY KEY ("sekolah_id", "user_id", "weekday"),
+  CONSTRAINT "fk_staff_override_user" FOREIGN KEY ("sekolah_id", "user_id") REFERENCES "users" ("sekolah_id", "id") ON DELETE CASCADE,
+  CONSTRAINT "chk_staff_override_weekday" CHECK ("weekday" BETWEEN 0 AND 6),
+  CONSTRAINT "chk_staff_override_has_schedule" CHECK ("check_in_deadline" IS NOT NULL OR "check_out_start" IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS "employee_operational_overrides" (
+  "sekolah_id" INTEGER NOT NULL,
+  "employee_id" TEXT NOT NULL,
+  "weekday" INTEGER NOT NULL,
+  "check_in_deadline" TEXT DEFAULT NULL,
+  "check_out_start" TEXT DEFAULT NULL,
+  PRIMARY KEY ("sekolah_id", "employee_id", "weekday"),
+  CONSTRAINT "fk_employee_override_employee" FOREIGN KEY ("sekolah_id", "employee_id") REFERENCES "employees" ("sekolah_id", "id") ON DELETE CASCADE,
+  CONSTRAINT "chk_employee_override_weekday" CHECK ("weekday" BETWEEN 0 AND 6),
+  CONSTRAINT "chk_employee_override_has_schedule" CHECK ("check_in_deadline" IS NOT NULL OR "check_out_start" IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS "employee_attendance_records" (
+  "id" INTEGER NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "id_unik" TEXT NOT NULL,
+  "employee_id" TEXT NOT NULL,
+  "employee_code_snapshot" TEXT NOT NULL,
+  "employee_name_snapshot" TEXT NOT NULL,
+  "attendance_date" TEXT NOT NULL,
+  "event_type" TEXT NOT NULL,
+  "client_timestamp_utc" TEXT NOT NULL,
+  "scheduled_check_out" TEXT DEFAULT NULL,
+  "attendance_status" TEXT NOT NULL,
+  "late_minutes" NUMERIC NOT NULL DEFAULT '0.0',
+  "scan_method" TEXT NOT NULL DEFAULT 'SCAN_QR',
+  "server_received_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("id"),
+  UNIQUE ("sekolah_id", "id_unik"),
+  UNIQUE ("sekolah_id", "employee_id", "attendance_date", "event_type"),
+  CONSTRAINT "fk_employee_record_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE,
+  CONSTRAINT "fk_employee_record_employee" FOREIGN KEY ("sekolah_id", "employee_id") REFERENCES "employees" ("sekolah_id", "id") ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS "idx_employee_record_report"
+  ON "employee_attendance_records" ("sekolah_id", "attendance_date", "employee_id");
 
 CREATE TABLE IF NOT EXISTS "weekly_operational_schedules" (
   "sekolah_id" INTEGER NOT NULL,

@@ -1,0 +1,71 @@
+.settings-trash-panel {
+  padding: 18px;
+}
+
+.settings-trash-panel .trash-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.settings-trash-panel .trash-icon-action {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid #dbe5f3;
+  border-radius: 10px;
+  background: #f7faff;
+  color: #2563a6;
+  cursor: pointer;
+}
+
+.settings-trash-panel .trash-icon-action:hover:not(:disabled) {
+  background: #eaf2ff;
+}
+
+.settings-trash-panel .trash-icon-action.permanent-delete {
+  border-color: #f1d8d5;
+  background: #fff8f7;
+  color: #b42318;
+}
+
+.settings-trash-panel .trash-icon-action.permanent-delete:hover:not(:disabled) {
+  background: #fff0ee;
+}
+
+.settings-trash-panel .trash-icon-action:focus-visible {
+  outline: 2px solid #2563a6;
+  outline-offset: 2px;
+}
+
+.settings-trash-panel .trash-icon-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.settings-trash-panel .trash-icon-action svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.settings-trash-panel .trash-error {
+  color: #b42318;
+  margin: 0 0 12px;
+}
+
+@media (max-width: 700px) {
+  .settings-trash-panel {
+    padding: 12px;
+  }
+
+  .settings-trash-panel .trash-actions {
+    align-items: center;
+  }
+}

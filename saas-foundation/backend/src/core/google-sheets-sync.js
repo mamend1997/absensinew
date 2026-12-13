@@ -7,7 +7,7 @@ export { validateAppsScriptWebAppUrl } from './google-sheets-url.js';
 
 const SYNC_BATCH_SIZE = 100;
 const MAX_BATCHES_PER_RUN = 5;
-const ATTENDANCE_PAYLOAD_VERSION = 2;
+const ATTENDANCE_PAYLOAD_VERSION = 3;
 
 export function describeAppsScriptResponse(responseStatus, contentType, text) {
   if (/file yang anda minta tidak ada|file you have requested does not exist/i.test(text)) {
@@ -16,7 +16,12 @@ export function describeAppsScriptResponse(responseStatus, contentType, text) {
   return `Apps Script membalas bukan JSON (HTTP ${responseStatus}, ${contentType}). Pastikan Web App sudah di-deploy, dijalankan sebagai pemilik spreadsheet, dapat diakses Anyone, dan URL berakhir dengan /exec.`;
 }
 
-export async function sendAttendanceToGoogleSheets({ schoolId, ids, connection = pool }) {
+export async function sendAttendanceToGoogleSheets({
+  schoolId,
+  ids,
+  personType = 'participant',
+  connection = pool,
+}) {
   if (!ids.length) return;
   const [[settings]] = await connection.execute(
     `SELECT web_app_url, token_ciphertext, token_iv, token_auth_tag
@@ -29,7 +34,37 @@ export async function sendAttendanceToGoogleSheets({ schoolId, ids, connection =
   }
 
   const placeholders = ids.map(() => '?').join(', ');
-  const scheduleUpdate = connection.dialect === 'sqlite'
+  let rows;
+  if (personType === 'employee') {
+    [rows] = await connection.execute(
+      `SELECT a.id_unik, CAST(a.employee_id AS CHAR) AS participant_id,
+              UNIX_TIMESTAMP(a.server_received_at) * 1000 AS server_received_at_ms,
+              a.employee_code_snapshot AS participant_code,
+              a.employee_name_snapshot AS participant_name,
+              COALESCE(e.position, 'Pegawai') AS classroom_name,
+              a.attendance_date, a.event_type, a.client_timestamp_utc,
+              TIME_FORMAT(a.scheduled_check_out, '%H:%i:%s') AS scheduled_check_out,
+              a.attendance_status, a.late_minutes, a.scan_method
+         FROM employee_attendance_records a
+         LEFT JOIN employees e ON e.id = a.employee_id AND e.sekolah_id = a.sekolah_id
+        WHERE a.sekolah_id = ? AND a.id_unik IN (${placeholders})
+       UNION ALL
+       SELECT a.id_unik, CAST(a.user_id AS CHAR) AS participant_id,
+              UNIX_TIMESTAMP(a.server_received_at) * 1000 AS server_received_at_ms,
+              a.employee_code_snapshot AS participant_code,
+              a.employee_name_snapshot AS participant_name,
+              r.role_name AS classroom_name,
+              a.attendance_date, a.event_type, a.client_timestamp_utc,
+              TIME_FORMAT(a.scheduled_check_out, '%H:%i:%s') AS scheduled_check_out,
+              a.attendance_status, a.late_minutes, a.scan_method
+         FROM employee_attendance_logs a
+         JOIN users u ON u.id = a.user_id AND u.sekolah_id = a.sekolah_id
+         JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+        WHERE a.sekolah_id = ? AND a.id_unik IN (${placeholders})`,
+      [schoolId, ...ids, schoolId, ...ids],
+    );
+  } else {
+    const scheduleUpdate = connection.dialect === 'sqlite'
     ? `UPDATE attendance_logs AS a
          SET scheduled_check_out = (
            SELECT COALESCE(o.check_out_start, w.check_out_start, s.check_out_start)
@@ -67,9 +102,9 @@ export async function sendAttendanceToGoogleSheets({ schoolId, ids, connection =
           AND a.event_type IN ('check_out', 'permission_check_out')
           AND a.scheduled_check_out IS NULL
           AND COALESCE(o.check_out_start, w.check_out_start, s.check_out_start) IS NOT NULL`;
-  await connection.execute(scheduleUpdate, [schoolId, ...ids]);
-  const [rows] = await connection.execute(
-    `SELECT a.id_unik, a.participant_id,
+    await connection.execute(scheduleUpdate, [schoolId, ...ids]);
+    [rows] = await connection.execute(
+      `SELECT a.id_unik, a.participant_id,
             UNIX_TIMESTAMP(a.server_received_at) * 1000 AS server_received_at_ms,
             a.participant_code_snapshot AS participant_code,
             a.participant_name_snapshot AS participant_name,
@@ -86,9 +121,10 @@ export async function sendAttendanceToGoogleSheets({ schoolId, ids, connection =
        LEFT JOIN participant_operational_overrides o
          ON o.sekolah_id = a.sekolah_id AND o.participant_id = a.participant_id
         AND o.weekday = DAYOFWEEK(a.attendance_date) - 1
-      WHERE a.sekolah_id = ? AND a.id_unik IN (${placeholders})`,
-    [schoolId, ...ids],
-  );
+        WHERE a.sekolah_id = ? AND a.id_unik IN (${placeholders})`,
+      [schoolId, ...ids],
+    );
+  }
   if (rows.length !== ids.length) {
     throw fail(502, 'Data absensi tersimpan tidak lengkap untuk Google Sheets.', 'GOOGLE_SHEETS_SYNC_FAILED');
   }
@@ -100,6 +136,7 @@ export async function sendAttendanceToGoogleSheets({ schoolId, ids, connection =
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         secret: decryptGatewayToken(settings),
+        person_type: personType,
         records: rows.map((row) => ({
           ...row,
           attendance_date: String(row.attendance_date).slice(0, 10),
@@ -161,7 +198,8 @@ async function syncSchoolHistory(schoolId) {
 
     for (let batchNumber = 0; batchNumber < MAX_BATCHES_PER_RUN; batchNumber += 1) {
       const [[state]] = await lockConnection.execute(
-        `SELECT last_synced_id, attendance_payload_version
+        `SELECT last_synced_id, last_synced_employee_record_id,
+                last_synced_employee_log_id, attendance_payload_version
            FROM school_google_sheets_sync_state
           WHERE sekolah_id = ?
             AND (last_error IS NULL OR last_attempt_at IS NULL
@@ -170,15 +208,20 @@ async function syncSchoolHistory(schoolId) {
       );
       if (!state) return;
       let lastSyncedId = state.last_synced_id;
+      let lastSyncedEmployeeRecordId = state.last_synced_employee_record_id;
+      let lastSyncedEmployeeLogId = state.last_synced_employee_log_id;
       if (Number(state.attendance_payload_version) < ATTENDANCE_PAYLOAD_VERSION) {
         await lockConnection.execute(
           `UPDATE school_google_sheets_sync_state
-              SET last_synced_id = 0, attendance_payload_version = ?,
+              SET last_synced_id = 0, last_synced_employee_record_id = 0,
+                  last_synced_employee_log_id = 0, attendance_payload_version = ?,
                   last_attempt_at = NULL, last_success_at = NULL, last_error = NULL
             WHERE sekolah_id = ? AND attendance_payload_version < ?`,
           [ATTENDANCE_PAYLOAD_VERSION, schoolId, ATTENDANCE_PAYLOAD_VERSION],
         );
         lastSyncedId = 0;
+        lastSyncedEmployeeRecordId = 0;
+        lastSyncedEmployeeLogId = 0;
       }
 
       const [permissionHistory] = await lockConnection.execute(
@@ -202,36 +245,78 @@ async function syncSchoolHistory(schoolId) {
           ORDER BY id ASC LIMIT ${SYNC_BATCH_SIZE}`,
         [schoolId, lastSyncedId],
       );
-      if (!history.length) return;
-
-      const lastId = String(history[history.length - 1].id);
-      const ids = history.map((record) => record.id_unik);
-      await lockConnection.execute(
-        `UPDATE school_google_sheets_sync_state
-            SET last_attempt_at = UTC_TIMESTAMP()
-          WHERE sekolah_id = ?`,
-        [schoolId],
+      const [employeeRecords] = await lockConnection.execute(
+        `SELECT id, id_unik FROM employee_attendance_records
+          WHERE sekolah_id = ? AND id > ?
+          ORDER BY id ASC LIMIT ${SYNC_BATCH_SIZE}`,
+        [schoolId, lastSyncedEmployeeRecordId],
       );
-      try {
-        await sendAttendanceToGoogleSheets({ schoolId, ids, connection: lockConnection });
+      const [employeeLogs] = await lockConnection.execute(
+        `SELECT id, id_unik FROM employee_attendance_logs
+          WHERE sekolah_id = ? AND id > ?
+          ORDER BY id ASC LIMIT ${SYNC_BATCH_SIZE}`,
+        [schoolId, lastSyncedEmployeeLogId],
+      );
+      const streams = [
+        {
+          personType: 'participant',
+          records: history,
+          cursor: 'last_synced_id',
+          lastId: history.length ? history[history.length - 1].id : null,
+        },
+        {
+          personType: 'employee',
+          records: employeeRecords,
+          cursor: 'last_synced_employee_record_id',
+          lastId: employeeRecords.length
+            ? employeeRecords[employeeRecords.length - 1].id : null,
+        },
+        {
+          personType: 'employee',
+          records: employeeLogs,
+          cursor: 'last_synced_employee_log_id',
+          lastId: employeeLogs.length ? employeeLogs[employeeLogs.length - 1].id : null,
+        },
+      ];
+      let didWork = false;
+      for (const stream of streams) {
+        if (!stream.records.length) continue;
+        didWork = true;
         await lockConnection.execute(
           `UPDATE school_google_sheets_sync_state
-              SET last_synced_id = GREATEST(last_synced_id, ?),
-                  last_success_at = UTC_TIMESTAMP(), last_error = NULL
+              SET last_attempt_at = UTC_TIMESTAMP()
             WHERE sekolah_id = ?`,
-          [lastId, schoolId],
+          [schoolId],
         );
-      } catch (error) {
-        const message = error instanceof Error ? error.message.slice(0, 500) : 'Sinkronisasi Google Sheets gagal.';
-        await lockConnection.execute(
-          `UPDATE school_google_sheets_sync_state
-              SET last_error = ?, last_attempt_at = UTC_TIMESTAMP()
-            WHERE sekolah_id = ?`,
-          [message, schoolId],
-        );
-        console.error(`Sinkronisasi Google Sheets sekolah ${schoolId} gagal:`, message);
-        return;
+        try {
+          await sendAttendanceToGoogleSheets({
+            schoolId,
+            personType: stream.personType,
+            ids: stream.records.map((record) => record.id_unik),
+            connection: lockConnection,
+          });
+          await lockConnection.execute(
+            `UPDATE school_google_sheets_sync_state
+                SET ${stream.cursor} = GREATEST(${stream.cursor}, ?),
+                    last_success_at = UTC_TIMESTAMP(), last_error = NULL
+              WHERE sekolah_id = ?`,
+            [String(stream.lastId), schoolId],
+          );
+        } catch (error) {
+          const message = error instanceof Error
+            ? error.message.slice(0, 500)
+            : 'Sinkronisasi Google Sheets gagal.';
+          await lockConnection.execute(
+            `UPDATE school_google_sheets_sync_state
+                SET last_error = ?, last_attempt_at = UTC_TIMESTAMP()
+              WHERE sekolah_id = ?`,
+            [message, schoolId],
+          );
+          console.error(`Sinkronisasi Google Sheets sekolah ${schoolId} gagal:`, message);
+          return;
+        }
       }
+      if (!didWork) return;
     }
   } finally {
     try {

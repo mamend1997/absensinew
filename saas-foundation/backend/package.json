@@ -6,7 +6,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test",
-    "provision": "node scripts/provision-bootstrap.js"
+    "provision": "node scripts/provision-bootstrap.js",
+    "seed-demo": "node scripts/seed-demo-data.js"
   },
   "engines": {
     "node": ">=22.13.0"

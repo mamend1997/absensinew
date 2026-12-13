@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import writeXlsxFile, { type Cell, type SheetData } from 'write-excel-file/browser';
 import { api } from '../lib/api';
 import type { Participant, ReportResponse, ReportRow } from '../types';
@@ -287,6 +287,8 @@ function sheetColumns(count: number, monthly = false) {
 export default function Dashboard({ participants, timeZone }: DashboardProps) {
   const [dateMode, setDateMode] = useState<DateMode>('month');
   const [month, setMonth] = useState(() => dateInTimeZone(timeZone).slice(0, 7));
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [monthPickerYear, setMonthPickerYear] = useState(() => Number(dateInTimeZone(timeZone).slice(0, 4)));
   const [selectedDate, setSelectedDate] = useState(() => dateInTimeZone(timeZone));
   const [startDate, setStartDate] = useState(() => dateInTimeZone(timeZone));
   const [endDate, setEndDate] = useState(() => dateInTimeZone(timeZone));
@@ -300,6 +302,23 @@ export default function Dashboard({ participants, timeZone }: DashboardProps) {
   const [exporting, setExporting] = useState(false);
   const [page, setPage] = useState(0);
   const pageSize = 25;
+  const monthPickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!monthPickerOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (!monthPickerRef.current?.contains(event.target as Node)) setMonthPickerOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMonthPickerOpen(false);
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [monthPickerOpen]);
 
   const units = useMemo(
     () => [...new Map(participants.map((item) => [item.unit_id, item.unit_name])).entries()],
@@ -460,7 +479,51 @@ export default function Dashboard({ participants, timeZone }: DashboardProps) {
           {dateMode === 'month' ? (
             <label className="filter-field">
               Bulan
-              <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+              <div className="month-picker" ref={monthPickerRef}>
+                <button
+                  type="button"
+                  className="month-picker-trigger"
+                  aria-haspopup="dialog"
+                  aria-expanded={monthPickerOpen}
+                  onClick={() => {
+                    setMonthPickerYear(Number(month.slice(0, 4)) || new Date().getFullYear());
+                    setMonthPickerOpen((open) => !open);
+                  }}
+                >
+                  <span>{monthLabel(month)}</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18" /></svg>
+                </button>
+                {monthPickerOpen && <div className="month-picker-popover" role="dialog" aria-label="Pilih bulan rekap">
+                  <div className="month-picker-year">
+                    <button type="button" aria-label="Tahun sebelumnya" onClick={() => setMonthPickerYear((year) => year - 1)}>‹</button>
+                    <strong>{monthPickerYear}</strong>
+                    <button type="button" aria-label="Tahun berikutnya" onClick={() => setMonthPickerYear((year) => year + 1)}>›</button>
+                  </div>
+                  <div className="month-picker-grid">
+                    {['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des'].map((name, index) => {
+                      const value = `${monthPickerYear}-${String(index + 1).padStart(2, '0')}`;
+                      return <button
+                        type="button"
+                        key={value}
+                        className={value === month ? 'is-selected' : ''}
+                        aria-pressed={value === month}
+                        onClick={() => {
+                          setMonth(value);
+                          setMonthPickerOpen(false);
+                        }}
+                      >{name}</button>;
+                    })}
+                  </div>
+                  <div className="month-picker-actions">
+                    <button type="button" onClick={() => setMonthPickerOpen(false)}>Batal</button>
+                    <button type="button" onClick={() => {
+                      const current = dateInTimeZone(timeZone).slice(0, 7);
+                      setMonth(current);
+                      setMonthPickerOpen(false);
+                    }}>Bulan ini</button>
+                  </div>
+                </div>}
+              </div>
             </label>
           ) : dateMode === 'day' ? (
             <label className="filter-field">

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import express, { Router } from 'express';
 import {
   createSchoolDatabaseBackup,
@@ -53,6 +53,7 @@ import {
   shouldQueueLateAttendanceNotification,
 } from '../core/late-attendance-notifications.js';
 import { canDeleteSchoolRole } from '../core/school-roles.js';
+import { parseProfilePhoto } from '../core/profile-photo.js';
 
 const router = Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -98,6 +99,159 @@ function validDate(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
     new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+const trashRestoreTables = {
+  role: ['roles', ['id', 'sekolah_id', 'role_key', 'role_name', 'permissions', 'is_system', 'created_at', 'updated_at']],
+  classroom: ['classrooms', ['id', 'sekolah_id', 'unit_id', 'name', 'created_at']],
+  participant: ['participants', ['id', 'sekolah_id', 'classroom_id', 'participant_code', 'full_name', 'qr_code', 'participant_phone', 'guardian_phone', 'is_active', 'created_at', 'updated_at']],
+  employee_master: ['employees', ['id', 'sekolah_id', 'name', 'position', 'phone', 'employee_code', 'qr_code', 'gender', 'is_active', 'created_at', 'updated_at']],
+  user: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
+  employee: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
+  attendance_log: ['attendance_logs', ['id', 'sekolah_id', 'id_unik', 'participant_id', 'device_id', 'recorded_by', 'participant_code_snapshot', 'participant_name_snapshot', 'classroom_name_snapshot', 'attendance_date', 'event_type', 'client_timestamp_utc', 'scheduled_check_out', 'server_received_at', 'attendance_status', 'late_minutes', 'scan_method']],
+  employee_attendance_log: ['employee_attendance_logs', ['id', 'sekolah_id', 'id_unik', 'user_id', 'employee_code_snapshot', 'employee_name_snapshot', 'attendance_date', 'event_type', 'client_timestamp_utc', 'scheduled_check_out', 'attendance_status', 'late_minutes', 'scan_method', 'server_received_at']],
+  employee_attendance_record: ['employee_attendance_records', ['id', 'sekolah_id', 'id_unik', 'employee_id', 'employee_code_snapshot', 'employee_name_snapshot', 'attendance_date', 'event_type', 'client_timestamp_utc', 'scheduled_check_out', 'attendance_status', 'late_minutes', 'scan_method', 'server_received_at']],
+  attendance_exception: ['attendance_exceptions', ['id', 'sekolah_id', 'participant_id', 'recorded_by', 'attendance_date', 'reason', 'note', 'created_at']],
+};
+
+async function archiveTrash(connection, req, itemType, summary, snapshot) {
+  const deletedAt = new Date();
+  const expiresAt = new Date(deletedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const toSqlDateTime = (date) => date.toISOString().replace('T', ' ').replace('Z', '');
+  await connection.execute(
+    `INSERT INTO school_trash
+      (id, sekolah_id, item_type, summary, snapshot_json, actor_name, deleted_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      randomUUID(),
+      req.schoolUser.sekolah_id,
+      itemType,
+      String(summary).slice(0, 255),
+      JSON.stringify(snapshot),
+      req.schoolUser.display_name ?? req.schoolUser.username ?? 'Pengguna sekolah',
+      toSqlDateTime(deletedAt),
+      toSqlDateTime(expiresAt),
+    ],
+  );
+}
+
+function parseTrashSnapshot(value) {
+  if (typeof value === 'string') return JSON.parse(value);
+  if (value && typeof value === 'object') return value;
+  throw fail(500, 'Data pemulihan kotak sampah tidak valid.', 'INVALID_TRASH_SNAPSHOT');
+}
+
+function trashDate(value) {
+  if (value instanceof Date) return value;
+  const text = String(value ?? '');
+  const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(text)
+    ? text : `${text.replace(' ', 'T')}Z`;
+  return new Date(normalized);
+}
+
+async function restoreTrashEntry(connection, schoolId, entry) {
+  const descriptor = trashRestoreTables[entry.item_type];
+  if (!descriptor) throw fail(409, 'Jenis item ini tidak dapat dipulihkan.', 'UNSUPPORTED_TRASH_ITEM');
+  const snapshot = parseTrashSnapshot(entry.snapshot_json);
+  const row = snapshot?.row;
+  const [table, columns] = descriptor;
+  if (!row || String(row.sekolah_id) !== String(schoolId) ||
+      columns.some((column) => row[column] === undefined)) {
+    throw fail(500, 'Snapshot kotak sampah tidak lengkap atau tidak valid.', 'INVALID_TRASH_SNAPSHOT');
+  }
+  const values = columns.map((column) =>
+    column === 'permissions' && Array.isArray(row[column]) ? JSON.stringify(row[column]) : row[column]);
+  await connection.execute(
+    `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+    values,
+  );
+  if (entry.item_type === 'participant') {
+    const overrides = Array.isArray(snapshot.participant_operational_overrides)
+      ? snapshot.participant_operational_overrides : [];
+    for (const override of overrides) {
+      await connection.execute(
+        `INSERT INTO participant_operational_overrides
+          (sekolah_id, participant_id, weekday, check_in_deadline, check_out_start)
+         VALUES (?, ?, ?, ?, ?)`,
+        [schoolId, row.id, override.weekday, override.check_in_deadline, override.check_out_start],
+      );
+    }
+  }
+  if (entry.item_type === 'employee' || entry.item_type === 'user') {
+    const insertRelatedRows = async (tableName, columns, rows) => {
+      for (const relatedRow of rows) {
+        await connection.execute(
+          `INSERT INTO ${tableName} (${columns.join(', ')})
+           VALUES (${columns.map(() => '?').join(', ')})`,
+          columns.map((column) => relatedRow[column]),
+        );
+      }
+    };
+    await insertRelatedRows('staff_operational_overrides',
+      ['sekolah_id', 'user_id', 'weekday', 'check_in_deadline', 'check_out_start'],
+      Array.isArray(snapshot.staff_operational_overrides) ? snapshot.staff_operational_overrides : []);
+    await insertRelatedRows('employee_attendance_logs',
+      ['id', 'sekolah_id', 'id_unik', 'user_id', 'employee_code_snapshot', 'employee_name_snapshot', 'attendance_date', 'event_type', 'client_timestamp_utc', 'scheduled_check_out', 'attendance_status', 'late_minutes', 'scan_method', 'server_received_at'],
+      Array.isArray(snapshot.employee_attendance_logs) ? snapshot.employee_attendance_logs : []);
+    for (const exception of Array.isArray(snapshot.attendance_exceptions) ? snapshot.attendance_exceptions : []) {
+      await connection.execute(
+        'UPDATE attendance_exceptions SET recorded_by = ? WHERE sekolah_id = ? AND id = ?',
+        [row.id, schoolId, exception.id],
+      );
+    }
+    for (const [tableName, keyColumn, ids] of [
+      ['attendance_logs', 'id', snapshot.attendance_log_ids],
+      ['activity_logs', 'id', snapshot.activity_log_ids],
+      ['school_holidays', 'holiday_date', snapshot.school_holiday_dates],
+    ]) {
+      if (!Array.isArray(ids) || !ids.length) continue;
+      const placeholders = ids.map(() => '?').join(', ');
+      await connection.execute(
+        `UPDATE ${tableName} SET ${tableName === 'attendance_logs' ? 'recorded_by' : tableName === 'activity_logs' ? 'actor_user_id' : 'created_by'} = ?
+          WHERE sekolah_id = ? AND ${keyColumn} IN (${placeholders})`,
+        [row.id, schoolId, ...ids],
+      );
+    }
+    if (snapshot.operational_settings_updated_by) {
+      await connection.execute(
+        'UPDATE operational_settings SET updated_by = ? WHERE sekolah_id = ?',
+        [row.id, schoolId],
+      );
+    }
+  }
+  if (entry.item_type === 'employee_master') {
+    const insertRelatedRows = async (tableName, columns, rows) => {
+      for (const relatedRow of rows) {
+        await connection.execute(
+          `INSERT INTO ${tableName} (${columns.join(', ')})
+           VALUES (${columns.map(() => '?').join(', ')})`,
+          columns.map((column) => relatedRow[column]),
+        );
+      }
+    };
+    await insertRelatedRows('employee_operational_overrides',
+      ['sekolah_id', 'employee_id', 'weekday', 'check_in_deadline', 'check_out_start'],
+      Array.isArray(snapshot.employee_operational_overrides) ? snapshot.employee_operational_overrides : []);
+    await insertRelatedRows('employee_attendance_records',
+      ['id', 'sekolah_id', 'id_unik', 'employee_id', 'employee_code_snapshot', 'employee_name_snapshot',
+        'attendance_date', 'event_type', 'client_timestamp_utc', 'scheduled_check_out',
+        'attendance_status', 'late_minutes', 'scan_method', 'server_received_at'],
+      Array.isArray(snapshot.employee_attendance_records) ? snapshot.employee_attendance_records : []);
+  }
+  if (entry.item_type === 'attendance_log' && Array.isArray(snapshot.late_notifications)) {
+    for (const notification of snapshot.late_notifications) {
+      const notificationColumns = [
+        'id', 'sekolah_id', 'attendance_log_id', 'recipient_phone', 'message', 'status',
+        'attempts', 'next_attempt_at', 'last_error', 'sent_at', 'created_at', 'updated_at',
+      ];
+      await connection.execute(
+        `INSERT INTO participant_late_notifications (${notificationColumns.join(', ')})
+         VALUES (${notificationColumns.map(() => '?').join(', ')})`,
+        notificationColumns.map((column) =>
+          column === 'attendance_log_id' ? row.id : notification[column]),
+      );
+    }
+  }
 }
 
 function settingsErrorDetails(error) {
@@ -158,11 +312,22 @@ async function loadAttendanceSettings(schoolId) {
        FROM participant_operational_overrides WHERE sekolah_id = ?`,
     [schoolId],
   );
+  const [staffOverrides] = await pool.execute(
+    `SELECT user_id, weekday, check_in_deadline, check_out_start
+       FROM staff_operational_overrides WHERE sekolah_id = ?`,
+    [schoolId],
+  );
+  const [employeeOverrides] = await pool.execute(
+    `SELECT employee_id AS user_id, weekday, check_in_deadline, check_out_start
+       FROM employee_operational_overrides WHERE sekolah_id = ?`,
+    [schoolId],
+  );
   return {
     ...base,
     weekly_schedules: weekly,
     holidays,
     participant_overrides: participantOverrides,
+    staff_overrides: [...staffOverrides, ...employeeOverrides],
   };
 }
 
@@ -254,6 +419,93 @@ router.post('/auth/register/start', asyncRoute(async (req, res) => {
     delivery_status: delivery.deliveryConfirmed ? 'delivered' : 'accepted',
     message: `OTP berhasil dikirim ke WhatsApp nomor ${phone}. Periksa pesan masuk di WhatsApp.`,
   });
+}));
+
+router.put('/employees/:id/schedule', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+  const employeeId = req.params.id;
+  if (!UUID.test(employeeId)) throw fail(400, 'ID pegawai tidak valid.', 'VALIDATION_ERROR');
+  const overrides = req.body?.overrides;
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+  if (!Array.isArray(overrides) || overrides.length > 7 ||
+      overrides.some((item) => !item || typeof item !== 'object' ||
+        !Number.isInteger(item.weekday) || item.weekday < 0 || item.weekday > 6 ||
+        (item.check_in_deadline != null &&
+          (typeof item.check_in_deadline !== 'string' || !timePattern.test(item.check_in_deadline))) ||
+        (item.check_out_start != null &&
+          (typeof item.check_out_start !== 'string' || !timePattern.test(item.check_out_start))) ||
+        (item.check_in_deadline == null && item.check_out_start == null)) ||
+      new Set(overrides.map((item) => item.weekday)).size !== overrides.length) {
+    throw fail(400, 'Jadwal khusus pegawai tidak valid.', 'VALIDATION_ERROR');
+  }
+  const [[employee]] = await pool.execute(
+    'SELECT id FROM employees WHERE sekolah_id = ? AND id = ?',
+    [req.schoolUser.sekolah_id, employeeId],
+  );
+  if (!employee) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+  await inTransaction(async (connection) => {
+    await connection.execute(
+      'DELETE FROM employee_operational_overrides WHERE sekolah_id = ? AND employee_id = ?',
+      [req.schoolUser.sekolah_id, employeeId],
+    );
+    for (const item of overrides) {
+      await connection.execute(
+        `INSERT INTO employee_operational_overrides
+          (sekolah_id, employee_id, weekday, check_in_deadline, check_out_start)
+         VALUES (?, ?, ?, ?, ?)`,
+        [req.schoolUser.sekolah_id, employeeId, item.weekday,
+          item.check_in_deadline ?? null, item.check_out_start ?? null],
+      );
+    }
+  });
+  res.json({ employee_id: employeeId, overrides });
+}));
+
+router.put('/users/:id/schedule', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+  const userId = req.params.id;
+  if (!/^[1-9]\d*$/.test(userId)) {
+    throw fail(400, 'ID pegawai tidak valid.', 'VALIDATION_ERROR');
+  }
+  const overrides = req.body?.overrides;
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+  if (!Array.isArray(overrides) || overrides.length > 7 ||
+      overrides.some((item) => !item || typeof item !== 'object' ||
+        !Number.isInteger(item.weekday) ||
+        item.weekday < 0 || item.weekday > 6 ||
+        (item.check_in_deadline != null &&
+          (typeof item.check_in_deadline !== 'string' || !timePattern.test(item.check_in_deadline))) ||
+        (item.check_out_start != null &&
+          (typeof item.check_out_start !== 'string' || !timePattern.test(item.check_out_start))) ||
+        (item.check_in_deadline == null && item.check_out_start == null)) ||
+      new Set(overrides.map((item) => item.weekday)).size !== overrides.length) {
+    throw fail(400, 'Jadwal khusus pegawai tidak valid.', 'VALIDATION_ERROR');
+  }
+  const classScope = req.schoolUser.classroom_id === null ? '' : ' AND u.classroom_id = ?';
+  const [[employee]] = await pool.execute(
+    `SELECT u.id, r.role_key FROM users u
+       JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+      WHERE u.sekolah_id = ? AND u.id = ?${classScope}`,
+    [req.schoolUser.sekolah_id, userId,
+      ...(req.schoolUser.classroom_id === null ? [] : [req.schoolUser.classroom_id])],
+  );
+  if (!employee || employee.role_key === 'admin-sekolah') {
+    throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+  }
+  await inTransaction(async (connection) => {
+    await connection.execute(
+      'DELETE FROM staff_operational_overrides WHERE sekolah_id = ? AND user_id = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    for (const item of overrides) {
+      await connection.execute(
+        `INSERT INTO staff_operational_overrides
+          (sekolah_id, user_id, weekday, check_in_deadline, check_out_start)
+         VALUES (?, ?, ?, ?, ?)`,
+        [req.schoolUser.sekolah_id, userId, item.weekday,
+          item.check_in_deadline ?? null, item.check_out_start ?? null],
+      );
+    }
+  });
+  res.json({ user_id: userId, overrides });
 }));
 
 router.post('/auth/register/verify', asyncRoute(async (req, res) => {
@@ -480,7 +732,8 @@ router.post('/auth/login', asyncRoute(async (req, res) => {
     throw fail(401, 'Kode sekolah, username, atau password tidak benar.', 'INVALID_CREDENTIALS');
   }
   const [rows] = await pool.execute(
-    `SELECT u.id, u.sekolah_id, u.username, u.display_name, u.whatsapp_phone, u.password_hash, u.auth_version,
+    `SELECT u.id, u.sekolah_id, u.username, u.display_name, u.whatsapp_phone, u.profile_photo_data,
+            u.password_hash, u.auth_version,
             u.is_active, s.school_code, s.name AS school_name, s.timezone,
             s.subscription_status, s.subscription_expires_at, r.role_name, r.role_key
        FROM schools s JOIN users u ON u.sekolah_id = s.id
@@ -506,7 +759,7 @@ router.post('/auth/login', asyncRoute(async (req, res) => {
     expires_in: config.schoolJwtTtl,
     user: {
       id: String(user.id), username: user.username, display_name: user.display_name,
-      role_name: user.role_name,
+      role_name: user.role_name, profile_photo_data: user.profile_photo_data ?? null,
     },
     school: {
       id: String(user.sekolah_id), school_code: user.school_code,
@@ -516,13 +769,19 @@ router.post('/auth/login', asyncRoute(async (req, res) => {
   });
 }));
 
-router.get('/auth/me', requireSchoolUser, (req, res) => {
+router.get('/auth/me', requireSchoolUser, asyncRoute(async (req, res) => {
   const user = req.schoolUser;
+  const [[profile]] = await pool.execute(
+    'SELECT profile_photo_data FROM users WHERE sekolah_id = ? AND id = ?',
+    [user.sekolah_id, user.id],
+  );
   res.json({
     user: {
       id: String(user.id), username: user.username, display_name: user.display_name,
       role_id: String(user.role_id), role_name: user.role_name,
-      classroom_id: user.classroom_id, permissions: user.permissions,
+      classroom_id: user.classroom_id, whatsapp_phone: user.whatsapp_phone ?? null,
+      profile_photo_data: profile?.profile_photo_data ?? null,
+      permissions: user.permissions,
       role_key: user.role_key,
       subscription_expired: user.subscription_expired,
     },
@@ -533,7 +792,98 @@ router.get('/auth/me', requireSchoolUser, (req, res) => {
       subscription_expired: user.subscription_expired,
     },
   });
-});
+}));
+
+router.patch('/profile', requireSchoolUser, asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? req.body : {};
+  const allowedFields = new Set(['display_name', 'username', 'whatsapp_phone', 'profile_photo_data']);
+  if (!['display_name', 'username', 'whatsapp_phone'].every((field) => Object.hasOwn(body, field)) ||
+      Object.keys(body).some((field) => !allowedFields.has(field))) {
+    throw fail(400, 'Lengkapi nama, username, dan nomor WA profil.', 'VALIDATION_ERROR');
+  }
+  const displayName = string(body.display_name, 'Nama', 150);
+  const username = string(body.username, 'Username', 80);
+  if (!/^[A-Za-z0-9._-]+$/.test(username)) {
+    throw fail(400, 'Username hanya boleh berisi huruf, angka, titik, garis bawah, dan tanda hubung.', 'VALIDATION_ERROR');
+  }
+  const whatsappPhone = optionalWhatsappPhone(body.whatsapp_phone);
+  const profilePhotoData = Object.hasOwn(body, 'profile_photo_data')
+    ? parseProfilePhoto(body.profile_photo_data)
+    : undefined;
+  const [usernameMatches] = await pool.execute(
+    'SELECT id FROM users WHERE sekolah_id = ? AND LOWER(username) = LOWER(?) AND id <> ? LIMIT 1',
+    [req.schoolUser.sekolah_id, username, req.schoolUser.id],
+  );
+  if (usernameMatches.length) throw fail(409, 'Username sudah digunakan oleh pengguna lain.', 'CONFLICT');
+  if (whatsappPhone) {
+    const [phoneMatches] = await pool.execute(
+      'SELECT id FROM users WHERE sekolah_id = ? AND whatsapp_phone = ? AND id <> ? LIMIT 1',
+      [req.schoolUser.sekolah_id, whatsappPhone, req.schoolUser.id],
+    );
+    if (phoneMatches.length) throw fail(409, 'Nomor WA sudah digunakan oleh pengguna lain.', 'CONFLICT');
+  }
+  const updates = ['display_name = ?', 'username = ?', 'whatsapp_phone = ?'];
+  const values = [displayName, username, whatsappPhone];
+  if (profilePhotoData !== undefined) {
+    updates.push('profile_photo_data = ?');
+    values.push(profilePhotoData);
+  }
+  await pool.execute(
+    `UPDATE users SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
+    [...values, req.schoolUser.sekolah_id, req.schoolUser.id],
+  );
+  res.json({
+    user: {
+      id: String(req.schoolUser.id),
+      display_name: displayName,
+      username,
+      whatsapp_phone: whatsappPhone,
+      ...(profilePhotoData === undefined ? {} : { profile_photo_data: profilePhotoData }),
+    },
+  });
+}));
+
+router.post('/profile/password', requireSchoolUser, asyncRoute(async (req, res) => {
+  requireFields(req.body, ['current_password', 'new_password']);
+  if (typeof req.body.current_password !== 'string' || req.body.current_password.length > 1024) {
+    throw fail(400, 'Password lama tidak valid.', 'VALIDATION_ERROR');
+  }
+  if (!validateRegistrationPassword(req.body.new_password)) {
+    throw fail(400, 'Password baru minimal 8 karakter serta harus memiliki huruf besar, angka, dan simbol.', 'VALIDATION_ERROR');
+  }
+  const [[user]] = await pool.execute(
+    'SELECT password_hash, auth_version FROM users WHERE sekolah_id = ? AND id = ? AND is_active = TRUE',
+    [req.schoolUser.sekolah_id, req.schoolUser.id],
+  );
+  if (!user || !await verifyPassword(req.body.current_password, user.password_hash)) {
+    throw fail(400, 'Password lama tidak sesuai.', 'INVALID_CURRENT_PASSWORD');
+  }
+  if (await verifyPassword(req.body.new_password, user.password_hash)) {
+    throw fail(400, 'Password baru harus berbeda dari password lama.', 'PASSWORD_UNCHANGED');
+  }
+  const passwordHash = await hashPassword(req.body.new_password);
+  await pool.execute(
+    `UPDATE users SET password_hash = ?, auth_version = auth_version + 1
+      WHERE sekolah_id = ? AND id = ?`,
+    [passwordHash, req.schoolUser.sekolah_id, req.schoolUser.id],
+  );
+  const [[updated]] = await pool.execute(
+    'SELECT auth_version FROM users WHERE sekolah_id = ? AND id = ?',
+    [req.schoolUser.sekolah_id, req.schoolUser.id],
+  );
+  const authVersion = Number(updated.auth_version);
+  res.json({
+    access_token: signToken({
+      kind: 'school_user',
+      sub: String(req.schoolUser.id),
+      schoolId: String(req.schoolUser.sekolah_id),
+      schoolCode: req.schoolUser.school_code,
+      authVersion,
+    }, config.schoolJwtTtl),
+    message: 'Password berhasil diperbarui.',
+  });
+}));
 
 router.get('/roles', requireSchoolUser, requirePermission('school.roles.view'), asyncRoute(async (req, res) => {
   const [rows] = await pool.execute(
@@ -602,6 +952,167 @@ const updateRole = asyncRoute(async (req, res) => {
 router.patch('/roles/:id', requireSchoolUser, requirePermission('school.roles.edit'), updateRole);
 router.patch('/roles', requireSchoolUser, requirePermission('school.roles.edit'), updateRole);
 
+router.get('/trash', requireSchoolUser, requirePermission('settings.operational.view'), asyncRoute(async (req, res) => {
+  const now = new Date().toISOString().replace('T', ' ').replace('Z', '');
+  await pool.execute(
+    'DELETE FROM school_trash WHERE sekolah_id = ? AND expires_at <= ?',
+    [req.schoolUser.sekolah_id, now],
+  );
+  const [rows] = await pool.execute(
+    `SELECT id, item_type, summary, actor_name, deleted_at, expires_at
+       FROM school_trash WHERE sekolah_id = ? ORDER BY deleted_at DESC, id DESC`,
+    [req.schoolUser.sekolah_id],
+  );
+  res.json({
+    items: rows.map((row) => ({
+      ...row,
+      remaining_days: Math.max(0, Math.ceil(
+        (trashDate(row.expires_at).getTime() - Date.now()) /
+        (24 * 60 * 60 * 1000),
+      )),
+    })),
+  });
+}));
+
+router.post('/trash/:id/restore', requireSchoolUser,
+  requirePermission('settings.operational.edit'), asyncRoute(async (req, res) => {
+    const trashId = req.params.id;
+    if (!UUID.test(trashId)) throw fail(400, 'ID kotak sampah tidak valid.', 'VALIDATION_ERROR');
+    await inTransaction(async (connection) => {
+      const [[entry]] = await connection.execute(
+        'SELECT * FROM school_trash WHERE sekolah_id = ? AND id = ?',
+        [req.schoolUser.sekolah_id, trashId],
+      );
+      if (!entry) throw fail(404, 'Item kotak sampah tidak ditemukan atau sudah kedaluwarsa.', 'NOT_FOUND');
+      const expiresAt = trashDate(entry.expires_at);
+      if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+        throw fail(410, 'Masa pemulihan item ini telah berakhir.', 'TRASH_ITEM_EXPIRED');
+      }
+      await restoreTrashEntry(connection, req.schoolUser.sekolah_id, entry);
+      await connection.execute('DELETE FROM school_trash WHERE sekolah_id = ? AND id = ?', [
+        req.schoolUser.sekolah_id, trashId,
+      ]);
+    });
+    res.json({ message: 'Data berhasil dipulihkan.' });
+  }));
+
+router.delete('/trash/:id', requireSchoolUser,
+  requirePermission('settings.operational.edit'), asyncRoute(async (req, res) => {
+    const trashId = req.params.id;
+    if (!UUID.test(trashId)) throw fail(400, 'ID kotak sampah tidak valid.', 'VALIDATION_ERROR');
+    const [result] = await pool.execute(
+      'DELETE FROM school_trash WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, trashId],
+    );
+    if (!result.affectedRows) throw fail(404, 'Item kotak sampah tidak ditemukan.', 'NOT_FOUND');
+    res.status(204).end();
+  }));
+
+router.delete('/users/:id', requireSchoolUser, requirePermission('school.users.delete'), asyncRoute(async (req, res) => {
+  const userId = req.params.id;
+  if (!/^[1-9]\d*$/.test(userId)) throw fail(400, 'user_id tidak valid.', 'VALIDATION_ERROR');
+  if (String(req.schoolUser.id) === userId) {
+    throw fail(409, 'Akun yang sedang digunakan tidak dapat dihapus.', 'CONFLICT');
+  }
+  const classScope = req.schoolUser.classroom_id === null ? '' : ' AND classroom_id = ?';
+  const values = [req.schoolUser.sekolah_id, userId];
+  if (req.schoolUser.classroom_id !== null) values.push(req.schoolUser.classroom_id);
+  const [[target]] = await pool.execute(
+    `SELECT * FROM users WHERE sekolah_id = ? AND id = ?${classScope}`,
+    values,
+  );
+  if (!target) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+  const [[role]] = await pool.execute(
+    'SELECT role_key FROM roles WHERE sekolah_id = ? AND id = ?',
+    [req.schoolUser.sekolah_id, target.role_id],
+  );
+  if (Number(target.is_active) && role?.role_key === 'admin-sekolah') {
+    const [[remaining]] = await pool.execute(
+      `SELECT COUNT(*) AS count
+         FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+        WHERE u.sekolah_id = ? AND u.is_active = TRUE AND u.id <> ? AND r.role_key = 'admin-sekolah'`,
+      [req.schoolUser.sekolah_id, userId],
+    );
+    if (Number(remaining.count) === 0) {
+      throw fail(409, 'Sekolah harus memiliki minimal satu Admin Sekolah aktif.', 'CONFLICT');
+    }
+  }
+
+  await inTransaction(async (connection) => {
+    const [[employee]] = await connection.execute(
+      'SELECT * FROM users WHERE sekolah_id = ? AND id = ? FOR UPDATE',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    if (!employee) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+    const [overrides] = await connection.execute(
+      'SELECT sekolah_id, user_id, weekday, check_in_deadline, check_out_start FROM staff_operational_overrides WHERE sekolah_id = ? AND user_id = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    const [employeeAttendance] = await connection.execute(
+      'SELECT * FROM employee_attendance_logs WHERE sekolah_id = ? AND user_id = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    const [attendanceExceptions] = await connection.execute(
+      'SELECT id FROM attendance_exceptions WHERE sekolah_id = ? AND recorded_by = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    const [attendanceLogs] = await connection.execute(
+      'SELECT id FROM attendance_logs WHERE sekolah_id = ? AND recorded_by = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    const [activityLogs] = await connection.execute(
+      'SELECT id FROM activity_logs WHERE sekolah_id = ? AND actor_user_id = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    const [schoolHolidays] = await connection.execute(
+      'SELECT holiday_date FROM school_holidays WHERE sekolah_id = ? AND created_by = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    const [[operationalSettings]] = await connection.execute(
+      'SELECT updated_by FROM operational_settings WHERE sekolah_id = ? AND updated_by = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+
+    await archiveTrash(connection, req, 'user', employee.display_name || employee.username, {
+      row: employee,
+      staff_operational_overrides: overrides,
+      employee_attendance_logs: employeeAttendance,
+      attendance_exceptions: attendanceExceptions,
+      attendance_log_ids: attendanceLogs.map((item) => item.id),
+      activity_log_ids: activityLogs.map((item) => item.id),
+      school_holiday_dates: schoolHolidays.map((item) =>
+        item.holiday_date instanceof Date ? item.holiday_date.toISOString().slice(0, 10) : String(item.holiday_date).slice(0, 10)),
+      operational_settings_updated_by: Boolean(operationalSettings),
+    });
+
+    await connection.execute(
+      'UPDATE attendance_logs SET recorded_by = NULL WHERE sekolah_id = ? AND recorded_by = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    await connection.execute(
+      'UPDATE activity_logs SET actor_user_id = NULL WHERE sekolah_id = ? AND actor_user_id = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    await connection.execute(
+      'UPDATE school_holidays SET created_by = NULL WHERE sekolah_id = ? AND created_by = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    await connection.execute(
+      'UPDATE operational_settings SET updated_by = NULL WHERE sekolah_id = ? AND updated_by = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+    await connection.execute(
+      'UPDATE attendance_exceptions SET recorded_by = ? WHERE sekolah_id = ? AND recorded_by = ?',
+      [req.schoolUser.id, req.schoolUser.sekolah_id, userId],
+    );
+    await connection.execute(
+      'DELETE FROM users WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, userId],
+    );
+  });
+  res.status(204).end();
+}));
+
 router.delete('/roles/:id', requireSchoolUser, requirePermission('school.roles.delete'), asyncRoute(async (req, res) => {
   const roleId = req.params.id;
   if (!/^[1-9]\d*$/.test(roleId)) throw fail(400, 'role_id tidak valid.', 'VALIDATION_ERROR');
@@ -618,9 +1129,26 @@ router.delete('/roles/:id', requireSchoolUser, requirePermission('school.roles.d
     [req.schoolUser.sekolah_id, roleId],
   );
   if (users.length) throw fail(409, 'Pindahkan akun dari role ini sebelum menghapusnya.', 'CONFLICT');
-  await pool.execute('DELETE FROM roles WHERE sekolah_id = ? AND id = ?', [
-    req.schoolUser.sekolah_id, roleId,
-  ]);
+  const [trashedEmployees] = await pool.execute(
+    `SELECT id FROM school_trash
+      WHERE sekolah_id = ? AND item_type IN ('employee', 'user')
+        AND REPLACE(CAST(JSON_EXTRACT(snapshot_json, '$.row.role_id') AS CHAR), '\"', '') = ? LIMIT 1`,
+    [req.schoolUser.sekolah_id, roleId],
+  );
+  if (trashedEmployees.length) {
+    throw fail(409, 'Role masih diperlukan untuk memulihkan pegawai dari Kotak Sampah.', 'CONFLICT');
+  }
+  await inTransaction(async (connection) => {
+    const [[snapshot]] = await connection.execute(
+      'SELECT * FROM roles WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, roleId],
+    );
+    if (!snapshot) throw fail(404, 'Role tidak ditemukan.', 'NOT_FOUND');
+    await archiveTrash(connection, req, 'role', snapshot.role_name, { row: snapshot });
+    await connection.execute('DELETE FROM roles WHERE sekolah_id = ? AND id = ?', [
+      req.schoolUser.sekolah_id, roleId,
+    ]);
+  });
   res.status(204).end();
 }));
 
@@ -628,7 +1156,7 @@ router.get('/users', requireSchoolUser, requirePermission('school.users.view'), 
   const scope = req.schoolUser.classroom_id === null ? { sql: '', params: [] }
     : { sql: ' AND u.classroom_id = ?', params: [req.schoolUser.classroom_id] };
   const [rows] = await pool.execute(
-    `SELECT u.id, u.username, u.display_name, u.role_id, r.role_name,
+    `SELECT u.id, u.username, u.display_name, u.whatsapp_phone, u.qr_code, u.role_id, r.role_name, r.role_key,
             u.classroom_id, u.is_active, u.created_at
        FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
       WHERE u.sekolah_id = ?${scope.sql} ORDER BY u.id`,
@@ -637,14 +1165,156 @@ router.get('/users', requireSchoolUser, requirePermission('school.users.view'), 
   res.json({ users: rows });
 }));
 
+router.get('/users/:id/profile-photo', requireSchoolUser,
+  requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+    const userId = req.params.id;
+    if (!/^[1-9]\d*$/.test(userId)) throw fail(400, 'user_id tidak valid.', 'VALIDATION_ERROR');
+    const scope = req.schoolUser.classroom_id === null ? '' : ' AND classroom_id = ?';
+    const values = [req.schoolUser.sekolah_id, userId];
+    if (req.schoolUser.classroom_id !== null) values.push(req.schoolUser.classroom_id);
+    const [[user]] = await pool.execute(
+      `SELECT profile_photo_data FROM users
+        WHERE sekolah_id = ? AND id = ?${scope}`,
+      values,
+    );
+    if (!user) throw fail(404, 'Akun tidak ditemukan.', 'NOT_FOUND');
+    res.json({ profile_photo_data: user.profile_photo_data ?? null });
+  }));
+
+router.get('/employees', requireSchoolUser,
+  requireAnyPermission('school.users.view', 'school.users.edit'), asyncRoute(async (req, res) => {
+    const [employees] = await pool.execute(
+      `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
+         FROM employees WHERE sekolah_id = ? ORDER BY name, id`,
+      [req.schoolUser.sekolah_id],
+    );
+    res.json({ employees });
+  }));
+
+router.post('/employees', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+  requireFields(req.body, ['name', 'position']);
+  const name = string(req.body.name, 'Nama pegawai', 150);
+  const position = string(req.body.position, 'Jabatan', 100);
+  const phone = req.body.phone == null || req.body.phone === '' ? null : string(req.body.phone, 'Nomor HP', 32);
+  const employeeCode = req.body.employee_code == null || req.body.employee_code === ''
+    ? null : string(req.body.employee_code, 'NIP/ID', 80);
+  const qrCode = req.body.qr_code == null || req.body.qr_code === ''
+    ? `EMP-${randomUUID().replace(/-/g, '')}` : string(req.body.qr_code, 'QR/Barcode', 160);
+  const gender = req.body.gender == null || req.body.gender === '' ? null : req.body.gender;
+  if (gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) {
+    throw fail(400, 'Jenis kelamin tidak valid.', 'VALIDATION_ERROR');
+  }
+  const id = randomUUID();
+  await pool.execute(
+    `INSERT INTO employees
+      (id, sekolah_id, name, position, phone, employee_code, qr_code, gender, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
+    [id, req.schoolUser.sekolah_id, name, position, phone, employeeCode, qrCode, gender],
+  );
+  const [[employee]] = await pool.execute(
+    `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
+       FROM employees WHERE sekolah_id = ? AND id = ?`,
+    [req.schoolUser.sekolah_id, id],
+  );
+  res.status(201).json({ employee });
+}));
+
+router.patch('/employees/:id', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+  const employeeId = req.params.id;
+  if (!UUID.test(employeeId)) throw fail(400, 'ID pegawai tidak valid.', 'VALIDATION_ERROR');
+  const [[current]] = await pool.execute(
+    'SELECT * FROM employees WHERE sekolah_id = ? AND id = ?',
+    [req.schoolUser.sekolah_id, employeeId],
+  );
+  if (!current) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+  const body = req.body ?? {};
+  const name = body.name === undefined ? current.name : string(body.name, 'Nama pegawai', 150);
+  const position = body.position === undefined ? current.position : string(body.position, 'Jabatan', 100);
+  const phone = body.phone === undefined ? current.phone
+    : body.phone == null || body.phone === '' ? null : string(body.phone, 'Nomor HP', 32);
+  const employeeCode = body.employee_code === undefined ? current.employee_code
+    : body.employee_code == null || body.employee_code === '' ? null : string(body.employee_code, 'NIP/ID', 80);
+  const qrCode = body.qr_code === undefined ? current.qr_code
+    : body.qr_code == null || body.qr_code === '' ? current.qr_code : string(body.qr_code, 'QR/Barcode', 160);
+  const gender = body.gender === undefined ? current.gender
+    : body.gender == null || body.gender === '' ? null : body.gender;
+  const isActive = body.is_active === undefined ? current.is_active : body.is_active;
+  if ((gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) ||
+      ![true, false, 0, 1].includes(isActive)) {
+    throw fail(400, 'Data pegawai tidak valid.', 'VALIDATION_ERROR');
+  }
+  await pool.execute(
+    `UPDATE employees
+        SET name = ?, position = ?, phone = ?, employee_code = ?, qr_code = ?, gender = ?,
+            is_active = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE sekolah_id = ? AND id = ?`,
+    [name, position, phone, employeeCode, qrCode, gender, Number(Boolean(isActive)),
+      req.schoolUser.sekolah_id, employeeId],
+  );
+  const [[employee]] = await pool.execute(
+    `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
+       FROM employees WHERE sekolah_id = ? AND id = ?`,
+    [req.schoolUser.sekolah_id, employeeId],
+  );
+  res.json({ employee });
+}));
+
+router.delete('/employees/:id', requireSchoolUser, requirePermission('school.users.delete'), asyncRoute(async (req, res) => {
+  const employeeId = req.params.id;
+  if (!UUID.test(employeeId)) throw fail(400, 'ID pegawai tidak valid.', 'VALIDATION_ERROR');
+  await inTransaction(async (connection) => {
+    const [[employee]] = await connection.execute(
+      'SELECT * FROM employees WHERE sekolah_id = ? AND id = ? FOR UPDATE',
+      [req.schoolUser.sekolah_id, employeeId],
+    );
+    if (!employee) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+    const [overrides] = await connection.execute(
+      `SELECT sekolah_id, employee_id, weekday, check_in_deadline, check_out_start
+         FROM employee_operational_overrides WHERE sekolah_id = ? AND employee_id = ?`,
+      [req.schoolUser.sekolah_id, employeeId],
+    );
+    const [attendanceRecords] = await connection.execute(
+      'SELECT * FROM employee_attendance_records WHERE sekolah_id = ? AND employee_id = ?',
+      [req.schoolUser.sekolah_id, employeeId],
+    );
+    await archiveTrash(connection, req, 'employee_master', employee.name, {
+      row: employee,
+      employee_operational_overrides: overrides,
+      employee_attendance_records: attendanceRecords,
+    });
+    await connection.execute(
+      'DELETE FROM employees WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, employeeId],
+    );
+  });
+  res.status(204).end();
+}));
+
+router.get('/scanner-employees', requireSchoolUser,
+  requireAnyPermission('scanner.use', 'school.users.view'), asyncRoute(async (req, res) => {
+    const [rows] = await pool.execute(
+      `SELECT id, name AS full_name, qr_code, is_active, position
+         FROM employees
+        WHERE sekolah_id = ? AND is_active = TRUE
+        ORDER BY name`,
+      [req.schoolUser.sekolah_id],
+    );
+    res.json({ employees: rows });
+  }));
+
 router.post('/users', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
   requireFields(req.body, ['role_id', 'username', 'display_name', 'password']);
   if (typeof req.body.password !== 'string' || req.body.password.length < 12 ||
       req.body.password.length > 1024) throw fail(400, 'Password wajib 12–1024 karakter.', 'VALIDATION_ERROR');
   const username = string(req.body.username, 'username', 80);
   if (!/^[A-Za-z0-9._-]+$/.test(username)) throw fail(400, 'username tidak valid.', 'VALIDATION_ERROR');
+  const [usernameMatches] = await pool.execute(
+    'SELECT id FROM users WHERE sekolah_id = ? AND LOWER(username) = LOWER(?) LIMIT 1',
+    [req.schoolUser.sekolah_id, username],
+  );
+  if (usernameMatches.length) throw fail(409, 'Username sudah digunakan oleh pengguna lain.', 'CONFLICT');
   const [roles] = await pool.execute(
-    'SELECT id, permissions FROM roles WHERE sekolah_id = ? AND id = ?',
+    'SELECT id, role_name, permissions FROM roles WHERE sekolah_id = ? AND id = ?',
     [req.schoolUser.sekolah_id, req.body.role_id],
   );
   if (!roles.length) throw fail(400, 'Role tidak ditemukan.', 'VALIDATION_ERROR');
@@ -664,39 +1334,145 @@ router.post('/users', requireSchoolUser, requirePermission('school.users.edit'),
     );
     if (!classes.length) throw fail(400, 'Kelas tidak ditemukan di sekolah ini.', 'VALIDATION_ERROR');
   }
+  const displayName = string(req.body.display_name, 'display_name', 150);
+  const profilePhotoData = parseProfilePhoto(req.body.profile_photo_data ?? null);
+  const qrCode = req.body.qr_code == null || req.body.qr_code === ''
+    ? `EMP-${randomUUID()}`
+    : string(req.body.qr_code, 'qr_code', 160);
+  const [qrMatches] = await pool.execute(
+    `SELECT id FROM participants
+      WHERE sekolah_id = ? AND (qr_code = ? OR participant_code = ?) LIMIT 1`,
+    [req.schoolUser.sekolah_id, qrCode, qrCode],
+  );
+  if (qrMatches.length) throw fail(409, 'QR / Barcode sudah digunakan peserta lain.', 'CONFLICT');
+  const [staffQrMatches] = await pool.execute(
+    'SELECT id FROM users WHERE sekolah_id = ? AND qr_code = ? LIMIT 1',
+    [req.schoolUser.sekolah_id, qrCode],
+  );
+  if (staffQrMatches.length) throw fail(409, 'QR / Barcode sudah digunakan pegawai lain.', 'CONFLICT');
+  const whatsappPhone = optionalWhatsappPhone(req.body.whatsapp_phone);
+  const isActive = req.body.is_active === undefined ? true : req.body.is_active;
+  if (typeof isActive !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
   const hash = await hashPassword(req.body.password);
   const [result] = await pool.execute(
-    `INSERT INTO users (sekolah_id, role_id, classroom_id, username, display_name, password_hash)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO users
+       (sekolah_id, role_id, classroom_id, username, display_name, whatsapp_phone, profile_photo_data,
+        qr_code, password_hash, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [req.schoolUser.sekolah_id, req.body.role_id, classroomId, username,
-      string(req.body.display_name, 'display_name', 150), hash],
+      displayName, whatsappPhone, profilePhotoData, qrCode, hash, isActive],
   );
   res.status(201).json({
-    user: { id: String(result.insertId), username, display_name: req.body.display_name.trim(),
-      role_id: String(req.body.role_id), classroom_id: classroomId == null ? null : String(classroomId) },
+    user: { id: String(result.insertId), username, display_name: displayName,
+      whatsapp_phone: whatsappPhone, qr_code: qrCode, role_id: String(req.body.role_id),
+      profile_photo_data: profilePhotoData,
+      role_name: roles[0].role_name, classroom_id: classroomId == null ? null : String(classroomId),
+      is_active: Number(isActive) },
   });
 }));
 
-router.delete('/users/:id', requireSchoolUser, requirePermission('school.users.delete'), asyncRoute(async (req, res) => {
+router.patch('/users/:id', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
   const userId = req.params.id;
   if (!/^[1-9]\d*$/.test(userId)) throw fail(400, 'user_id tidak valid.', 'VALIDATION_ERROR');
-  if (String(req.schoolUser.id) === userId) {
-    throw fail(409, 'Akun yang sedang digunakan tidak dapat dinonaktifkan.', 'CONFLICT');
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const entries = Object.entries(body);
+  const allowedFields = new Set([
+    'username', 'display_name', 'whatsapp_phone', 'profile_photo_data',
+    'qr_code', 'role_id', 'is_active',
+  ]);
+  if (!entries.length || entries.some(([key]) => !allowedFields.has(key))) {
+    throw fail(400, 'Data pengguna tidak valid.', 'VALIDATION_ERROR');
   }
-  const classScope = req.schoolUser.classroom_id === null ? '' : ' AND classroom_id = ?';
+
+  const classScope = req.schoolUser.classroom_id === null ? '' : ' AND u.classroom_id = ?';
   const values = [req.schoolUser.sekolah_id, userId];
   if (req.schoolUser.classroom_id !== null) values.push(req.schoolUser.classroom_id);
   const [[target]] = await pool.execute(
-    `SELECT id, is_active, role_id FROM users
-      WHERE sekolah_id = ? AND id = ?${classScope}`,
+    `SELECT u.id, u.role_id, u.is_active, r.role_key
+       FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+      WHERE u.sekolah_id = ? AND u.id = ?${classScope}`,
     values,
   );
   if (!target) throw fail(404, 'Akun tidak ditemukan.', 'NOT_FOUND');
-  const [[role]] = await pool.execute(
-    'SELECT role_key FROM roles WHERE sekolah_id = ? AND id = ?',
-    [req.schoolUser.sekolah_id, target.role_id],
-  );
-  if (Number(target.is_active) && role?.role_key === 'admin-sekolah') {
+
+  const updates = [];
+  const updateValues = [];
+  let nextRoleKey = target.role_key;
+  let roleChanged = false;
+  let statusChanged = false;
+  if (Object.hasOwn(body, 'username')) {
+    const username = string(body.username, 'username', 80);
+    if (!/^[A-Za-z0-9._-]+$/.test(username)) throw fail(400, 'username tidak valid.', 'VALIDATION_ERROR');
+    const [usernameMatches] = await pool.execute(
+      'SELECT id FROM users WHERE sekolah_id = ? AND LOWER(username) = LOWER(?) AND id <> ? LIMIT 1',
+      [req.schoolUser.sekolah_id, username, userId],
+    );
+    if (usernameMatches.length) throw fail(409, 'Username sudah digunakan oleh pengguna lain.', 'CONFLICT');
+    updates.push('username = ?');
+    updateValues.push(username);
+  }
+  if (Object.hasOwn(body, 'display_name')) {
+    updates.push('display_name = ?');
+    updateValues.push(string(body.display_name, 'display_name', 150));
+  }
+  if (Object.hasOwn(body, 'whatsapp_phone')) {
+    updates.push('whatsapp_phone = ?');
+    updateValues.push(optionalWhatsappPhone(body.whatsapp_phone));
+  }
+  if (Object.hasOwn(body, 'profile_photo_data')) {
+    updates.push('profile_photo_data = ?');
+    updateValues.push(parseProfilePhoto(body.profile_photo_data));
+  }
+  if (Object.hasOwn(body, 'qr_code')) {
+    const qrCode = body.qr_code == null || body.qr_code === ''
+      ? null
+      : string(body.qr_code, 'qr_code', 160);
+    if (qrCode) {
+      const [participantMatches] = await pool.execute(
+        `SELECT id FROM participants
+          WHERE sekolah_id = ? AND (qr_code = ? OR participant_code = ?) LIMIT 1`,
+        [req.schoolUser.sekolah_id, qrCode, qrCode],
+      );
+      if (participantMatches.length) throw fail(409, 'QR / Barcode sudah digunakan peserta lain.', 'CONFLICT');
+      const [staffMatches] = await pool.execute(
+        'SELECT id FROM users WHERE sekolah_id = ? AND qr_code = ? AND id <> ? LIMIT 1',
+        [req.schoolUser.sekolah_id, qrCode, userId],
+      );
+      if (staffMatches.length) throw fail(409, 'QR / Barcode sudah digunakan pegawai lain.', 'CONFLICT');
+    }
+    updates.push('qr_code = ?');
+    updateValues.push(qrCode);
+  }
+  if (Object.hasOwn(body, 'role_id')) {
+    const roleId = String(body.role_id);
+    if (!/^[1-9]\d*$/.test(roleId)) throw fail(400, 'role_id tidak valid.', 'VALIDATION_ERROR');
+    const [[role]] = await pool.execute(
+      'SELECT id, role_key, permissions FROM roles WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, roleId],
+    );
+    if (!role) throw fail(400, 'Role tidak ditemukan.', 'VALIDATION_ERROR');
+    const rolePermissions = normalizeSchoolPermissions(parseJson(role.permissions));
+    if (rolePermissions.some((permission) => !hasSchoolPermission(req.schoolUser.permissions, permission))) {
+      throw fail(403, 'Tidak dapat menetapkan role dengan izin lebih tinggi.', 'FORBIDDEN');
+    }
+    roleChanged = String(target.role_id) !== roleId;
+    nextRoleKey = role.role_key;
+    updates.push('role_id = ?');
+    updateValues.push(roleId);
+  }
+  if (Object.hasOwn(body, 'is_active')) {
+    if (typeof body.is_active !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
+    statusChanged = Boolean(Number(target.is_active)) !== body.is_active;
+    updates.push('is_active = ?');
+    updateValues.push(body.is_active);
+  }
+  if (String(req.schoolUser.id) === userId &&
+      ((Object.hasOwn(body, 'is_active') && body.is_active === false) || roleChanged)) {
+    throw fail(409, 'Akun yang sedang digunakan tidak dapat dinonaktifkan atau mengganti role.', 'CONFLICT');
+  }
+  if (Boolean(Number(target.is_active)) && target.role_key === 'admin-sekolah' &&
+      (nextRoleKey !== 'admin-sekolah' ||
+       (Object.hasOwn(body, 'is_active') && body.is_active === false))) {
     const [[remaining]] = await pool.execute(
       `SELECT COUNT(*) AS count
          FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
@@ -707,12 +1483,68 @@ router.delete('/users/:id', requireSchoolUser, requirePermission('school.users.d
       throw fail(409, 'Sekolah harus memiliki minimal satu Admin Sekolah aktif.', 'CONFLICT');
     }
   }
+  if (!updates.length) throw fail(400, 'Tidak ada perubahan pengguna.', 'VALIDATION_ERROR');
+  if (roleChanged || statusChanged) updates.push('auth_version = auth_version + 1');
+  updateValues.push(req.schoolUser.sekolah_id, userId);
   await pool.execute(
-    'UPDATE users SET is_active = FALSE, auth_version = auth_version + 1 WHERE sekolah_id = ? AND id = ?',
+    `UPDATE users SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
+    updateValues,
+  );
+  const [[user]] = await pool.execute(
+    `SELECT u.id, u.username, u.display_name, u.whatsapp_phone, u.profile_photo_data,
+            u.qr_code, u.role_id,
+            r.role_name, u.classroom_id, u.is_active, u.created_at
+       FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+      WHERE u.sekolah_id = ? AND u.id = ?`,
     [req.schoolUser.sekolah_id, userId],
   );
-  res.status(204).end();
+  res.json({ user });
 }));
+
+router.post('/users/:id/reset-password', requireSchoolUser,
+  requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+    const userId = req.params.id;
+    if (!/^[1-9]\d*$/.test(userId)) throw fail(400, 'user_id tidak valid.', 'VALIDATION_ERROR');
+    if (String(req.schoolUser.id) === userId) {
+      throw fail(409, 'Gunakan menu Ganti password untuk akun yang sedang digunakan.', 'CONFLICT');
+    }
+    const scope = req.schoolUser.classroom_id === null ? '' : ' AND classroom_id = ?';
+    const values = [req.schoolUser.sekolah_id, userId];
+    if (req.schoolUser.classroom_id !== null) values.push(req.schoolUser.classroom_id);
+    const [[target]] = await pool.execute(
+      `SELECT id FROM users WHERE sekolah_id = ? AND id = ?${scope}`,
+      values,
+    );
+    if (!target) throw fail(404, 'Akun tidak ditemukan.', 'NOT_FOUND');
+
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const digits = '23456789';
+    const symbols = '!@#$%&*+-_=';
+    const allCharacters = `${lower}${upper}${digits}${symbols}`;
+    const characters = [
+      lower[randomInt(lower.length)],
+      upper[randomInt(upper.length)],
+      digits[randomInt(digits.length)],
+      symbols[randomInt(symbols.length)],
+    ];
+    while (characters.length < 16) characters.push(allCharacters[randomInt(allCharacters.length)]);
+    for (let index = characters.length - 1; index > 0; index -= 1) {
+      const swapIndex = randomInt(index + 1);
+      [characters[index], characters[swapIndex]] = [characters[swapIndex], characters[index]];
+    }
+    const temporaryPassword = characters.join('');
+    const passwordHash = await hashPassword(temporaryPassword);
+    await pool.execute(
+      `UPDATE users SET password_hash = ?, auth_version = auth_version + 1
+        WHERE sekolah_id = ? AND id = ?`,
+      [passwordHash, req.schoolUser.sekolah_id, userId],
+    );
+    res.json({
+      temporary_password: temporaryPassword,
+      message: 'Password baru hanya ditampilkan sekali. Salin dan sampaikan dengan aman.',
+    });
+  }));
 
 router.get('/classrooms', requireSchoolUser,
   requireAnyPermission('participants.view', 'participants.read', 'scanner.use'), asyncRoute(async (req, res) => {
@@ -794,11 +1626,27 @@ router.delete('/classrooms/:id', requireSchoolUser, requirePermission('participa
     [req.schoolUser.sekolah_id, classroomId],
   );
   if (users.length) throw fail(409, 'Kelas masih digunakan oleh akun operator dan tidak dapat dihapus.', 'CONFLICT');
-  const [result] = await pool.execute(
-    'DELETE FROM classrooms WHERE sekolah_id = ? AND id = ?',
+  const [trashedEmployees] = await pool.execute(
+    `SELECT id FROM school_trash
+      WHERE sekolah_id = ? AND item_type = 'employee'
+        AND REPLACE(CAST(JSON_EXTRACT(snapshot_json, '$.row.classroom_id') AS CHAR), '\"', '') = ? LIMIT 1`,
     [req.schoolUser.sekolah_id, classroomId],
   );
-  if (!result.affectedRows) throw fail(404, 'Kelas tidak ditemukan.', 'NOT_FOUND');
+  if (trashedEmployees.length) {
+    throw fail(409, 'Kelas masih diperlukan untuk memulihkan pegawai dari Kotak Sampah.', 'CONFLICT');
+  }
+  await inTransaction(async (connection) => {
+    const [[snapshot]] = await connection.execute(
+      'SELECT * FROM classrooms WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, classroomId],
+    );
+    if (!snapshot) throw fail(404, 'Kelas tidak ditemukan.', 'NOT_FOUND');
+    await archiveTrash(connection, req, 'classroom', snapshot.name, { row: snapshot });
+    const [result] = await connection.execute('DELETE FROM classrooms WHERE sekolah_id = ? AND id = ?', [
+      req.schoolUser.sekolah_id, classroomId,
+    ]);
+    if (!result.affectedRows) throw fail(404, 'Kelas tidak ditemukan.', 'NOT_FOUND');
+  });
   res.status(204).end();
 }));
 
@@ -812,7 +1660,15 @@ router.get('/participants', requireSchoolUser,
       WHERE p.sekolah_id = ?${scope.sql} ORDER BY p.full_name`,
     [req.schoolUser.sekolah_id, ...scope.params],
   );
-  res.json({ participants: rows });
+  res.json({
+    participants: rows.map((row) => {
+      const participantCode = String(row.participant_code ?? '').trim();
+      return {
+        ...row,
+        nisn: /^\d+$/.test(participantCode) ? participantCode : '',
+      };
+    }),
+  });
 }));
 
 router.post('/participants/import', requireSchoolUser, requirePermission('participants.edit'), asyncRoute(async (req, res) => {
@@ -849,9 +1705,10 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
           throw fail(400, 'Kelas tidak tersedia untuk akun ini.', 'VALIDATION_ERROR');
         }
 
-        const participantCode = record.participant_code == null || record.participant_code === ''
-          ? `AUTO-${randomUUID()}`
-          : string(record.participant_code, 'Kode peserta', 60);
+        const submittedNisn = String(record.nisn ?? record.participant_code ?? '').replace(/\D/g, '');
+        const participantCode = submittedNisn
+          ? submittedNisn
+          : `AUTO-${randomUUID()}`;
         const fullName = string(record.full_name, 'Nama lengkap', 150);
         const qrCode = record.qr_code == null || record.qr_code === ''
           ? `SAAS-${randomUUID()}`
@@ -914,11 +1771,26 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
     [req.schoolUser.sekolah_id, req.body.classroom_id],
   );
   if (!classrooms.length) throw fail(400, 'Kelas tidak ditemukan di sekolah ini.', 'VALIDATION_ERROR');
-  const participantCode = req.body.participant_code == null || req.body.participant_code === ''
-    ? `AUTO-${randomUUID()}`
-    : string(req.body.participant_code, 'participant_code', 60);
+  const submittedNisn = String(req.body.nisn ?? req.body.participant_code ?? '').replace(/\D/g, '');
+  const participantCode = submittedNisn
+    ? submittedNisn
+    : `AUTO-${randomUUID()}`;
   const fullName = string(req.body.full_name, 'full_name', 150);
   const qrCode = req.body.qr_code === undefined ? `SAAS-${randomUUID()}` : string(req.body.qr_code, 'qr_code', 160);
+  const [participantCodeMatches] = await pool.execute(
+    'SELECT id FROM participants WHERE sekolah_id = ? AND participant_code = ? LIMIT 1',
+    [req.schoolUser.sekolah_id, participantCode],
+  );
+  if (participantCodeMatches.length) {
+    throw fail(409, 'NISN/Kode peserta sudah digunakan oleh siswa lain.', 'CONFLICT');
+  }
+  const [qrMatches] = await pool.execute(
+    'SELECT id FROM participants WHERE sekolah_id = ? AND qr_code = ? LIMIT 1',
+    [req.schoolUser.sekolah_id, qrCode],
+  );
+  if (qrMatches.length) {
+    throw fail(409, 'QR/Barcode sudah digunakan oleh siswa lain.', 'CONFLICT');
+  }
   const participantPhone = optionalWhatsappPhone(req.body.participant_phone);
   const [result] = await pool.execute(
     `INSERT INTO participants
@@ -929,7 +1801,9 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
   );
   res.status(201).json({ participant: {
     id: String(result.insertId), classroom_id: String(req.body.classroom_id),
-    participant_code: participantCode, full_name: fullName, qr_code: qrCode,
+    participant_code: participantCode,
+    nisn: /^\d+$/.test(participantCode) ? participantCode : '',
+    full_name: fullName, qr_code: qrCode,
     participant_phone: participantPhone,
   } });
 }));
@@ -995,18 +1869,38 @@ const updateParticipant = asyncRoute(async (req, res) => {
   if (!/^[1-9]\d*$/.test(String(participantId ?? ''))) {
     throw fail(400, 'id peserta wajib diisi.', 'VALIDATION_ERROR');
   }
-  const allowed = ['classroom_id', 'participant_code', 'full_name', 'qr_code',
-    'participant_phone', 'is_active'];
+  const allowed = new Set(['classroom_id', 'participant_code', 'nisn', 'full_name', 'qr_code', 'participant_phone', 'is_active']);
   const entries = Object.entries(req.body ?? {}).filter(([key]) => key !== 'id');
-  if (!entries.length || entries.some(([key]) => !allowed.includes(key))) {
+  if (!entries.length || entries.some(([key]) => !allowed.has(key))) {
     throw fail(400, 'Field perubahan peserta tidak valid.', 'VALIDATION_ERROR');
   }
   const [found] = await pool.execute(
-    'SELECT id, classroom_id FROM participants WHERE sekolah_id = ? AND id = ?',
+    'SELECT id, classroom_id, participant_code FROM participants WHERE sekolah_id = ? AND id = ?',
     [req.schoolUser.sekolah_id, participantId],
   );
   if (!found.length) throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
   scopedClassroom(req.schoolUser, found[0].classroom_id);
+  const incomingParticipantCode = req.body.participant_code ?? req.body.nisn;
+  if (incomingParticipantCode !== undefined) {
+    const normalizedCode = String(incomingParticipantCode).replace(/\D/g, '');
+    if (normalizedCode) {
+      const [codeMatches] = await pool.execute(
+        'SELECT id FROM participants WHERE sekolah_id = ? AND participant_code = ? AND id <> ? LIMIT 1',
+        [req.schoolUser.sekolah_id, normalizedCode, participantId],
+      );
+      if (codeMatches.length) throw fail(409, 'NISN/Kode peserta sudah digunakan oleh siswa lain.', 'CONFLICT');
+    }
+  }
+  if (req.body.qr_code !== undefined) {
+    const qrCode = String(req.body.qr_code).trim();
+    if (qrCode) {
+      const [qrMatches] = await pool.execute(
+        'SELECT id FROM participants WHERE sekolah_id = ? AND qr_code = ? AND id <> ? LIMIT 1',
+        [req.schoolUser.sekolah_id, qrCode, participantId],
+      );
+      if (qrMatches.length) throw fail(409, 'QR/Barcode sudah digunakan oleh siswa lain.', 'CONFLICT');
+    }
+  }
   const updates = [];
   const values = [];
   for (const [key, value] of entries) {
@@ -1018,12 +1912,24 @@ const updateParticipant = asyncRoute(async (req, res) => {
       );
       if (!classes.length) throw fail(400, 'Kelas tidak ditemukan di sekolah ini.', 'VALIDATION_ERROR');
       values.push(value);
+      updates.push('`classroom_id` = ?');
     } else if (key === 'is_active') {
       if (typeof value !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
       values.push(value);
-    } else if (key === 'participant_phone') values.push(optionalWhatsappPhone(value));
-    else values.push(string(value, key, key === 'participant_code' ? 60 : key === 'qr_code' ? 160 : 150));
-    updates.push(`\`${key}\` = ?`);
+      updates.push('`is_active` = ?');
+    } else if (key === 'participant_phone') {
+      values.push(optionalWhatsappPhone(value));
+      updates.push('`participant_phone` = ?');
+    } else if (key === 'nisn') {
+      const nisn = String(value ?? '').replace(/\D/g, '');
+      values.push(nisn || found[0].participant_code);
+      updates.push('`participant_code` = ?');
+    } else {
+      values.push(key === 'participant_code'
+        ? (String(value ?? '').replace(/\D/g, '') || found[0].participant_code)
+        : string(value, key, key === 'qr_code' ? 160 : 150));
+      updates.push(`\`${key}\` = ?`);
+    }
   }
   await pool.execute(
     `UPDATE participants SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
@@ -1035,7 +1941,13 @@ const updateParticipant = asyncRoute(async (req, res) => {
        FROM participants WHERE sekolah_id = ? AND id = ?`,
     [req.schoolUser.sekolah_id, participantId],
   );
-  res.json({ participant });
+  const participantCode = String(participant.participant_code ?? '').trim();
+  res.json({
+    participant: {
+      ...participant,
+      nisn: /^\d+$/.test(participantCode) ? participantCode : '',
+    },
+  });
 });
 router.put('/participants/:id', requireSchoolUser, requirePermission('participants.edit'), updateParticipant);
 router.put('/participants', requireSchoolUser, requirePermission('participants.edit'), updateParticipant);
@@ -1046,24 +1958,38 @@ const deleteParticipant = asyncRoute(async (req, res) => {
     throw fail(400, 'id peserta wajib diisi.', 'VALIDATION_ERROR');
   }
   const [found] = await pool.execute(
-    'SELECT classroom_id FROM participants WHERE sekolah_id = ? AND id = ?',
+    'SELECT * FROM participants WHERE sekolah_id = ? AND id = ?',
     [req.schoolUser.sekolah_id, participantId],
   );
   if (!found.length) throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
   scopedClassroom(req.schoolUser, found[0].classroom_id);
-  let result;
   try {
-    [result] = await pool.execute(
-      'DELETE FROM participants WHERE sekolah_id = ? AND id = ?',
-      [req.schoolUser.sekolah_id, participantId],
-    );
+    await inTransaction(async (connection) => {
+      const [[snapshot]] = await connection.execute(
+        'SELECT * FROM participants WHERE sekolah_id = ? AND id = ?',
+        [req.schoolUser.sekolah_id, participantId],
+      );
+      if (!snapshot) throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
+      const [overrides] = await connection.execute(
+        `SELECT weekday, check_in_deadline, check_out_start
+           FROM participant_operational_overrides
+          WHERE sekolah_id = ? AND participant_id = ?`,
+        [req.schoolUser.sekolah_id, participantId],
+      );
+      await archiveTrash(connection, req, 'participant', snapshot.full_name, {
+        row: snapshot,
+        participant_operational_overrides: overrides,
+      });
+      await connection.execute('DELETE FROM participants WHERE sekolah_id = ? AND id = ?', [
+        req.schoolUser.sekolah_id, participantId,
+      ]);
+    });
   } catch (error) {
     if (error?.code === 'ER_ROW_IS_REFERENCED_2' || error?.code === 'ER_ROW_IS_REFERENCED') {
       throw fail(409, 'Peserta memiliki riwayat atau data terkait sehingga tidak dapat dihapus.', 'CONFLICT');
     }
     throw error;
   }
-  if (!result.affectedRows) throw fail(409, 'Peserta telah memiliki data terkait dan tidak dapat dihapus.', 'CONFLICT');
   res.status(204).end();
 });
 router.delete('/participants/:id', requireSchoolUser, requirePermission('participants.delete'), deleteParticipant);
@@ -1174,12 +2100,28 @@ router.get('/settings', requireSchoolUser,
       ORDER BY o.participant_id, o.weekday`,
     [req.schoolUser.sekolah_id, ...overrideScope.params],
   );
+  const [staffOverrides] = await pool.execute(
+    `SELECT o.user_id, o.weekday, o.check_in_deadline, o.check_out_start
+       FROM staff_operational_overrides o
+       JOIN users u ON u.id = o.user_id AND u.sekolah_id = o.sekolah_id
+      WHERE o.sekolah_id = ?${req.schoolUser.classroom_id === null ? '' : ' AND u.classroom_id = ?'}
+      ORDER BY o.user_id, o.weekday`,
+    [req.schoolUser.sekolah_id,
+      ...(req.schoolUser.classroom_id === null ? [] : [req.schoolUser.classroom_id])],
+  );
+  const [employeeOverrides] = await pool.execute(
+    `SELECT employee_id AS user_id, weekday, check_in_deadline, check_out_start
+       FROM employee_operational_overrides
+      WHERE sekolah_id = ? ORDER BY employee_id, weekday`,
+    [req.schoolUser.sekolah_id],
+  );
   res.json({
     settings: {
       ...settings,
       weekly_schedules: schedules,
       holidays,
       participant_overrides: participantOverrides,
+      staff_overrides: [...staffOverrides, ...employeeOverrides],
     },
   });
 }));
@@ -2010,6 +2952,9 @@ const syncPermissionBatch = asyncRoute(async (req, res) => {
         participantId: participant.id,
         settings,
       });
+      if (calculation.date !== attendanceDate) {
+        throw fail(400, 'Jam absensi harus berada pada tanggal yang dipilih.', 'VALIDATION_ERROR');
+      }
       if (!calculation.status) throw new Error(calculation.reason);
       const timestamp = new Date(record.client_timestamp).toISOString()
         .slice(0, 23).replace('T', ' ');
@@ -2138,9 +3083,13 @@ const syncAttendanceBatch = asyncRoute(async (req, res) => {
     seen.add(id);
     const eventType = record.event_type ?? record.jenis_absen;
     const participantId = record.participant_id ?? record.id_peserta;
+    const personType = record.person_type ?? 'participant';
     const scanMethod = record.scan_method ?? 'SCAN_QR';
     if (!['check_in', 'check_out', 'permission_check_out', 'permission_out', 'permission_in'].includes(eventType) ||
-        !/^[1-9]\d*$/.test(String(participantId ?? '')) ||
+        !['participant', 'employee'].includes(personType) ||
+        (personType === 'employee'
+          ? !UUID.test(String(participantId ?? '')) && !/^[1-9]\d*$/.test(String(participantId ?? ''))
+          : !/^[1-9]\d*$/.test(String(participantId ?? ''))) ||
         !['SCAN_QR', 'MANUAL_INPUT'].includes(scanMethod) ||
         typeof record.client_timestamp !== 'string' ||
         !/(?:Z|[+-]\d{2}:\d{2})$/i.test(record.client_timestamp) ||
@@ -2150,6 +3099,120 @@ const syncAttendanceBatch = asyncRoute(async (req, res) => {
       continue;
     }
     try {
+      if (personType === 'employee') {
+        const isLegacyEmployee = !UUID.test(String(participantId));
+        const [employeeRows] = isLegacyEmployee
+          ? await pool.execute(
+            `SELECT u.id, u.display_name AS name, u.qr_code, u.classroom_id
+               FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+              WHERE u.sekolah_id = ? AND u.id = ? AND u.is_active = TRUE
+                AND r.role_key <> 'admin-sekolah'`,
+            [schoolId, participantId],
+          )
+          : await pool.execute(
+            `SELECT id, name, qr_code
+               FROM employees
+              WHERE sekolah_id = ? AND id = ? AND is_active = TRUE`,
+            [schoolId, participantId],
+          );
+        if (!employeeRows.length) throw new Error('employee_not_found');
+        const employee = employeeRows[0];
+        if (isLegacyEmployee && req.schoolUser?.classroom_id != null &&
+            String(employee.classroom_id) !== String(req.schoolUser.classroom_id)) {
+          throw new Error('employee_not_found');
+        }
+        const attendanceTable = isLegacyEmployee
+          ? 'employee_attendance_logs' : 'employee_attendance_records';
+        const attendanceEmployeeId = isLegacyEmployee ? 'user_id' : 'employee_id';
+        const calculation = calculateAttendance({
+          eventType,
+          clientTimestamp: record.client_timestamp,
+          employeeId: employee.id,
+          settings,
+        });
+        if (!calculation.status) throw new Error(calculation.reason);
+        const timestamp = new Date(record.client_timestamp).toISOString()
+          .slice(0, 23).replace('T', ' ');
+        const cooldownThreshold = new Date(
+          Date.parse(record.client_timestamp) - cooldownMinutes * 60_000,
+        ).toISOString().slice(0, 23).replace('T', ' ');
+        const syncResult = await inTransaction(async (connection) => {
+          const [existing] = await connection.execute(
+            `SELECT ${attendanceEmployeeId}, event_type, attendance_date
+               FROM ${attendanceTable}
+              WHERE sekolah_id = ? AND id_unik = ? FOR UPDATE`,
+            [schoolId, id],
+          );
+          if (existing.length) {
+            if (String(existing[0][attendanceEmployeeId]) === String(employee.id) &&
+                existing[0].event_type === eventType &&
+                String(existing[0].attendance_date).slice(0, 10) === calculation.date) {
+              return 'already-saved';
+            }
+            throw new Error('daily_duplicate');
+          }
+          if (eventType === 'check_out' || eventType === 'permission_check_out') {
+            const [checkIns] = await connection.execute(
+              `SELECT id FROM ${attendanceTable}
+                WHERE sekolah_id = ? AND ${attendanceEmployeeId} = ? AND attendance_date = ?
+                  AND event_type = 'check_in' LIMIT 1 FOR UPDATE`,
+              [schoolId, employee.id, calculation.date],
+            );
+            if (!checkIns.length) return 'ignored_missing_check_in';
+          }
+          if (eventType === 'permission_in') {
+            const [permissionOuts] = await connection.execute(
+              `SELECT id FROM ${attendanceTable}
+                WHERE sekolah_id = ? AND ${attendanceEmployeeId} = ? AND attendance_date = ?
+                  AND event_type = 'permission_out' LIMIT 1 FOR UPDATE`,
+              [schoolId, employee.id, calculation.date],
+            );
+            if (!permissionOuts.length) return 'ignored_missing_permission_out';
+          }
+          if (['check_in', 'check_out', 'permission_check_out'].includes(eventType)) {
+            const [recentScans] = await connection.execute(
+              `SELECT id FROM ${attendanceTable}
+                WHERE sekolah_id = ? AND ${attendanceEmployeeId} = ? AND attendance_date = ?
+                  AND event_type IN ('check_in', 'check_out', 'permission_check_out')
+                  AND client_timestamp_utc > ?
+                ORDER BY client_timestamp_utc DESC, id DESC
+                LIMIT 1 FOR UPDATE`,
+              [schoolId, employee.id, calculation.date, cooldownThreshold],
+            );
+            if (recentScans.length) return 'ignored_cooldown';
+          }
+          try {
+            await connection.execute(
+              `INSERT INTO ${attendanceTable}
+                (sekolah_id, id_unik, ${attendanceEmployeeId}, employee_code_snapshot,
+                 employee_name_snapshot, attendance_date, event_type,
+                 client_timestamp_utc, scheduled_check_out, attendance_status,
+                 late_minutes, scan_method)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [schoolId, id, employee.id, employee.qr_code ?? '', employee.name,
+                calculation.date, eventType, timestamp, calculation.scheduledCheckOut ?? null,
+                calculation.status, calculation.lateMinutes, scanMethod],
+            );
+          } catch (error) {
+            if (error.code !== 'ER_DUP_ENTRY') throw error;
+            return 'ignored_daily_duplicate';
+          }
+          return 'saved';
+        });
+        if (syncResult.startsWith('ignored_')) {
+          const reasonByResult = {
+            ignored_missing_check_in: 'missing_check_in',
+            ignored_missing_permission_out: 'missing_permission_out',
+            ignored_cooldown: 'cooldown',
+            ignored_daily_duplicate: 'daily_duplicate',
+          };
+          ignoredIds.push(id);
+          ignored.push({ id_unik: id, reason: reasonByResult[syncResult] });
+          continue;
+        }
+        acceptedIds.push(id);
+        continue;
+      }
       const [participants] = await pool.execute(
         `SELECT p.id, p.participant_code, p.full_name, p.classroom_id,
                 p.participant_phone, c.name AS classroom_name
@@ -2317,7 +3380,7 @@ const syncAttendanceBatch = asyncRoute(async (req, res) => {
       rejectedIds.push(id);
       rejected.push({
         id_unik: id,
-        reason: ['participant_not_found', 'non_working_day', 'before_check_out_start', 'daily_duplicate']
+        reason: ['participant_not_found', 'employee_not_found', 'non_working_day', 'before_check_out_start', 'daily_duplicate']
           .includes(error.message) ? error.message : 'invalid_record',
       });
     }
@@ -2328,9 +3391,143 @@ const syncAttendanceBatch = asyncRoute(async (req, res) => {
   res.json({ accepted_ids: acceptedIds, ignored_ids: ignoredIds, ignored, rejected_ids: rejectedIds, rejected });
 });
 
+const syncCustomEventAttendanceBatch = asyncRoute(async (req, res) => {
+  const schoolId = req.schoolUser.sekolah_id;
+  const records = req.body?.records;
+  if (!Array.isArray(records) || records.length < 1 || records.length > 100) {
+    throw fail(400, 'records harus berisi 1–100 absensi event.', 'VALIDATION_ERROR');
+  }
+  const acceptedIds = [];
+  const ignoredIds = [];
+  const ignored = [];
+  const rejectedIds = [];
+  const rejected = [];
+  const settings = await loadAttendanceSettings(schoolId);
+  const seen = new Set();
+  for (const record of records) {
+    const id = record?.id_unik;
+    const participantId = record?.id_peserta ?? record?.participant_id;
+    const eventId = record?.custom_event_id ?? record?.event_id;
+    const eventName = String(record?.custom_event_name ?? record?.event_name ?? '').trim();
+    const scanMethod = record?.scan_method ?? 'SCAN_QR';
+    if (typeof id !== 'string' || !UUID.test(id)) {
+      if (id) rejectedIds.push(id);
+      rejected.push({ id_unik: id ?? null, reason: 'invalid_id' });
+      continue;
+    }
+    if (seen.has(id)) {
+      rejectedIds.push(id);
+      rejected.push({ id_unik: id, reason: 'duplicate_in_batch' });
+      continue;
+    }
+    seen.add(id);
+    if (!/^[1-9]\d*$/.test(String(participantId ?? '')) ||
+        typeof eventId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(eventId) ||
+        !eventName || eventName.length > 180 ||
+        !['SCAN_QR', 'MANUAL_INPUT'].includes(scanMethod) ||
+        typeof record?.client_timestamp !== 'string' ||
+        !/(?:Z|[+-]\d{2}:\d{2})$/i.test(record.client_timestamp) ||
+        !Number.isFinite(Date.parse(record.client_timestamp))) {
+      rejectedIds.push(id);
+      rejected.push({ id_unik: id, reason: 'invalid_record' });
+      continue;
+    }
+    try {
+      const [participants] = await pool.execute(
+        `SELECT p.id, p.participant_code, p.full_name, c.name AS classroom_name
+           FROM participants p
+           JOIN classrooms c ON c.id = p.classroom_id AND c.sekolah_id = p.sekolah_id
+          WHERE p.sekolah_id = ? AND p.id = ? AND p.is_active = TRUE`,
+        [schoolId, participantId],
+      );
+      if (!participants.length) throw new Error('participant_not_found');
+      const participant = participants[0];
+      const calculation = calculateAttendance({
+        eventType: 'check_in',
+        clientTimestamp: record.client_timestamp,
+        participantId: participant.id,
+        settings,
+      });
+      const timestamp = new Date(record.client_timestamp).toISOString()
+        .slice(0, 23).replace('T', ' ');
+      const result = await inTransaction(async (connection) => {
+        const [existing] = await connection.execute(
+          `SELECT participant_id, event_id, attendance_date
+             FROM custom_event_attendance
+            WHERE sekolah_id = ? AND id_unik = ? FOR UPDATE`,
+          [schoolId, id],
+        );
+        if (existing.length) {
+          if (String(existing[0].participant_id) === String(participant.id) &&
+              existing[0].event_id === eventId &&
+              String(existing[0].attendance_date).slice(0, 10) === calculation.date) {
+            return 'already-saved';
+          }
+          throw new Error('duplicate_scan_id');
+        }
+        const [sameEvent] = await connection.execute(
+          `SELECT id FROM custom_event_attendance
+            WHERE sekolah_id = ? AND participant_id = ? AND event_id = ?
+              AND attendance_date = ? LIMIT 1 FOR UPDATE`,
+          [schoolId, participant.id, eventId, calculation.date],
+        );
+        if (sameEvent.length) return 'event_already_recorded';
+        await connection.execute(
+          `INSERT INTO custom_event_attendance
+            (sekolah_id, id_unik, participant_id, device_id, recorded_by,
+             participant_code_snapshot, participant_name_snapshot, classroom_name_snapshot,
+             event_id, event_name, attendance_date, client_timestamp_utc, scan_method)
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [schoolId, id, participant.id, req.schoolUser.id,
+            participant.participant_code, participant.full_name, participant.classroom_name,
+            eventId, eventName, calculation.date, timestamp, scanMethod],
+        );
+        return 'saved';
+      });
+      if (result === 'event_already_recorded') {
+        ignoredIds.push(id);
+        ignored.push({ id_unik: id, reason: 'event_already_recorded' });
+      } else {
+        acceptedIds.push(id);
+      }
+    } catch (error) {
+      if (error?.code === 'ER_DUP_ENTRY' ||
+          String(error?.message ?? '').includes('UNIQUE constraint failed')) {
+        const [existing] = await pool.execute(
+          `SELECT participant_id, event_id, attendance_date
+             FROM custom_event_attendance
+            WHERE sekolah_id = ? AND id_unik = ?`,
+          [schoolId, id],
+        );
+        if (existing.length) {
+          if (String(existing[0].participant_id) === String(participantId) &&
+              existing[0].event_id === eventId) {
+            acceptedIds.push(id);
+          } else {
+            rejectedIds.push(id);
+            rejected.push({ id_unik: id, reason: 'duplicate_scan_id' });
+          }
+          continue;
+        }
+        ignoredIds.push(id);
+        ignored.push({ id_unik: id, reason: 'event_already_recorded' });
+        continue;
+      }
+      const reason = error?.message === 'participant_not_found'
+        ? 'participant_not_found'
+        : error?.message === 'duplicate_scan_id' ? 'duplicate_scan_id' : 'invalid_record';
+      rejectedIds.push(id);
+      rejected.push({ id_unik: id, reason });
+    }
+  }
+  res.json({ accepted_ids: acceptedIds, ignored_ids: ignoredIds, ignored, rejected_ids: rejectedIds, rejected });
+});
+
 router.post('/attendance/sync-batch', requireDevice, syncAttendanceBatch);
 router.post('/attendance/sync-batch/session', requireSchoolUser,
   requirePermission('scanner.use'), syncAttendanceBatch);
+router.post('/attendance/custom-events/sync-batch/session', requireSchoolUser,
+  requirePermission('scanner.use'), syncCustomEventAttendanceBatch);
 router.post('/attendance/permissions/sync-batch/session', requireSchoolUser,
   requirePermission('scanner.use'), syncPermissionBatch);
 
@@ -2340,6 +3537,37 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
   if (!validDate(from) || !validDate(to) || from > to ||
       (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 > 366) {
     throw fail(400, 'Gunakan from/to YYYY-MM-DD dengan rentang maksimal 367 hari.', 'VALIDATION_ERROR');
+  }
+  if (req.query.person_type === 'employee') {
+    const [employeeRows] = await pool.execute(
+      `SELECT CAST(a.employee_id AS CHAR) AS participant_id,
+              a.employee_code_snapshot AS participant_code,
+              a.employee_name_snapshot AS participant_name,
+              COALESCE(e.position, 'Pegawai') AS classroom_name,
+              a.attendance_date, a.event_type, a.client_timestamp_utc,
+              a.attendance_status, a.late_minutes, a.scheduled_check_out, s.timezone
+         FROM employee_attendance_records a
+         LEFT JOIN employees e ON e.id = a.employee_id AND e.sekolah_id = a.sekolah_id
+         JOIN operational_settings s ON s.sekolah_id = a.sekolah_id
+        WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?
+        UNION ALL
+       SELECT CAST(a.user_id AS CHAR) AS participant_id,
+              a.employee_code_snapshot AS participant_code,
+              a.employee_name_snapshot AS participant_name,
+              r.role_name AS classroom_name, a.attendance_date, a.event_type,
+              a.client_timestamp_utc, a.attendance_status, a.late_minutes,
+              a.scheduled_check_out, s.timezone
+         FROM employee_attendance_logs a
+         JOIN users u ON u.id = a.user_id AND u.sekolah_id = a.sekolah_id
+         JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+         JOIN operational_settings s ON s.sekolah_id = a.sekolah_id
+        WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?
+          AND r.role_key <> 'admin-sekolah'
+        ORDER BY attendance_date, participant_id, client_timestamp_utc`,
+      [req.schoolUser.sekolah_id, from, to, req.schoolUser.sekolah_id, from, to],
+    );
+    res.json({ from, to, attendance: aggregateAttendanceReport(employeeRows) });
+    return;
   }
   const scope = classroomScope(req.schoolUser, 'p');
   const [rows] = await pool.execute(
@@ -2363,7 +3591,48 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
       ORDER BY a.attendance_date, a.server_received_at, a.id`,
     [req.schoolUser.sekolah_id, from, to, ...scope.params],
   );
-  res.json({ from, to, attendance: aggregateAttendanceReport(rows) });
+  const attendance = aggregateAttendanceReport(rows);
+  const [exceptions] = await pool.execute(
+    `SELECT e.participant_id, e.attendance_date, e.reason, e.note,
+            p.full_name AS participant_name, p.participant_code,
+            c.name AS classroom_name
+       FROM attendance_exceptions e JOIN participants p
+         ON p.id = e.participant_id AND p.sekolah_id = e.sekolah_id
+       JOIN classrooms c ON c.id = p.classroom_id AND c.sekolah_id = p.sekolah_id
+      WHERE e.sekolah_id = ? AND e.attendance_date BETWEEN ? AND ?${scope.sql}`,
+    [req.schoolUser.sekolah_id, from, to, ...scope.params],
+  );
+  for (const exception of exceptions) {
+    const participantId = String(exception.participant_id);
+    const attendanceDate = String(exception.attendance_date).slice(0, 10);
+    let row = attendance.find((item) =>
+      String(item.participant_id) === participantId &&
+      item.attendance_date === attendanceDate);
+    if (!row) {
+      row = {
+        attendance_date: attendanceDate,
+        participant_id: participantId,
+        participant_name: exception.participant_name,
+        participant_code: exception.participant_code,
+        classroom_name: exception.classroom_name,
+        check_in_at: null,
+        check_out_at: null,
+        check_out_event_type: null,
+        attendance_status: null,
+        late_minutes: 0,
+        scheduled_check_out: null,
+        checkout_diff_minutes: null,
+      };
+      attendance.push(row);
+    }
+    row.attendance_status = String(exception.reason);
+    row.note = exception.note ?? null;
+    row.check_in_at = null;
+    row.check_out_at = null;
+    row.late_minutes = 0;
+    row.checkout_diff_minutes = null;
+  }
+  res.json({ from, to, attendance });
 }));
 
 router.get('/attendance/permissions/report', requireSchoolUser,
@@ -2382,31 +3651,367 @@ router.get('/attendance/permissions/report', requireSchoolUser,
     }
     const scope = classroomScope(req.schoolUser, 'p');
     const classroomFilter = classroomId ? ' AND p.classroom_id = ?' : '';
-    const [rows] = await pool.execute(
-      `SELECT a.id_unik, a.participant_id,
-              a.participant_code_snapshot AS participant_code,
-              a.participant_name_snapshot AS participant_name,
-              a.classroom_name_snapshot AS classroom_name, a.attendance_date,
-              a.event_type, a.client_timestamp_utc
-         FROM attendance_logs a JOIN participants p
-           ON p.id = a.participant_id AND p.sekolah_id = a.sekolah_id
-        WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?
-          AND a.event_type IN ('permission_out', 'permission_in')${scope.sql}${classroomFilter}
-        ORDER BY a.attendance_date, a.participant_id, a.client_timestamp_utc, a.id`,
-      [
-        req.schoolUser.sekolah_id,
-        from,
-        to,
-        ...scope.params,
-        ...(classroomId ? [classroomId] : []),
-      ],
-    );
+    const personType = req.query.person_type === 'employee' ? 'employee' : 'participant';
+    let rows;
+    if (personType === 'employee') {
+      const [employeeRows] = await pool.execute(
+        `SELECT a.id_unik, CAST(a.employee_id AS CHAR) AS participant_id,
+                a.employee_name_snapshot AS participant_name,
+                a.employee_code_snapshot AS participant_code,
+                COALESCE(e.position, 'Pegawai') AS classroom_name,
+                a.attendance_date, a.event_type, a.client_timestamp_utc
+           FROM employee_attendance_records a
+           LEFT JOIN employees e ON e.id = a.employee_id AND e.sekolah_id = a.sekolah_id
+          WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?
+            AND a.event_type IN ('permission_out', 'permission_in')
+         UNION ALL
+         SELECT a.id_unik, CAST(a.user_id AS CHAR) AS participant_id,
+                a.employee_name_snapshot AS participant_name,
+                a.employee_code_snapshot AS participant_code,
+                r.role_name AS classroom_name, a.attendance_date,
+                a.event_type, a.client_timestamp_utc
+           FROM employee_attendance_logs a
+           JOIN users u ON u.id = a.user_id AND u.sekolah_id = a.sekolah_id
+           JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+          WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?
+            AND a.event_type IN ('permission_out', 'permission_in')
+          ORDER BY attendance_date, participant_name, client_timestamp_utc`,
+        [req.schoolUser.sekolah_id, from, to, req.schoolUser.sekolah_id, from, to],
+      );
+      rows = employeeRows;
+    } else {
+      const [participantRows] = await pool.execute(
+        `SELECT a.id_unik, a.participant_id,
+                a.participant_code_snapshot AS participant_code,
+                a.participant_name_snapshot AS participant_name,
+                a.classroom_name_snapshot AS classroom_name, a.attendance_date,
+                a.event_type, a.client_timestamp_utc
+           FROM attendance_logs a JOIN participants p
+             ON p.id = a.participant_id AND p.sekolah_id = a.sekolah_id
+          WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?
+            AND a.event_type IN ('permission_out', 'permission_in')${scope.sql}${classroomFilter}
+          ORDER BY a.attendance_date, a.participant_id, a.client_timestamp_utc, a.id`,
+        [
+          req.schoolUser.sekolah_id,
+          from,
+          to,
+          ...scope.params,
+          ...(classroomId ? [classroomId] : []),
+        ],
+      );
+      rows = participantRows;
+    }
     res.json({
       from,
       to,
       permissions: aggregatePermissionAttendanceReport(rows),
     });
   }));
+
+router.put('/attendance/report', requireSchoolUser, requirePermission('attendance.edit'), asyncRoute(async (req, res) => {
+  const participantId = String(req.body?.participant_id ?? '');
+  const attendanceDate = req.body?.attendance_date;
+  const checkInAt = req.body?.check_in_at ?? null;
+  const checkOutAt = req.body?.check_out_at ?? null;
+  const attendanceStatus = ['default', 'sakit', 'izin'].includes(String(req.body?.attendance_status))
+    ? String(req.body.attendance_status)
+    : 'default';
+  const personType = req.body?.person_type === 'employee' ? 'employee' : 'participant';
+  const skipIfExists = req.body?.skip_if_exists === true;
+  if ((personType === 'employee' ? !UUID.test(participantId) && !/^[1-9]\d*$/.test(participantId)
+    : !/^[1-9]\d*$/.test(participantId)) || !validDate(attendanceDate)) {
+    throw fail(400, 'Peserta dan tanggal absensi tidak valid.', 'VALIDATION_ERROR');
+  }
+  const validTimestamp = (value) =>
+    value == null || (typeof value === 'string' &&
+      /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) &&
+      Number.isFinite(Date.parse(value)));
+  if (!validTimestamp(checkInAt) || !validTimestamp(checkOutAt)) {
+    throw fail(400, 'Jam Clock-in atau Clock-out tidak valid.', 'VALIDATION_ERROR');
+  }
+  if (checkInAt && checkOutAt && Date.parse(checkOutAt) < Date.parse(checkInAt)) {
+    throw fail(400, 'Jam Clock-out tidak boleh lebih awal dari Clock-in.', 'VALIDATION_ERROR');
+  }
+  if (personType === 'employee' && UUID.test(participantId)) {
+    const [[employee]] = await pool.execute(
+      `SELECT id, name, qr_code FROM employees
+        WHERE sekolah_id = ? AND id = ? AND is_active = TRUE`,
+      [req.schoolUser.sekolah_id, participantId],
+    );
+    if (!employee) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+    const skipped = await inTransaction(async (connection) => {
+      if (skipIfExists) {
+        const [existing] = await connection.execute(
+          `SELECT id FROM employee_attendance_records
+            WHERE sekolah_id = ? AND employee_id = ? AND attendance_date = ? LIMIT 1`,
+          [req.schoolUser.sekolah_id, participantId, attendanceDate],
+        );
+        if (existing.length) return true;
+      }
+      await connection.execute(
+        `DELETE FROM employee_attendance_records
+          WHERE sekolah_id = ? AND employee_id = ? AND attendance_date = ?
+            AND event_type IN ('check_in','check_out','permission_check_out','sakit','izin')`,
+        [req.schoolUser.sekolah_id, participantId, attendanceDate],
+      );
+      if (attendanceStatus === 'sakit' || attendanceStatus === 'izin') {
+        await connection.execute(
+          `INSERT INTO employee_attendance_records
+            (sekolah_id, id_unik, employee_id, employee_code_snapshot,
+             employee_name_snapshot, attendance_date, event_type,
+             client_timestamp_utc, scheduled_check_out, attendance_status,
+             late_minutes, scan_method)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 'MANUAL_INPUT')`,
+          [
+            req.schoolUser.sekolah_id, randomUUID(), participantId,
+            employee.qr_code ?? '', employee.name, attendanceDate, attendanceStatus,
+            new Date(`${attendanceDate}T07:30:00Z`).toISOString().slice(0, 23).replace('T', ' '),
+            attendanceStatus,
+          ],
+        );
+      } else {
+        if (checkInAt) {
+          await connection.execute(
+            `INSERT INTO employee_attendance_records
+              (sekolah_id, id_unik, employee_id, employee_code_snapshot,
+               employee_name_snapshot, attendance_date, event_type,
+               client_timestamp_utc, scheduled_check_out, attendance_status,
+               late_minutes, scan_method)
+             VALUES (?, ?, ?, ?, ?, ?, 'check_in', ?, NULL, 'hadir', 0, 'MANUAL_INPUT')`,
+            [
+              req.schoolUser.sekolah_id, randomUUID(), participantId,
+              employee.qr_code ?? '', employee.name, attendanceDate,
+              new Date(checkInAt).toISOString().slice(0, 23).replace('T', ' '),
+            ],
+          );
+        }
+        if (checkOutAt) {
+          await connection.execute(
+            `INSERT INTO employee_attendance_records
+              (sekolah_id, id_unik, employee_id, employee_code_snapshot,
+               employee_name_snapshot, attendance_date, event_type,
+               client_timestamp_utc, scheduled_check_out, attendance_status,
+               late_minutes, scan_method)
+             VALUES (?, ?, ?, ?, ?, ?, 'check_out', ?, NULL, 'pulang', 0, 'MANUAL_INPUT')`,
+            [
+              req.schoolUser.sekolah_id, randomUUID(), participantId,
+              employee.qr_code ?? '', employee.name, attendanceDate,
+              new Date(checkOutAt).toISOString().slice(0, 23).replace('T', ' '),
+            ],
+          );
+        }
+      }
+      return false;
+    });
+    res.json({ skipped, message: skipped
+      ? 'Perubahan dilewati karena absensi pegawai sudah tercatat.'
+      : 'Status kehadiran pegawai berhasil diperbarui.' });
+    return;
+  }
+  if (personType === 'employee') {
+    const [employees] = await pool.execute(
+      `SELECT u.id, u.display_name, u.qr_code
+         FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+        WHERE u.sekolah_id = ? AND u.id = ? AND u.is_active = TRUE
+          AND r.role_key <> 'admin-sekolah'`,
+      [req.schoolUser.sekolah_id, participantId],
+    );
+    if (!employees.length) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+    const employee = employees[0];
+    const skipped = await inTransaction(async (connection) => {
+      if (skipIfExists) {
+        const [existing] = await connection.execute(
+          `SELECT id FROM employee_attendance_logs
+            WHERE sekolah_id = ? AND user_id = ? AND attendance_date = ? LIMIT 1`,
+          [req.schoolUser.sekolah_id, participantId, attendanceDate],
+        );
+        if (existing.length) return true;
+      }
+      await connection.execute(
+        `DELETE FROM employee_attendance_logs
+          WHERE sekolah_id = ? AND user_id = ? AND attendance_date = ?
+            AND event_type IN ('check_in','check_out','permission_check_out','sakit','izin')`,
+        [req.schoolUser.sekolah_id, participantId, attendanceDate],
+      );
+      if (attendanceStatus === 'sakit' || attendanceStatus === 'izin') {
+        await connection.execute(
+          `INSERT INTO employee_attendance_logs
+            (sekolah_id, id_unik, user_id, employee_code_snapshot,
+             employee_name_snapshot, attendance_date, event_type,
+             client_timestamp_utc, scheduled_check_out, attendance_status,
+             late_minutes, scan_method)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 'MANUAL_INPUT')`,
+          [
+            req.schoolUser.sekolah_id,
+            randomUUID(),
+            participantId,
+            employee.qr_code ?? '',
+            employee.display_name,
+            attendanceDate,
+            attendanceStatus,
+            new Date(`${attendanceDate}T07:30:00Z`).toISOString().slice(0, 23).replace('T', ' '),
+            attendanceStatus,
+          ],
+        );
+      } else {
+        if (checkInAt) {
+          await connection.execute(
+            `INSERT INTO employee_attendance_logs
+              (sekolah_id, id_unik, user_id, employee_code_snapshot,
+               employee_name_snapshot, attendance_date, event_type,
+               client_timestamp_utc, scheduled_check_out, attendance_status,
+               late_minutes, scan_method)
+             VALUES (?, ?, ?, ?, ?, ?, 'check_in', ?, NULL, 'hadir', 0, 'MANUAL_INPUT')`,
+            [
+              req.schoolUser.sekolah_id, randomUUID(), participantId,
+              employee.qr_code ?? '', employee.display_name, attendanceDate,
+              new Date(checkInAt).toISOString().slice(0, 23).replace('T', ' '),
+            ],
+          );
+        }
+        if (checkOutAt) {
+          await connection.execute(
+            `INSERT INTO employee_attendance_logs
+              (sekolah_id, id_unik, user_id, employee_code_snapshot,
+               employee_name_snapshot, attendance_date, event_type,
+               client_timestamp_utc, scheduled_check_out, attendance_status,
+               late_minutes, scan_method)
+             VALUES (?, ?, ?, ?, ?, ?, 'check_out', ?, NULL, 'pulang', 0, 'MANUAL_INPUT')`,
+            [
+              req.schoolUser.sekolah_id, randomUUID(), participantId,
+              employee.qr_code ?? '', employee.display_name, attendanceDate,
+              new Date(checkOutAt).toISOString().slice(0, 23).replace('T', ' '),
+            ],
+          );
+        }
+      }
+      return false;
+    });
+    res.json({ skipped, message: skipped
+      ? 'Perubahan dilewati karena absensi pegawai sudah tercatat.'
+      : 'Status kehadiran pegawai berhasil diperbarui.' });
+    return;
+  }
+  const scope = classroomScope(req.schoolUser, 'p');
+  const [participants] = await pool.execute(
+    `SELECT p.id, p.participant_code, p.full_name, p.participant_phone,
+            c.name AS classroom_name
+       FROM participants p JOIN classrooms c
+         ON c.id = p.classroom_id AND c.sekolah_id = p.sekolah_id
+      WHERE p.sekolah_id = ? AND p.id = ? AND p.is_active = TRUE${scope.sql}`,
+    [req.schoolUser.sekolah_id, participantId, ...scope.params],
+  );
+  if (!participants.length) {
+    throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
+  }
+  const participant = participants[0];
+  const settings = await loadAttendanceSettings(req.schoolUser.sekolah_id);
+  const insertLog = async (connection, eventType, timestamp) => {
+    const calculation = calculateAttendance({
+      eventType,
+      clientTimestamp: timestamp,
+      participantId,
+      settings,
+    });
+    if (!calculation.status) {
+      throw fail(400, 'Jam absensi tidak berada pada jadwal aktif sekolah.', 'VALIDATION_ERROR');
+    }
+    const [result] = await connection.execute(
+      `INSERT INTO attendance_logs
+        (sekolah_id, id_unik, participant_id, device_id, recorded_by,
+         participant_code_snapshot, participant_name_snapshot,
+         classroom_name_snapshot, attendance_date, event_type,
+         client_timestamp_utc, scheduled_check_out, attendance_status,
+         late_minutes, scan_method)
+       VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL_INPUT')`,
+      [
+        req.schoolUser.sekolah_id,
+        randomUUID(),
+        participantId,
+        req.schoolUser.id,
+        participant.participant_code,
+        participant.full_name,
+        participant.classroom_name,
+        attendanceDate,
+        eventType,
+        new Date(timestamp).toISOString().slice(0, 23).replace('T', ' '),
+        calculation.scheduledCheckOut ?? null,
+        calculation.status,
+        calculation.lateMinutes,
+      ],
+    );
+    if (eventType === 'check_in' &&
+        shouldQueueLateAttendanceNotification({
+          eventType,
+          status: calculation.status,
+          participantPhone: normalizeLateAttendanceRecipientPhone(participant.participant_phone),
+        })) {
+      const message = createLateAttendanceMessage({
+        participantName: participant.full_name,
+        attendanceDate,
+        clientTimestamp: timestamp,
+        timeZone: settings.timezone,
+        lateMinutes: calculation.lateMinutes,
+      });
+      await enqueueLateAttendanceNotification(connection, {
+        schoolId: req.schoolUser.sekolah_id,
+        attendanceLogId: result.insertId,
+        recipientPhone: normalizeLateAttendanceRecipientPhone(participant.participant_phone),
+        message,
+      });
+    }
+  };
+  const skipped = await inTransaction(async (connection) => {
+    if (skipIfExists) {
+      const [existingLogs] = await connection.execute(
+        `SELECT id FROM attendance_logs
+          WHERE sekolah_id = ? AND participant_id = ? AND attendance_date = ?
+          LIMIT 1`,
+        [req.schoolUser.sekolah_id, participantId, attendanceDate],
+      );
+      const [existingExceptions] = await connection.execute(
+        `SELECT id FROM attendance_exceptions
+          WHERE sekolah_id = ? AND participant_id = ? AND attendance_date = ?
+          LIMIT 1`,
+        [req.schoolUser.sekolah_id, participantId, attendanceDate],
+      );
+      if (existingLogs.length || existingExceptions.length) return true;
+    }
+    await connection.execute(
+      `DELETE FROM attendance_logs
+        WHERE sekolah_id = ? AND participant_id = ? AND attendance_date = ?
+          AND event_type IN ('check_in', 'check_out', 'permission_check_out')`,
+      [req.schoolUser.sekolah_id, participantId, attendanceDate],
+    );
+    await connection.execute(
+      `DELETE FROM attendance_exceptions
+        WHERE sekolah_id = ? AND participant_id = ? AND attendance_date = ?`,
+      [req.schoolUser.sekolah_id, participantId, attendanceDate],
+    );
+    if (attendanceStatus === 'sakit' || attendanceStatus === 'izin') {
+      await connection.execute(
+        `INSERT INTO attendance_exceptions
+          (sekolah_id, participant_id, recorded_by, attendance_date, reason, note)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          req.schoolUser.sekolah_id,
+          participantId,
+          req.schoolUser.id,
+          attendanceDate,
+          attendanceStatus,
+          req.body?.note ? String(req.body.note).trim().slice(0, 300) : null,
+        ],
+      );
+    } else {
+      if (checkInAt) await insertLog(connection, 'check_in', checkInAt);
+      if (checkOutAt) await insertLog(connection, 'permission_check_out', checkOutAt);
+    }
+    return false;
+  });
+  res.json({ skipped, message: skipped
+    ? 'Perubahan dilewati karena absensi peserta sudah tercatat.'
+    : 'Jam absensi berhasil diperbarui.' });
+}));
 
 router.delete('/attendance/report', requireSchoolUser, requirePermission('attendance.edit'), asyncRoute(async (req, res) => {
   const rawEntries = req.body?.entries;
@@ -2418,31 +4023,98 @@ router.delete('/attendance/report', requireSchoolUser, requirePermission('attend
   for (const entry of rawEntries) {
     const participantId = String(entry?.participant_id ?? '');
     const attendanceDate = entry?.attendance_date;
-    if (!/^[1-9]\d*$/.test(participantId) || !validDate(attendanceDate)) {
-      throw fail(400, 'Peserta dan tanggal riwayat absensi tidak valid.', 'VALIDATION_ERROR');
+    const personType = entry?.person_type === undefined ? 'participant' : entry.person_type;
+    if ((personType === 'employee'
+      ? !UUID.test(participantId) && !/^[1-9]\d*$/.test(participantId)
+      : personType !== 'participant' || !/^[1-9]\d*$/.test(participantId)) ||
+        !validDate(attendanceDate)) {
+      throw fail(400, 'Target dan tanggal riwayat absensi tidak valid.', 'VALIDATION_ERROR');
     }
-    const key = `${attendanceDate}:${participantId}`;
+    const key = `${personType}:${attendanceDate}:${participantId}`;
     if (!seen.has(key)) {
       seen.add(key);
-      entries.push({ participantId, attendanceDate });
+      entries.push({ participantId, attendanceDate, personType });
     }
   }
-  const scope = classroomScope(req.schoolUser, 'p');
-  const selectedRows = entries
-    .map(() => '(a.participant_id = ? AND a.attendance_date = ?)')
-    .join(' OR ');
-  const [result] = await pool.execute(
-    `DELETE a FROM attendance_logs a
-       JOIN participants p
-         ON p.id = a.participant_id AND p.sekolah_id = a.sekolah_id
-      WHERE a.sekolah_id = ? AND (${selectedRows})${scope.sql}`,
-    [
-      req.schoolUser.sekolah_id,
-      ...entries.flatMap(({ participantId, attendanceDate }) => [participantId, attendanceDate]),
-      ...scope.params,
-    ],
-  );
-  res.json({ deleted_count: result.affectedRows });
+  let deletedCount = 0;
+  const participantEntries = entries.filter((entry) => entry.personType === 'participant');
+  if (participantEntries.length) {
+    const scope = classroomScope(req.schoolUser, 'p');
+    const selected = [];
+    for (let offset = 0; offset < participantEntries.length; offset += 200) {
+      const batch = participantEntries.slice(offset, offset + 200);
+      const selectedRows = batch
+        .map(() => '(a.participant_id = ? AND a.attendance_date = ?)')
+        .join(' OR ');
+      const [rows] = await pool.execute(
+        `SELECT a.*
+           FROM attendance_logs a
+           JOIN participants p
+             ON p.id = a.participant_id AND p.sekolah_id = a.sekolah_id
+          WHERE a.sekolah_id = ? AND (${selectedRows})${scope.sql}`,
+        [
+          req.schoolUser.sekolah_id,
+          ...batch.flatMap(({ participantId, attendanceDate }) => [participantId, attendanceDate]),
+          ...scope.params,
+        ],
+      );
+      selected.push(...rows);
+    }
+    for (let offset = 0; offset < selected.length; offset += 500) {
+      const batch = selected.slice(offset, offset + 500);
+      const placeholders = batch.map(() => '?').join(', ');
+      deletedCount += await inTransaction(async (connection) => {
+        const [notifications] = await connection.execute(
+          `SELECT * FROM participant_late_notifications
+            WHERE sekolah_id = ? AND attendance_log_id IN (${placeholders})`,
+          [req.schoolUser.sekolah_id, ...batch.map((row) => row.id)],
+        );
+        for (const row of batch) {
+          await archiveTrash(connection, req, 'attendance_log',
+            `${row.participant_name_snapshot} · ${row.attendance_date}`,
+            {
+              row,
+              late_notifications: notifications.filter((item) =>
+                String(item.attendance_log_id) === String(row.id)),
+            });
+        }
+        const [result] = await connection.execute(
+          `DELETE FROM attendance_logs
+            WHERE sekolah_id = ? AND id IN (${placeholders})`,
+          [req.schoolUser.sekolah_id, ...batch.map((row) => row.id)],
+        );
+        return result.affectedRows;
+      });
+    }
+  }
+
+  const employeeEntries = entries.filter((entry) => entry.personType === 'employee');
+  for (const entry of employeeEntries) {
+    const isNewEmployee = UUID.test(entry.participantId);
+    const table = isNewEmployee ? 'employee_attendance_records' : 'employee_attendance_logs';
+    const idColumn = isNewEmployee ? 'employee_id' : 'user_id';
+    const [selected] = await pool.execute(
+      `SELECT * FROM ${table}
+        WHERE sekolah_id = ? AND ${idColumn} = ? AND attendance_date = ?
+          AND event_type IN ('check_in', 'check_out', 'permission_check_out', 'sakit', 'izin')`,
+      [req.schoolUser.sekolah_id, entry.participantId, entry.attendanceDate],
+    );
+    if (!selected.length) continue;
+    deletedCount += await inTransaction(async (connection) => {
+      for (const row of selected) {
+        await archiveTrash(connection, req,
+          isNewEmployee ? 'employee_attendance_record' : 'employee_attendance_log',
+          `${row.employee_name_snapshot} · ${row.attendance_date}`, { row });
+      }
+      const placeholders = selected.map(() => '?').join(', ');
+      const [result] = await connection.execute(
+        `DELETE FROM ${table} WHERE sekolah_id = ? AND id IN (${placeholders})`,
+        [req.schoolUser.sekolah_id, ...selected.map((row) => row.id)],
+      );
+      return result.affectedRows;
+    });
+  }
+  res.json({ deleted_count: deletedCount });
 }));
 
 router.delete('/attendance/permissions/report', requireSchoolUser,
@@ -2453,6 +4125,52 @@ router.delete('/attendance/permissions/report', requireSchoolUser,
       throw fail(400, 'Pilih 1 sampai 500 riwayat izin keluar yang valid.', 'VALIDATION_ERROR');
     }
     const outIds = [...new Set(rawIds)];
+    const employeePlaceholders = outIds.map(() => '?').join(', ');
+    const [newEmployeeOuts] = await pool.execute(
+      `SELECT * FROM employee_attendance_records
+        WHERE sekolah_id = ? AND event_type = 'permission_out'
+          AND id_unik IN (${employeePlaceholders})`,
+      [req.schoolUser.sekolah_id, ...outIds],
+    );
+    const [legacyEmployeeOuts] = await pool.execute(
+      `SELECT * FROM employee_attendance_logs
+        WHERE sekolah_id = ? AND event_type = 'permission_out'
+          AND id_unik IN (${employeePlaceholders})`,
+      [req.schoolUser.sekolah_id, ...outIds],
+    );
+    if (newEmployeeOuts.length || legacyEmployeeOuts.length) {
+      const deletedCount = await inTransaction(async (connection) => {
+        let count = 0;
+        for (const [table, idColumn, outRows, itemType] of [
+          ['employee_attendance_records', 'employee_id', newEmployeeOuts, 'employee_attendance_record'],
+          ['employee_attendance_logs', 'user_id', legacyEmployeeOuts, 'employee_attendance_log'],
+        ]) {
+          for (const outRow of outRows) {
+            const [relatedRows] = await connection.execute(
+              `SELECT * FROM ${table}
+                WHERE sekolah_id = ? AND ${idColumn} = ? AND attendance_date = ?
+                  AND event_type IN ('permission_out', 'permission_in') FOR UPDATE`,
+              [req.schoolUser.sekolah_id, outRow[idColumn], outRow.attendance_date],
+            );
+            for (const row of relatedRows) {
+              await archiveTrash(connection, req, itemType,
+                `${row.employee_name_snapshot} · ${row.attendance_date}`, { row });
+            }
+            if (relatedRows.length) {
+              const ids = relatedRows.map((row) => row.id);
+              await connection.execute(
+                `DELETE FROM ${table} WHERE sekolah_id = ? AND id IN (${ids.map(() => '?').join(', ')})`,
+                [req.schoolUser.sekolah_id, ...ids],
+              );
+            }
+            count += 1;
+          }
+        }
+        return count;
+      });
+      res.json({ deleted_count: deletedCount });
+      return;
+    }
     const scope = classroomScope(req.schoolUser, 'p');
     const deletedCount = await inTransaction(async (connection) => {
       const placeholders = outIds.map(() => '?').join(', ');
@@ -2506,10 +4224,31 @@ router.delete('/attendance/permissions/report', requireSchoolUser,
       if (!idsToDelete.size) return 0;
 
       const ids = [...idsToDelete];
+      const placeholdersToDelete = ids.map(() => '?').join(', ');
+      const [rowsToDelete] = await connection.execute(
+        `SELECT * FROM attendance_logs
+          WHERE sekolah_id = ? AND event_type IN ('permission_out', 'permission_in')
+            AND id_unik IN (${placeholdersToDelete}) FOR UPDATE`,
+        [req.schoolUser.sekolah_id, ...ids],
+      );
+      const [notifications] = rowsToDelete.length ? await connection.execute(
+        `SELECT * FROM participant_late_notifications
+          WHERE sekolah_id = ? AND attendance_log_id IN (${rowsToDelete.map(() => '?').join(', ')})`,
+        [req.schoolUser.sekolah_id, ...rowsToDelete.map((row) => row.id)],
+      ) : [ [] ];
+      for (const row of rowsToDelete) {
+        await archiveTrash(connection, req, 'attendance_log',
+          `${row.participant_name_snapshot} · ${row.attendance_date}`,
+          {
+            row,
+            late_notifications: notifications.filter((item) =>
+              String(item.attendance_log_id) === String(row.id)),
+          });
+      }
       await connection.execute(
         `DELETE FROM attendance_logs
           WHERE sekolah_id = ? AND event_type IN ('permission_out', 'permission_in')
-            AND id_unik IN (${ids.map(() => '?').join(', ')})`,
+            AND id_unik IN (${placeholdersToDelete})`,
         [req.schoolUser.sekolah_id, ...ids],
       );
       return selectedOuts.length;

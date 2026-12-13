@@ -1,4 +1,7 @@
 const DATA_SHEET_NAME = 'Absensi';
+const EMPLOYEE_DATA_SHEET_NAME = 'Absensi Pegawai';
+const ATTENDANCE_LOG_SHEET_NAME = 'Log Kehadiran';
+const EMPLOYEE_ATTENDANCE_LOG_SHEET_NAME = 'Log Kehadiran Pegawai';
 const LEGACY_SUMMARY_SHEET_NAME = 'Rekap Bulanan';
 const LEGACY_ORDER_SHEET_NAME = 'Urutan Peserta';
 const LEGACY_CORRECTIONS_SHEET_NAME = 'Koreksi Absensi';
@@ -188,6 +191,8 @@ function clearAllAttendanceHistory() {
     spreadsheet.getSheets()
       .filter((sheet) => isMonthlySummarySheetName(sheet.getName()) ||
         sheet.getName().startsWith(PERMISSION_SHEET_PREFIX) ||
+        [ATTENDANCE_LOG_SHEET_NAME, EMPLOYEE_DATA_SHEET_NAME,
+          EMPLOYEE_ATTENDANCE_LOG_SHEET_NAME].includes(sheet.getName()) ||
         [LEGACY_SUMMARY_SHEET_NAME, LEGACY_ORDER_SHEET_NAME,
           LEGACY_CORRECTIONS_SHEET_NAME,
           PERMISSION_CORRECTIONS_SHEET_NAME].includes(sheet.getName()))
@@ -202,7 +207,13 @@ function clearAllAttendanceHistory() {
     );
     renderMonthlySummary(spreadsheet, dataSheet, summarySheet, monthKey, []);
     renderPermissionSummary(spreadsheet, monthKey, [], spreadsheet.getSpreadsheetTimeZone());
+    const employeeDataSheet = getDataSheet(spreadsheet, EMPLOYEE_DATA_SHEET_NAME);
+    employeeDataSheet.clearContents();
+    employeeDataSheet.getRange(1, 1, 1, DATA_HEADERS.length).setValues([DATA_HEADERS]);
+    renderAttendanceLog(spreadsheet, [], 'participant');
+    renderAttendanceLog(spreadsheet, [], 'employee');
     dataSheet.hideSheet();
+    employeeDataSheet.hideSheet();
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
@@ -222,12 +233,32 @@ function doPost(event) {
     if (!expectedSecret || request.secret !== expectedSecret) {
       return jsonResponse({ ok: false, error: 'unauthorized', accepted_ids: [] });
     }
+    const personType = request.person_type === 'employee' ? 'employee' : 'participant';
+    if (request.person_type != null &&
+        !['participant', 'employee'].includes(request.person_type)) {
+      return jsonResponse({ ok: false, error: 'invalid_person_type', accepted_ids: [] });
+    }
     if (!Array.isArray(request.records) || request.records.length > 100) {
       return jsonResponse({ ok: false, error: 'invalid_records', accepted_ids: [] });
     }
 
     const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
-    const dataSheet = getDataSheet(spreadsheet);
+    const dataSheet = getDataSheet(
+      spreadsheet,
+      personType === 'employee' ? EMPLOYEE_DATA_SHEET_NAME : DATA_SHEET_NAME,
+    );
+    const clearCutoff = Number(
+      PropertiesService.getScriptProperties().getProperty(CLEAR_CUTOFF_PROPERTY),
+    ) || 0;
+    for (const record of request.records) {
+      if (!isValidSyncRecord(record, personType)) {
+        return jsonResponse({ ok: false, error: 'invalid_record', accepted_ids: [] });
+      }
+    }
+    const replacedMonthKeys = removeSupersededManualAttendanceRows(
+      dataSheet,
+      request.records.filter((record) => shouldIncludeAfterClear(record, clearCutoff)),
+    );
     const lastRow = dataSheet.getLastRow();
     const existingRows = lastRow > 1
       ? dataSheet.getRange(2, 1, lastRow - 1, DATA_HEADERS.length).getDisplayValues()
@@ -241,25 +272,12 @@ function doPost(event) {
         attendanceDate: String(row[DATA_HEADERS.indexOf('attendance_date')] || ''),
       },
     ]));
-    const clearCutoff = Number(
-      PropertiesService.getScriptProperties().getProperty(CLEAR_CUTOFF_PROPERTY),
-    ) || 0;
     const acceptedIds = [];
     const newRows = [];
     const newAttendanceEvents = [];
     const timeZone = spreadsheet.getSpreadsheetTimeZone() || 'Asia/Jakarta';
-    const monthKeys = new Set([currentMonthKey(timeZone)]);
+    const monthKeys = new Set([currentMonthKey(timeZone), ...replacedMonthKeys]);
     for (const record of request.records) {
-      if (!record || typeof record.id_unik !== 'string' || !record.id_unik ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(String(record.attendance_date || '')) ||
-          !['check_in', 'check_out', 'permission_check_out', 'permission_out', 'permission_in'].includes(record.event_type) ||
-          !parseTimestamp(record.client_timestamp) ||
-          ((record.event_type === 'check_in' || record.event_type === 'check_out' ||
-            record.event_type === 'permission_check_out') &&
-            record.participant_id != null &&
-            !/^[1-9]\d*$/.test(String(record.participant_id)))) {
-        return jsonResponse({ ok: false, error: 'invalid_record', accepted_ids: acceptedIds });
-      }
       if (!shouldIncludeAfterClear(record, clearCutoff)) {
         acceptedIds.push(record.id_unik);
         continue;
@@ -293,28 +311,31 @@ function doPost(event) {
       dataSheet.getRange(dataSheet.getLastRow() + 1, 1, newRows.length, DATA_HEADERS.length)
         .setValues(newRows);
     }
-    migrateLegacySummarySheet(spreadsheet, currentMonthKey(timeZone));
-    const recordsByMonth = groupAttendanceRecordsByMonth(
-      readAttendanceRecords(dataSheet),
-      timeZone,
-    );
-    Array.from(monthKeys).sort().forEach((monthKey) => {
-      const summarySheet = getSummarySheet(spreadsheet, monthKey);
-      renderMonthlySummary(
-        spreadsheet,
-        dataSheet,
-        summarySheet,
-        monthKey,
-        recordsByMonth.get(monthKey) || [],
-        newAttendanceEvents,
-      );
-      renderPermissionSummary(
-        spreadsheet,
-        monthKey,
-        recordsByMonth.get(monthKey) || [],
+    if (personType === 'participant') {
+      migrateLegacySummarySheet(spreadsheet, currentMonthKey(timeZone));
+      const recordsByMonth = groupAttendanceRecordsByMonth(
+        readAttendanceRecords(dataSheet),
         timeZone,
       );
-    });
+      Array.from(monthKeys).sort().forEach((monthKey) => {
+        const summarySheet = getSummarySheet(spreadsheet, monthKey);
+        renderMonthlySummary(
+          spreadsheet,
+          dataSheet,
+          summarySheet,
+          monthKey,
+          recordsByMonth.get(monthKey) || [],
+          newAttendanceEvents,
+        );
+        renderPermissionSummary(
+          spreadsheet,
+          monthKey,
+          recordsByMonth.get(monthKey) || [],
+          timeZone,
+        );
+      });
+    }
+    renderAttendanceLog(spreadsheet, readAttendanceRecords(dataSheet), personType);
     dataSheet.hideSheet();
     return jsonResponse({ ok: true, accepted_ids: acceptedIds });
   } catch (error) {
@@ -331,6 +352,76 @@ function doPost(event) {
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+function isValidSyncRecord(record, personType) {
+  const participantId = String(record?.participant_id ?? '');
+  const validParticipantId = personType === 'employee'
+    ? /^[1-9]\d*$/.test(participantId) ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(participantId)
+    : /^[1-9]\d*$/.test(participantId);
+  return Boolean(
+    record &&
+    typeof record.id_unik === 'string' &&
+    record.id_unik &&
+    /^\d{4}-\d{2}-\d{2}$/.test(String(record.attendance_date || '')) &&
+    ['check_in', 'check_out', 'permission_check_out', 'permission_out', 'permission_in',
+      'sakit', 'izin']
+      .includes(record.event_type) &&
+    parseTimestamp(record.client_timestamp) &&
+    (!['check_in', 'check_out', 'permission_check_out'].includes(record.event_type) ||
+      record.participant_id == null ||
+      validParticipantId),
+  );
+}
+
+function removeSupersededManualAttendanceRows(dataSheet, records) {
+  const replacementEvents = new Map();
+  records.forEach((record) => {
+    if (record.scan_method !== 'MANUAL_INPUT' ||
+        !['check_in', 'check_out', 'permission_check_out', 'sakit', 'izin']
+          .includes(record.event_type)) return;
+    const key = `${String(record.participant_id || '').trim()}\u0000${record.attendance_date}`;
+    if (!replacementEvents.has(key)) replacementEvents.set(key, new Set());
+    const eventTypes = replacementEvents.get(key);
+    if (record.event_type === 'sakit' || record.event_type === 'izin') {
+      ['check_in', 'check_out', 'permission_check_out', 'sakit', 'izin']
+        .forEach((eventType) => eventTypes.add(eventType));
+    } else if (record.event_type === 'check_in') {
+      eventTypes.add('sakit');
+      eventTypes.add('izin');
+      eventTypes.add('check_in');
+    } else {
+      eventTypes.add('check_out');
+      eventTypes.add('permission_check_out');
+      eventTypes.add('sakit');
+      eventTypes.add('izin');
+    }
+  });
+  if (!replacementEvents.size || dataSheet.getLastRow() <= 1) return [];
+
+  const monthKeys = new Set();
+  const existingRows = dataSheet.getRange(
+    2,
+    1,
+    dataSheet.getLastRow() - 1,
+    DATA_HEADERS.length,
+  ).getDisplayValues();
+  const participantColumn = DATA_HEADERS.indexOf('participant_id');
+  const dateColumn = DATA_HEADERS.indexOf('attendance_date');
+  const eventColumn = DATA_HEADERS.indexOf('event_type');
+  for (let index = existingRows.length - 1; index >= 0; index -= 1) {
+    const row = existingRows[index];
+    const key = `${String(row[participantColumn] || '').trim()}\u0000${row[dateColumn]}`;
+    if (replacementEvents.get(key)?.has(row[eventColumn])) {
+      if (/^\d{4}-\d{2}$/.test(String(row[dateColumn]).slice(0, 7))) {
+        monthKeys.add(String(row[dateColumn]).slice(0, 7));
+      }
+      dataSheet.deleteRow(index + 2);
+    }
+  }
+  return Array.from(monthKeys);
 }
 
 function updateExistingAttendanceRecord(dataSheet, existingRecord, record) {
@@ -387,6 +478,7 @@ function refreshMonthlySummary() {
     lock.waitLock(10000);
     const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
     const dataSheet = getDataSheet(spreadsheet);
+    const employeeDataSheet = getDataSheet(spreadsheet, EMPLOYEE_DATA_SHEET_NAME);
     const timeZone = spreadsheet.getSpreadsheetTimeZone() || 'Asia/Jakarta';
     const recordsByMonth = groupAttendanceRecordsByMonth(
       readAttendanceRecords(dataSheet),
@@ -423,19 +515,26 @@ function refreshMonthlySummary() {
       .filter((sheet) => isMonthlySummarySheetName(sheet.getName()))
       .forEach(showCheckoutDifferenceColumns);
     removeLegacySupportSheets(spreadsheet);
+    renderAttendanceLog(spreadsheet, readAttendanceRecords(dataSheet), 'participant');
+    renderAttendanceLog(
+      spreadsheet,
+      readAttendanceRecords(employeeDataSheet),
+      'employee',
+    );
     dataSheet.hideSheet();
+    employeeDataSheet.hideSheet();
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
 }
 
-function getDataSheet(spreadsheet) {
-  let sheet = spreadsheet.getSheetByName(DATA_SHEET_NAME);
+function getDataSheet(spreadsheet, sheetName = DATA_SHEET_NAME) {
+  let sheet = spreadsheet.getSheetByName(sheetName);
   if (!sheet) {
     const blankSheet = spreadsheet.getSheets()
       .find((item) => item.getLastRow() === 0 && item.getLastColumn() === 0);
     sheet = blankSheet || spreadsheet.insertSheet();
-    sheet.setName(DATA_SHEET_NAME);
+    sheet.setName(sheetName);
   }
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, DATA_HEADERS.length).setValues([DATA_HEADERS]);
@@ -1615,6 +1714,150 @@ function checkoutDifferenceMinutes(actualClock, scheduledClock) {
   if (actualSeconds == null || scheduledSeconds == null) return null;
   const difference = actualSeconds - scheduledSeconds;
   return Math.sign(difference) * Math.round(Math.abs(difference) / 6) / 10;
+}
+
+function buildAttendanceLogRows(records, timeZone, personType = 'participant') {
+  const groups = new Map();
+  (records || []).forEach((record) => {
+    if (!['check_in', 'check_out', 'permission_check_out', 'sakit', 'izin']
+      .includes(record.event_type)) return;
+    const participantId = String(record.participant_id || '').trim();
+    const date = attendanceDateKey(record.attendance_date, timeZone);
+    if (!participantId || !date) return;
+    const key = `${date}\u0000${participantId}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        date,
+        participantId,
+        name: String(record.participant_name || ''),
+        classroom: String(record.classroom_name || ''),
+        checkIn: null,
+        checkOut: null,
+        attendanceStatus: '',
+        lateMinutes: 0,
+        scheduledCheckOut: '',
+      };
+      groups.set(key, group);
+    }
+    if (record.event_type === 'sakit' || record.event_type === 'izin') {
+      group.attendanceStatus = record.event_type;
+      group.checkIn = null;
+      group.checkOut = null;
+      group.lateMinutes = 0;
+      return;
+    }
+    const timestamp = parseTimestamp(record.client_timestamp);
+    if (!timestamp) return;
+    if (record.event_type === 'check_in' &&
+        (!group.checkIn || timestamp.getTime() < group.checkIn.getTime())) {
+      group.checkIn = timestamp;
+      group.attendanceStatus = String(record.attendance_status || '');
+      group.lateMinutes = Number(record.late_minutes) || 0;
+    }
+    if (['check_out', 'permission_check_out'].includes(record.event_type) &&
+        (!group.checkOut || timestamp.getTime() > group.checkOut.getTime())) {
+      group.checkOut = timestamp;
+      group.scheduledCheckOut = String(record.scheduled_check_out || '');
+      if (!group.attendanceStatus) group.attendanceStatus = String(record.attendance_status || 'pulang');
+    }
+  });
+
+  return Array.from(groups.values())
+    .sort((left, right) =>
+      left.date.localeCompare(right.date) ||
+      left.classroom.localeCompare(right.classroom, 'id') ||
+      left.name.localeCompare(right.name, 'id'))
+    .map((group, index) => {
+      const lateMinutes = group.lateMinutes;
+      const actualCheckOut = group.checkOut
+        ? formatClock(group.checkOut, timeZone)
+        : '';
+      const checkoutDiff = checkoutDifferenceMinutes(
+        actualCheckOut,
+        group.scheduledCheckOut,
+      );
+      const status = String(group.attendanceStatus || '').toLocaleLowerCase('id');
+      let code = 'A';
+      if (status.includes('sakit')) code = 'S';
+      else if (status.includes('izin')) code = 'I';
+      else if (status.includes('tidak_sesuai') || status.includes('tidak sesuai')) code = 'HS';
+      else if (status.includes('pulang') || (checkoutDiff || 0) > 0) code = 'PC';
+      else if (lateMinutes > 0) code = 'TL';
+      else if (group.checkIn && !group.checkOut) code = 'B';
+      else if (group.checkIn) code = 'H';
+      const present = ['H', 'B', 'HS', 'TL', 'PC'].includes(code);
+      return [
+        index + 1,
+        group.name,
+        group.classroom,
+        group.date,
+        group.checkIn ? formatClock(group.checkIn, timeZone) : '',
+        actualCheckOut,
+        lateMinutes,
+        present ? 1 : 0,
+        code === 'TL' ? 1 : 0,
+        code === 'S' ? 1 : 0,
+        code === 'I' ? 1 : 0,
+        code === 'A' ? 1 : 0,
+        code,
+        personType === 'employee' ? 'Pegawai' : 'Peserta Didik',
+      ];
+    });
+}
+
+function renderAttendanceLog(spreadsheet, records, personType = 'participant') {
+  const isEmployee = personType === 'employee';
+  const sheetName = isEmployee
+    ? EMPLOYEE_ATTENDANCE_LOG_SHEET_NAME
+    : ATTENDANCE_LOG_SHEET_NAME;
+  let sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) sheet = spreadsheet.insertSheet(sheetName);
+  if (sheet.getFilter()) sheet.getFilter().remove();
+  sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 2), 14).breakApart();
+  sheet.clear();
+  sheet.getRange('A1:N1').merge();
+  sheet.getRange('A1').setValue('MASTER LOG PRESENSI HARIAN');
+  sheet.getRange(1, 1, 1, 14)
+    .setBackground('#315CF4')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold')
+    .setFontSize(14)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  sheet.setRowHeight(1, 28);
+  sheet.getRange(2, 1, 1, 14).setValues([[
+    'No', isEmployee ? 'Nama Pegawai' : 'Nama Peserta Didik',
+    isEmployee ? 'Jabatan' : 'Kelas', 'Tanggal', 'Jam Clock-in', 'Jam Clock-out',
+    'Terlambat (Menit)', 'Hadir', 'Terlambat', 'Sakit', 'Izin', 'Alfa',
+    'Status Final', 'Jenis Data',
+  ]]);
+  sheet.getRange(2, 1, 1, 14)
+    .setBackground('#E8EFFF')
+    .setFontColor('#203052')
+    .setFontWeight('bold')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setWrap(true);
+  const rows = buildAttendanceLogRows(
+    records,
+    spreadsheet.getSpreadsheetTimeZone() || 'Asia/Jakarta',
+    personType,
+  );
+  if (rows.length) {
+    sheet.getRange(3, 1, rows.length, 14).setValues(rows);
+    sheet.getRange(3, 1, rows.length, 14)
+      .setVerticalAlignment('middle')
+      .setBorder(true, true, true, true, true, true, '#DCE3EF', SpreadsheetApp.BorderStyle.SOLID);
+    sheet.getRange(3, 2, rows.length, 1).setHorizontalAlignment('left');
+    sheet.getRange(3, 4, rows.length, 1).setNumberFormat('yyyy-mm-dd');
+    sheet.getRange(2, 1, rows.length + 1, 14).createFilter();
+  }
+  sheet.setFrozenRows(2);
+  sheet.setColumnWidths(1, 14, 16);
+  sheet.setColumnWidth(2, 28);
+  sheet.setColumnWidth(3, 18);
+  sheet.setColumnWidth(13, 16);
 }
 
 function buildMonthlySummary(records, timeZone, monthKey, participantOrder = new Map(), corrections = new Map()) {

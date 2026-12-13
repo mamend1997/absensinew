@@ -25,7 +25,7 @@ function scheduledClockSeconds(value) {
 export function aggregateAttendanceReport(records, timeZone = records[0]?.timezone ?? 'Asia/Jakarta') {
   const rows = new Map();
   for (const record of records) {
-    if (!['check_in', 'check_out', 'permission_check_out'].includes(record.event_type)) continue;
+    if (!['check_in', 'check_out', 'permission_check_out', 'sakit', 'izin'].includes(record.event_type)) continue;
     const key = `${record.attendance_date}:${record.participant_id}`;
     let row = rows.get(key);
     if (!row) {
@@ -37,12 +37,22 @@ export function aggregateAttendanceReport(records, timeZone = records[0]?.timezo
         classroom_name: record.classroom_name,
         check_in_at: null,
         check_out_at: null,
+        check_out_event_type: null,
         attendance_status: null,
         late_minutes: 0,
         scheduled_check_out: null,
         checkout_diff_minutes: null,
       };
       rows.set(key, row);
+    }
+
+    if (record.event_type === 'sakit' || record.event_type === 'izin') {
+      row.attendance_status = record.event_type;
+      row.check_in_at = null;
+      row.check_out_at = null;
+      row.late_minutes = 0;
+      row.checkout_diff_minutes = null;
+      continue;
     }
 
     const timestamp = String(record.client_timestamp_utc);
@@ -58,6 +68,7 @@ export function aggregateAttendanceReport(records, timeZone = records[0]?.timezo
     } else if (['check_out', 'permission_check_out'].includes(record.event_type) &&
         (!row.check_out_at || timestamp > row.check_out_at)) {
       row.check_out_at = timestamp;
+      row.check_out_event_type = record.event_type;
       row.scheduled_check_out = record.scheduled_check_out ?? null;
       const actualSeconds = localClockSeconds(timestamp, timeZone);
       const scheduledSeconds = scheduledClockSeconds(record.scheduled_check_out);

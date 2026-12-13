@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
+import ClockTimePicker from '../../../saas-foundation/web/school-portal/src/components/ClockTimePicker';
 import type {
   Participant,
   Settings,
@@ -65,6 +66,7 @@ export default function SettingsPanel({
   });
   const [whatsappToken, setWhatsappToken] = useState('');
   const [whatsappBusy, setWhatsappBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<'scanner' | 'schedule' | 'account' | 'whatsapp' | 'backup' | 'trash' | 'service'>('scanner');
 
   useEffect(() => {
     void api<{ settings: WhatsappGatewaySettings }>('/pengaturan/whatsapp-gateway')
@@ -205,7 +207,16 @@ export default function SettingsPanel({
           <p className="muted">Atur jadwal harian dan batas masuk khusus peserta.</p>
         </div>
       </div>
-      <form className="panel-card settings-form form-stack" onSubmit={(event) => void submit(event)}>
+      <nav className="settings-tabs" aria-label="Tab pengaturan">
+        <button type="button" className={`settings-tab ${activeTab === 'scanner' ? 'active' : ''}`} onClick={() => setActiveTab('scanner')}>Pengaturan Scanner</button>
+        <button type="button" className={`settings-tab ${activeTab === 'schedule' ? 'active' : ''}`} onClick={() => setActiveTab('schedule')}>Pengaturan Jadwal</button>
+        <button type="button" className={`settings-tab ${activeTab === 'account' ? 'active' : ''}`} onClick={() => setActiveTab('account')}>Manajemen Akun</button>
+        <button type="button" className={`settings-tab ${activeTab === 'whatsapp' ? 'active' : ''}`} onClick={() => setActiveTab('whatsapp')}>WA Gateway</button>
+        <button type="button" className={`settings-tab ${activeTab === 'backup' ? 'active' : ''}`} onClick={() => setActiveTab('backup')}>Backup dan Restore</button>
+        <button type="button" className={`settings-tab ${activeTab === 'trash' ? 'active' : ''}`} onClick={() => setActiveTab('trash')}>Kotak Sampah</button>
+        <button type="button" className={`settings-tab ${activeTab === 'service' ? 'active' : ''}`} onClick={() => setActiveTab('service')}>Layanan Aplikasi</button>
+      </nav>
+      {(activeTab === 'scanner' || activeTab === 'schedule') && <form className="panel-card settings-form form-stack" onSubmit={(event) => void submit(event)}>
         <label>
           Zona waktu
           <select value={form.timezone} onChange={(event) => setForm({ ...form, timezone: event.target.value })}>
@@ -240,15 +251,14 @@ export default function SettingsPanel({
                     />
                     <span>{schedule.is_working_day ? 'Hari kerja' : 'Libur'}</span>
                   </label>
-                  <input
-                    aria-label={`${weekdays[schedule.weekday]} batas jam masuk`}
-                    type="time"
+                  <ClockTimePicker
+                    ariaLabel={`${weekdays[schedule.weekday]} batas jam masuk`}
                     required={Boolean(schedule.is_working_day)}
                     disabled={!schedule.is_working_day}
                     value={schedule.check_in_deadline}
-                    onChange={(event) => setWeeklySchedules((current) => current.map((item) =>
+                    onChange={(value) => setWeeklySchedules((current) => current.map((item) =>
                       item.weekday === schedule.weekday
-                        ? { ...item, check_in_deadline: event.target.value }
+                        ? { ...item, check_in_deadline: value }
                         : item,
                     ))}
                   />
@@ -266,15 +276,14 @@ export default function SettingsPanel({
                         : item,
                     ))}
                   />
-                  <input
-                    aria-label={`${weekdays[schedule.weekday]} jam mulai pulang`}
-                    type="time"
+                  <ClockTimePicker
+                    ariaLabel={`${weekdays[schedule.weekday]} jam mulai pulang`}
                     required={Boolean(schedule.is_working_day)}
                     disabled={!schedule.is_working_day}
                     value={schedule.check_out_start}
-                    onChange={(event) => setWeeklySchedules((current) => current.map((item) =>
+                    onChange={(value) => setWeeklySchedules((current) => current.map((item) =>
                       item.weekday === schedule.weekday
-                        ? { ...item, check_out_start: event.target.value }
+                        ? { ...item, check_out_start: value }
                         : item,
                     ))}
                   />
@@ -345,13 +354,13 @@ export default function SettingsPanel({
                   </label>
                   <label>
                     Batas masuk
-                    <input
-                      type="time"
+                    <ClockTimePicker
+                      ariaLabel={`${weekdays[rule.weekday]} batas masuk khusus peserta`}
                       required
                       value={rule.check_in_deadline}
-                      onChange={(event) => setParticipantOverrides((current) => current.map((item, itemIndex) =>
+                      onChange={(value) => setParticipantOverrides((current) => current.map((item, itemIndex) =>
                         itemIndex === index
-                          ? { ...item, check_in_deadline: event.target.value }
+                          ? { ...item, check_in_deadline: value }
                           : item,
                       ))}
                     />
@@ -435,8 +444,8 @@ export default function SettingsPanel({
           sebelum melakukan scan; sinkronisasi akan memvalidasi waktu pada server.
         </div>
         <button className="button primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
-      </form>
-      <form className="panel-card settings-form whatsapp-gateway-settings" onSubmit={(event) => void saveWhatsappGateway(event)}>
+      </form>}
+      {activeTab === 'whatsapp' && <form className="panel-card settings-form whatsapp-gateway-settings" onSubmit={(event) => void saveWhatsappGateway(event)}>
         <div>
           <p className="eyebrow">NOTIFIKASI SEKOLAH</p>
           <h2>Gateway WhatsApp</h2>
@@ -478,8 +487,8 @@ export default function SettingsPanel({
             <button className="button secondary" type="button" disabled={whatsappBusy || !whatsappSettings.is_configured} onClick={() => void removeWhatsappGateway()}>Hapus konfigurasi</button>
           </div>
         </div>
-      </form>
-      <form className="panel-card settings-form form-stack menu-pin-settings" onSubmit={(event) => void changeMenuPin(event)}>
+      </form>}
+      {activeTab === 'account' && <form className="panel-card settings-form form-stack menu-pin-settings" onSubmit={(event) => void changeMenuPin(event)}>
         <div>
           <h2>Keamanan menu</h2>
           <p className="muted">PIN 4 angka diminta setiap kali menu hamburger dibuka.</p>
@@ -511,7 +520,10 @@ export default function SettingsPanel({
         <button className="button primary" disabled={pinBusy || pinForm.current_pin.length !== 4 || pinForm.new_pin.length !== 4}>
           {pinBusy ? 'Mengganti…' : 'Ganti PIN menu'}
         </button>
-      </form>
+      </form>}
+      {activeTab === 'backup' && <div className="settings-tab-panel"><p className="eyebrow">BACKUP DAN RESTORE</p><h2>Kelola cadangan data</h2><p className="muted">Gunakan menu Backup dan Layanan pada navigasi untuk menjalankan sinkronisasi Google Sheets, backup, dan restore yang sudah terhubung.</p></div>}
+      {activeTab === 'trash' && <div className="settings-tab-panel"><p className="eyebrow">KOTAK SAMPAH</p><h2>Item terhapus</h2><p className="muted">Kotak sampah membutuhkan kontrak pemulihan data dari backend. Tidak ada data atau endpoint baru yang ditambahkan pada proses perubahan tampilan ini.</p></div>}
+      {activeTab === 'service' && <div className="settings-tab-panel"><p className="eyebrow">LAYANAN APLIKASI</p><h2>Status layanan</h2><p className="muted">Informasi paket, langganan, APK, dan klien scanner akan ditampilkan dari modul layanan yang sudah tersedia pada instalasi sekolah.</p></div>}
     </section>
   );
 }

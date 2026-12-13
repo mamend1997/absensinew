@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { test } from 'node:test';
+
+process.env.JWT_SECRET ??= randomBytes(48).toString('base64url');
+const { app } = await import('../src/app.js');
+const { pool } = await import('../src/db.js');
+const { signToken } = await import('../src/security.js');
+
+async function startServer() {
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  return server;
+}
+
+async function closeServer(server) {
+  server.closeAllConnections();
+  await new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+}
+
+test('deleting a login account archives it and preserves linked history for recovery', async (t) => {
+  const schoolUser = {
+    id: 1,
+    sekolah_id: 1,
+    role_id: 1,
+    classroom_id: null,
+    username: 'admin',
+    whatsapp_phone: null,
+    auth_version: 0,
+    display_name: 'Admin',
+    role_key: 'admin-sekolah',
+    role_name: 'Admin Sekolah',
+    permissions: JSON.stringify(['school.users.delete']),
+    role_sekolah_id: 1,
+    school_code: '1525',
+    school_name: 'Sekolah Uji',
+    timezone: 'Asia/Jakarta',
+    subscription_status: 'aktif',
+    subscription_expired: 0,
+  };
+  const employee = {
+    id: 2,
+    sekolah_id: 1,
+    role_id: 2,
+    classroom_id: null,
+    username: 'pegawai',
+    display_name: 'Pegawai Uji',
+    whatsapp_phone: null,
+    qr_code: 'EMP-2',
+    password_hash: 'stored-hash',
+    auth_version: 0,
+    is_active: 1,
+    created_at: '2025-01-01 00:00:00',
+    updated_at: '2025-01-01 00:00:00',
+  };
+  const statements = [];
+  let archivedSnapshot;
+  const connection = {
+    async execute(sql, parameters = []) {
+      statements.push({ sql, parameters });
+      if (sql.includes('FROM users WHERE sekolah_id = ? AND id = ?')) return [[employee]];
+      if (sql.includes('FROM staff_operational_overrides')) {
+        return [[{ sekolah_id: 1, user_id: 2, weekday: 1, check_in_deadline: '08:00:00', check_out_start: null }]];
+      }
+      if (sql.includes('FROM employee_attendance_logs')) {
+        return [[{ id: 40, sekolah_id: 1, id_unik: 'scan-id', user_id: 2 }]];
+      }
+      if (sql.includes('FROM attendance_exceptions')) return [[{ id: 50 }]];
+      if (sql.includes('FROM attendance_logs')) return [[{ id: 60 }]];
+      if (sql.includes('FROM activity_logs')) return [[{ id: 70 }]];
+      if (sql.includes('FROM school_holidays')) return [[{ holiday_date: '2025-01-02' }]];
+      if (sql.includes('FROM operational_settings')) return [[{ updated_by: 2 }]];
+      if (sql.includes('INSERT INTO school_trash')) {
+        archivedSnapshot = JSON.parse(parameters[4]);
+        return [{ affectedRows: 1 }];
+      }
+      return [{ affectedRows: 1 }];
+    },
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+  };
+
+  t.mock.method(pool, 'execute', async (sql) => {
+    if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.includes('SELECT * FROM users WHERE sekolah_id = ? AND id = ?')) return [[employee]];
+    if (sql.includes('SELECT role_key FROM roles')) return [[{ role_key: 'operator-scanner' }]];
+    throw new Error(`Unexpected pool query: ${sql}`);
+  });
+  if (pool.dialect === 'sqlite') {
+    t.mock.method(pool, 'transaction', async (work) => work(connection));
+  } else {
+    t.mock.method(pool, 'getConnection', async () => connection);
+  }
+
+  const server = await startServer();
+  const token = signToken({
+    kind: 'school_user',
+    sub: '1',
+    schoolId: '1',
+    schoolCode: '1525',
+    authVersion: 0,
+  });
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/users/2`,
+      { method: 'DELETE', headers: { authorization: `Bearer ${token}` } },
+    );
+    assert.equal(response.status, 204);
+    assert.equal(archivedSnapshot.row.id, 2);
+    assert.equal(archivedSnapshot.staff_operational_overrides.length, 1);
+    assert.equal(archivedSnapshot.employee_attendance_logs[0].id, 40);
+    assert.deepEqual(archivedSnapshot.attendance_exceptions, [{ id: 50 }]);
+    assert.deepEqual(archivedSnapshot.attendance_log_ids, [60]);
+    assert.deepEqual(archivedSnapshot.activity_log_ids, [70]);
+    assert.deepEqual(archivedSnapshot.school_holiday_dates, ['2025-01-02']);
+    assert.equal(archivedSnapshot.operational_settings_updated_by, true);
+    assert.ok(statements.some(({ sql }) => sql.startsWith('DELETE FROM users')));
+    assert.ok(!statements.some(({ sql }) => /UPDATE users SET is_active = FALSE/.test(sql)));
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test('creating a staff record does not create a login account', async (t) => {
+  const schoolUser = {
+    id: 1,
+    sekolah_id: 1,
+    role_id: 1,
+    classroom_id: null,
+    username: 'admin',
+    whatsapp_phone: null,
+    auth_version: 0,
+    display_name: 'Admin',
+    role_key: 'admin-sekolah',
+    role_name: 'Admin Sekolah',
+    permissions: JSON.stringify(['school.users.edit']),
+    role_sekolah_id: 1,
+    school_code: '1525',
+    school_name: 'Sekolah Uji',
+    timezone: 'Asia/Jakarta',
+    subscription_status: 'aktif',
+    subscription_expired: 0,
+  };
+  const statements = [];
+  t.mock.method(pool, 'execute', async (sql, parameters = []) => {
+    statements.push({ sql, parameters });
+    if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.startsWith('INSERT INTO employees')) return [{ affectedRows: 1 }];
+    if (sql.includes('FROM employees WHERE sekolah_id = ? AND id = ?')) {
+      return [[{
+        id: parameters[1],
+        name: 'Pegawai Uji',
+        position: 'Guru',
+        phone: null,
+        employee_code: null,
+        qr_code: parameters[6],
+        gender: null,
+        is_active: 1,
+      }]];
+    }
+    throw new Error(`Unexpected pool query: ${sql}`);
+  });
+  const server = await startServer();
+  const token = signToken({
+    kind: 'school_user',
+    sub: '1',
+    schoolId: '1',
+    schoolCode: '1525',
+    authVersion: 0,
+  });
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/employees`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ name: 'Pegawai Uji', position: 'Guru' }),
+      },
+    );
+    assert.equal(response.status, 201);
+    const payload = await response.json();
+    assert.match(payload.employee.id, /^[0-9a-f-]{36}$/i);
+    assert.equal(payload.employee.name, 'Pegawai Uji');
+    assert.ok(statements.some(({ sql }) => sql.startsWith('INSERT INTO employees')));
+    assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO users')));
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test('employee scans use the independent employee attendance table', async (t) => {
+  const schoolUser = {
+    id: 1,
+    sekolah_id: 1,
+    role_id: 1,
+    classroom_id: null,
+    username: 'admin',
+    whatsapp_phone: null,
+    auth_version: 0,
+    display_name: 'Admin',
+    role_key: 'admin-sekolah',
+    role_name: 'Admin Sekolah',
+    permissions: JSON.stringify(['scanner.use']),
+    role_sekolah_id: 1,
+    school_code: '1525',
+    school_name: 'Sekolah Uji',
+    timezone: 'Asia/Jakarta',
+    subscription_status: 'aktif',
+    subscription_expired: 0,
+  };
+  const employeeId = 'c41e8b3c-f3d9-4fa8-9fa4-67f3a0cdb854';
+  const statements = [];
+  const connection = {
+    async execute(sql, parameters = []) {
+      statements.push({ sql, parameters });
+      if (sql.includes('FROM employee_attendance_records') && sql.includes('id_unik')) return [[]];
+      return [{ affectedRows: 1 }];
+    },
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+  };
+  t.mock.method(pool, 'execute', async (sql, parameters = []) => {
+    if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.includes('FROM operational_settings WHERE')) {
+      return [[{
+        timezone: 'Asia/Jakarta',
+        check_in_deadline: '08:00:00',
+        lateness_tolerance_minutes: 0,
+        check_out_start: '15:00:00',
+        scan_cooldown_minutes: 5,
+      }]];
+    }
+    if (sql.includes('FROM weekly_operational_schedules')) {
+      return [[{ weekday: 4, is_working_day: 1, check_in_deadline: '08:00:00',
+        lateness_tolerance_minutes: 0, check_out_start: '15:00:00' }]];
+    }
+    if (sql.includes('FROM school_holidays') ||
+        sql.includes('FROM participant_operational_overrides') ||
+        sql.includes('FROM staff_operational_overrides') ||
+        sql.includes('FROM employee_operational_overrides')) return [[]];
+    if (sql.includes('FROM employees') && sql.includes('is_active = TRUE')) {
+      return [[{ id: employeeId, name: 'Pegawai Uji', qr_code: 'EMP-TEST' }]];
+    }
+    throw new Error(`Unexpected pool query: ${sql}`);
+  });
+  if (pool.dialect === 'sqlite') {
+    t.mock.method(pool, 'transaction', async (work) => work(connection));
+  } else {
+    t.mock.method(pool, 'getConnection', async () => connection);
+  }
+  const server = await startServer();
+  const token = signToken({
+    kind: 'school_user',
+    sub: '1',
+    schoolId: '1',
+    schoolCode: '1525',
+    authVersion: 0,
+  });
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/attendance/sync-batch/session`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          records: [{
+            id_unik: '49af4eea-638a-4a14-8b5a-a9639ffb537e',
+            participant_id: employeeId,
+            person_type: 'employee',
+            event_type: 'check_in',
+            client_timestamp: '2025-01-02T01:00:00.000Z',
+            scan_method: 'SCAN_QR',
+          }],
+        }),
+      },
+    );
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.deepEqual(payload.accepted_ids, ['49af4eea-638a-4a14-8b5a-a9639ffb537e']);
+    const insert = statements.find(({ sql }) => sql.startsWith('INSERT INTO employee_attendance_records'));
+    assert.ok(insert);
+    assert.equal(insert.parameters[2], employeeId);
+    assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO employee_attendance_logs')));
+  } finally {
+    await closeServer(server);
+  }
+});

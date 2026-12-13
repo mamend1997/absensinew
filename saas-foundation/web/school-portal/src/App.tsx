@@ -6,7 +6,10 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Network } from '@capacitor/network';
 import { Share } from '@capacitor/share';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { createPortal } from 'react-dom';
+import type { Worksheet } from 'exceljs';
 import QRCode from 'qrcode';
+import { appendActivityLog, readActivityLogs, type ActivityLogEntry } from './activityLog';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   attendanceEventTypeForMode,
@@ -23,12 +26,27 @@ import {
   normalizeCameraRotation,
   rotateCameraByQuarterTurn,
 } from './core/camera-orientation.js';
-import { getDefaultPage } from './core/navigation.js';
+import { getDefaultPage, getPageFromLocation, getPathForPage, isMobileEnvironment } from './core/navigation.js';
+import ActivityLogPanel from './components/ActivityLogPanel';
+import AttendanceSettingsPanel from './components/AttendanceSettingsPanel';
+import ClockTimePicker from './components/ClockTimePicker';
+import CustomSchedulePanel from './components/CustomSchedulePanel';
+import PhoneDisplay from './components/PhoneDisplay';
+import ProfilePhotoInput from './components/ProfilePhotoInput';
+import SearchableDropdown from './components/SearchableDropdown';
+import TablePagination, { TABLE_PAGE_SIZE } from './components/TablePagination';
+import TrashPanel, { type LocalTrashItem } from './components/TrashPanel';
+import ReportDashboardPanel, {
+  type AttendanceExportOptions,
+  type AttendanceUpdatePayload,
+  type BulkAttendanceUpdateResult,
+} from './components/ReportDashboardPanel';
 import {
   createOfflineSyncManager,
   isNetworkUnavailableError,
   NetworkUnavailableError,
 } from './core/offline-sync.js';
+import { formatDisplayName } from './core/presentation';
 
 const DEFAULT_API_BASE = 'https://saas-backend-production-82a0b10c.up.railway.app/api';
 const DocumentSaver = registerPlugin<{
@@ -47,6 +65,10 @@ const SESSION_KEY = 'saas_school_session';
 const PLATFORM_APPLICATION_NAME_KEY = 'saas_platform_application_name';
 const PLATFORM_LOGO_KEY = 'saas_platform_logo';
 const EXCELJS_CHUNK_RELOAD_KEY = 'saas_school_exceljs_chunk_reloaded';
+const SCHOOL_IDENTITY_EXTRA_KEY_PREFIX = 'saas_school_identity_extra';
+const NOTIFICATION_READ_KEY_PREFIX = 'ruang_hadir_notification_read';
+const NOTIFICATION_DISMISSED_KEY_PREFIX = 'ruang_hadir_notification_dismissed';
+let attendanceSpeechGeneration = 0;
 
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
@@ -80,8 +102,21 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return dataUrl.slice(separatorIndex + 1);
 }
 
-type Page = 'dashboard' | 'scanner' | 'reports' | 'participants' | 'settings' | 'roles' | 'downloads' | 'billing';
-type ScannerMenuTarget = Page | 'manual-attendance' | 'reset-history';
+type SettingsModule = 'identity' | 'scanner' | 'attendance' | 'schedule' | 'custom-schedule' | 'gateway' | 'backup' | 'trash' | 'activity-log';
+type Page = 'dashboard' | 'scanner' | 'reports' | 'participants' | 'classrooms' | 'extracurriculars' | `settings-${SettingsModule}` | 'roles' | 'accounts' | 'downloads' | 'billing';
+type ScannerMenuTarget = Page | 'manual-attendance' | 'reset-history' | 'attendance-mode';
+type ScannerAttendanceMode = 'regular' | 'event';
+interface CustomAttendanceEvent {
+  id: string;
+  name: string;
+  active: boolean;
+  startDate: string;
+  endDate: string;
+  weekdays: number[];
+  target: 'school' | 'classes' | 'extracurricular';
+  classTargets: Array<{ id: string }>;
+  extracurricularTargets: Array<{ id: string }>;
+}
 type Permission =
   | 'dashboard.read'
   | 'dashboard.view'
@@ -230,13 +265,44 @@ interface SchoolInfo {
   school_code: string;
   subscription_status?: string;
   subscription_expired?: boolean;
+  timezone?: string;
 }
 interface UserInfo {
   id: string | number;
+  username?: string;
   display_name: string;
   role_name: string;
   role_key?: string;
+  classroom_id?: string | null;
+  whatsapp_phone?: string | null;
+  profile_photo_data?: string | null;
   permissions: Permission[];
+}
+interface StaffExtra {
+  name: string;
+  position: string;
+  phone: string;
+  nip: string;
+  qr_code?: string;
+  gender?: string;
+  is_local?: boolean;
+  id?: string;
+}
+interface EmployeeRecord {
+  id: string;
+  name: string;
+  position: string;
+  phone: string | null;
+  employee_code: string | null;
+  qr_code: string;
+  gender: 'Laki-laki' | 'Perempuan' | null;
+  is_active: boolean | number;
+}
+interface LocalEmployeeTrashRecord {
+  id: string;
+  staff: StaffExtra;
+  deletedAt: string;
+  actorName: string;
 }
 interface SchoolSession { token: string; school: SchoolInfo; user: UserInfo }
 interface BillingData {
@@ -265,8 +331,39 @@ interface Participant {
   qr_code: string;
   participant_phone?: string | null;
   is_active?: boolean | number | string;
+  nisn?: string;
+  gender?: 'Laki-laki' | 'Perempuan' | '';
 }
-interface Classroom { id: string; name: string; unit_id: string; unit_name?: string }
+interface ScannableEmployee {
+  id: string;
+  full_name: string;
+  qr_code: string;
+  classroom_id?: string | null;
+  is_active?: boolean | number | string;
+}
+interface Classroom {
+  id: string;
+  name: string;
+  unit_id: string;
+  unit_name?: string;
+  grade_level?: string;
+  type?: string;
+  teacher_name?: string;
+  is_active?: boolean | number | string;
+}
+interface Extracurricular {
+  id: string;
+  name: string;
+  description: string;
+  category?: string;
+  day?: string;
+  start_time?: string;
+  end_time?: string;
+  quota?: number;
+  instructor_type?: 'internal' | 'external';
+  instructor_name?: string;
+  member_ids?: string[];
+}
 interface WeeklySchedule {
   weekday: number;
   is_working_day: boolean | number;
@@ -287,10 +384,17 @@ interface OperationalSettings {
   weekly_schedules: WeeklySchedule[];
   holidays: Holiday[];
   participant_overrides: ParticipantSchedule[];
+  staff_overrides: StaffSchedule[];
   scanner_pin_configured?: boolean;
 }
 interface ParticipantSchedule {
   participant_id: string | number;
+  weekday: number;
+  check_in_deadline?: string | null;
+  check_out_start?: string | null;
+}
+interface StaffSchedule {
+  user_id: string | number;
   weekday: number;
   check_in_deadline?: string | null;
   check_out_start?: string | null;
@@ -309,6 +413,13 @@ type PendingSettingsOperation =
     revision: string;
     kind: 'participant-schedule';
     participant_id: string;
+    overrides: ScheduleOverride[];
+  }
+  | {
+    id: string;
+    revision: string;
+    kind: 'staff-schedule';
+    user_id: string;
     overrides: ScheduleOverride[];
   };
 interface ParticipantImportResult {
@@ -337,10 +448,12 @@ interface ReportRow {
   classroom_name: string;
   check_in_at?: string | null;
   check_out_at?: string | null;
+  check_out_event_type?: string | null;
   checkout_diff_minutes?: number | null;
   attendance_status?: string;
   late_minutes?: number;
   menit_terlambat?: number;
+  note?: string | null;
 }
 interface MonthlyReportRow extends ReportRow {
   monthly_attendance_count: number;
@@ -384,9 +497,12 @@ interface QueuedScan {
   id_unik: string;
   sekolah_id: string;
   id_peserta: string;
+  person_type?: 'employee';
   participant_name?: string;
   id_perangkat: string | null;
-  jenis_absen: 'check_in' | 'check_out' | 'permission_check_out' | 'permission_out' | 'permission_in';
+  jenis_absen: 'check_in' | 'check_out' | 'permission_check_out' | 'permission_out' | 'permission_in' | 'custom_event';
+  custom_event_id?: string;
+  custom_event_name?: string;
   scan_method?: 'SCAN_QR' | 'MANUAL_INPUT';
   attendance_date: string;
   client_timestamp: string;
@@ -405,6 +521,22 @@ interface DailyAttendanceState {
   last_scan_at?: string;
   last_scan_type?: QueuedScan['jenis_absen'];
 }
+interface AccountUserUpdate {
+  display_name: string;
+  username: string;
+  whatsapp_phone: string;
+  role_id: string;
+  is_active: boolean;
+  profile_photo_data?: string | null;
+}
+interface PendingAccountChange {
+  id: string;
+  school_id: string;
+  user_id: string;
+  created_at: string;
+  kind: 'update' | 'deactivate';
+  payload?: AccountUserUpdate;
+}
 interface ScannerPreferences {
   cameraFacing: 'user' | 'environment';
   cameraRotationMode: 'auto' | 'manual';
@@ -417,6 +549,8 @@ interface ScannerPreferences {
 }
 interface ScannerCache extends DBSchema {
   participants: { key: string; value: Participant };
+  employees: { key: string; value: ScannableEmployee };
+  staffRoster: { key: string; value: EmployeeRecord };
   settings: { key: string; value: OperationalSettings };
   branding: { key: string; value: SchoolBranding };
   pendingSettings: { key: string; value: PendingSettingsOperation };
@@ -427,6 +561,8 @@ interface ScannerCache extends DBSchema {
     indexes: { 'by-status': QueuedScan['status_sync'] };
   };
   attendanceState: { key: string; value: DailyAttendanceState };
+  accountUsers: { key: string; value: Record<string, unknown>[] };
+  pendingAccountChanges: { key: string; value: PendingAccountChange };
 }
 interface ScanResult {
   date: string;
@@ -468,7 +604,26 @@ const initialSettings: OperationalSettings = {
   weekly_schedules: [],
   holidays: [],
   participant_overrides: [],
+  staff_overrides: [],
 };
+
+const intlWithTimeZoneList = Intl as typeof Intl & {
+  supportedValuesOf?: (key: 'timeZone') => string[];
+};
+const FALLBACK_TIME_ZONES = [
+  'Africa/Cairo', 'Africa/Johannesburg', 'America/Anchorage', 'America/Chicago',
+  'America/Denver', 'America/Los_Angeles', 'America/Mexico_City', 'America/New_York',
+  'America/Phoenix', 'America/Sao_Paulo', 'Asia/Bangkok', 'Asia/Dubai',
+  'Asia/Hong_Kong', 'Asia/Jakarta', 'Asia/Jayapura', 'Asia/Kolkata',
+  'Asia/Kuala_Lumpur', 'Asia/Makassar', 'Asia/Manila', 'Asia/Seoul',
+  'Asia/Shanghai', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Adelaide',
+  'Australia/Brisbane', 'Australia/Sydney', 'Europe/Amsterdam', 'Europe/Berlin',
+  'Europe/Istanbul', 'Europe/London', 'Europe/Paris', 'Pacific/Auckland', 'UTC',
+];
+const TIME_ZONE_OPTIONS = Array.from(new Set([
+  'UTC',
+  ...(intlWithTimeZoneList.supportedValuesOf?.('timeZone') ?? FALLBACK_TIME_ZONES),
+])).sort().map((timeZone) => ({ value: timeZone, label: timeZone }));
 const initialScannerPreferences: ScannerPreferences = {
   cameraFacing: 'environment',
   cameraRotationMode: 'manual',
@@ -476,11 +631,124 @@ const initialScannerPreferences: ScannerPreferences = {
   cameraMirror: true,
   cameraOrientationPresetVersion: 2,
   scanSpeed: 'fast',
-  usbScannerEnabled: true,
+  usbScannerEnabled: false,
   screenSleepMinutes: 1,
 };
 const weekDays = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const extracurricularCategories = [
+  'Akademik dan Sains',
+  'Jurnalistik dan Media',
+  'Keagamaan',
+  'Kepemimpinan dan Organisasi',
+  'Kepramukaan',
+  'Kewirausahaan',
+  'Lingkungan dan Sosial',
+  'Olahraga',
+  'Seni dan Budaya',
+];
 const initialDate = new Date().toISOString().slice(0, 10);
+const customEventsStorageKey = (schoolId: string | number) =>
+  `ruang_hadir_custom_events_${schoolId}`;
+
+function schoolDateAt(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function readCustomAttendanceEvents(schoolId: string | number): CustomAttendanceEvent[] {
+  const raw = localStorage.getItem(customEventsStorageKey(schoolId));
+  if (!raw) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new TypeError('Daftar event sekolah tidak valid.');
+  return parsed.filter((item): item is CustomAttendanceEvent =>
+    Boolean(item && typeof item === 'object' &&
+      typeof item.id === 'string' &&
+      typeof item.name === 'string' &&
+      typeof item.active === 'boolean' &&
+      typeof item.startDate === 'string' &&
+      typeof item.endDate === 'string' &&
+      Array.isArray(item.weekdays) &&
+      (item.target === 'school' || item.target === 'classes' || item.target === 'extracurricular') &&
+      Array.isArray(item.classTargets) &&
+      Array.isArray(item.extracurricularTargets)),
+  );
+}
+
+function extracurricularStorageKey(schoolId: string): string {
+  return `ruang_hadir_extracurriculars_${schoolId}`;
+}
+
+function classroomMetadataStorageKey(schoolId: string): string {
+  return `ruang_hadir_classroom_metadata_${schoolId}`;
+}
+
+function staffMetadataStorageKey(schoolId: string): string {
+  return `ruang_hadir_staff_metadata_${schoolId}`;
+}
+
+function localEmployeeTrashStorageKey(schoolId: string): string {
+  return `${staffMetadataStorageKey(schoolId)}_trash`;
+}
+
+function readLocalEmployeeTrash(schoolId: string): LocalEmployeeTrashRecord[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(localEmployeeTrashStorageKey(schoolId)) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    return parsed.filter((item): item is LocalEmployeeTrashRecord =>
+      Boolean(item && typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        item.staff && typeof item.staff === 'object' &&
+        typeof item.staff.name === 'string' &&
+        typeof item.deletedAt === 'string' &&
+        Date.parse(item.deletedAt) > cutoff &&
+        typeof item.actorName === 'string'));
+  } catch {
+    return [];
+  }
+}
+
+function readStaffMetadata(schoolId: string): Record<string, StaffExtra> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(staffMetadataStorageKey(schoolId)) ?? '{}');
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, StaffExtra> : {};
+  } catch {
+    return {};
+  }
+}
+
+function readLocalStaff(schoolId: string): StaffExtra[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(`${staffMetadataStorageKey(schoolId)}_list`) ?? '[]');
+    return Array.isArray(parsed) ? parsed as StaffExtra[] : [];
+  } catch {
+    return [];
+  }
+}
+
+function readClassroomMetadata(schoolId: string): Record<string, Partial<Pick<Classroom, 'grade_level' | 'type' | 'teacher_name' | 'is_active'>>> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(classroomMetadataStorageKey(schoolId)) ?? '{}');
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, Partial<Pick<Classroom, 'grade_level' | 'type' | 'teacher_name' | 'is_active'>>> : {};
+  } catch {
+    return {};
+  }
+}
+
+function readExtracurriculars(schoolId: string): Extracurricular[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(extracurricularStorageKey(schoolId)) ?? '[]');
+    return Array.isArray(parsed) ? parsed as Extracurricular[] : [];
+  } catch {
+    return [];
+  }
+}
 
 function readSession(): SchoolSession | null {
   try {
@@ -496,11 +764,67 @@ function readSession(): SchoolSession | null {
   }
 }
 
+function loadNotificationIds(key: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string').slice(0, 200)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function notificationRelativeTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const units: Array<[number, Intl.RelativeTimeFormatUnit]> = [
+    [60, 'second'],
+    [60, 'minute'],
+    [24, 'hour'],
+    [7, 'day'],
+    [4.35, 'week'],
+    [12, 'month'],
+    [Number.POSITIVE_INFINITY, 'year'],
+  ];
+  let value = seconds;
+  for (const [limit, unit] of units) {
+    if (Math.abs(value) < limit) {
+      return new Intl.RelativeTimeFormat('id', { numeric: 'auto' }).format(Math.round(value), unit);
+    }
+    value /= limit;
+  }
+  return new Intl.RelativeTimeFormat('id', { numeric: 'auto' }).format(Math.round(value), 'year');
+}
+
+function detectMobileEnvironment(): boolean {
+  return isMobileEnvironment({
+    nativePlatform: Capacitor.isNativePlatform(),
+    platform: Capacitor.getPlatform(),
+    userAgent: navigator.userAgent,
+    maxTouchPoints: navigator.maxTouchPoints,
+    coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+    viewportWidth: window.innerWidth,
+    search: window.location.search,
+    hash: window.location.hash,
+  });
+}
+
 function initialPage(currentSession: SchoolSession): Page {
+  if (currentSession.school.subscription_expired) return 'billing';
+
+  const billingReturn = new URLSearchParams(window.location.search).get('billing') === 'return';
+  if (billingReturn) return 'billing';
+
+  const specifiedPage = getPageFromLocation(window.location.search, window.location.hash, window.location.pathname);
+  if (specifiedPage) return specifiedPage;
+
   return getDefaultPage({
-    subscriptionExpired: currentSession.school.subscription_expired,
-    billingReturn: new URLSearchParams(window.location.search).get('billing') === 'return',
+    subscriptionExpired: false,
+    billingReturn: false,
     canScan: hasPermission(currentSession.user.permissions, 'scanner.use'),
+    isMobile: detectMobileEnvironment(),
   });
 }
 
@@ -553,7 +877,7 @@ function normalizeScanCode(value: unknown) {
   return String(value ?? '').normalize('NFKC').trim();
 }
 
-function isActiveParticipant(participant: Participant) {
+function isActiveParticipant(participant: { is_active?: boolean | number | string }) {
   const active = participant.is_active;
   return active == null || active === true || active === 1 ||
     (typeof active === 'string' && ['1', 'true'].includes(active.toLowerCase()));
@@ -580,7 +904,31 @@ function findParticipantByScanCode(participants: Participant[], rawCode: string)
   return caseInsensitiveMatches[0];
 }
 
-async function speakAttendanceMessage(text: string) {
+function findEmployeeByScanCode(employees: ScannableEmployee[], rawCode: string) {
+  const code = normalizeScanCode(rawCode).toLocaleUpperCase('id-ID');
+  const matches = employees.filter((employee) =>
+    isActiveParticipant(employee) &&
+    normalizeScanCode(employee.qr_code).toLocaleUpperCase('id-ID') === code,
+  );
+  if (matches.length > 1) throw new Error('QR/barcode ini terdaftar pada lebih dari satu pegawai.');
+  return matches[0];
+}
+
+function interruptAttendanceSpeech() {
+  attendanceSpeechGeneration += 1;
+  if (Capacitor.isNativePlatform()) {
+    void TextToSpeech.stop().catch((error: unknown) => {
+      console.warn('Ucapan absensi sebelumnya tidak dapat dihentikan.', error);
+    });
+  } else if ('speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+  return attendanceSpeechGeneration;
+}
+
+async function speakAttendanceMessage(text: string, generation = attendanceSpeechGeneration) {
+  if (generation !== attendanceSpeechGeneration) return;
+
   if (Capacitor.isNativePlatform()) {
     await TextToSpeech.speak({
       text,
@@ -599,21 +947,8 @@ async function speakAttendanceMessage(text: string) {
 
   const synthesis = window.speechSynthesis;
   synthesis.cancel();
-  let voices = synthesis.getVoices();
-  if (!voices.length) {
-    voices = await new Promise<SpeechSynthesisVoice[]>((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timeout);
-        synthesis.removeEventListener('voiceschanged', finish);
-        resolve(synthesis.getVoices());
-      };
-      const timeout = window.setTimeout(finish, 1000);
-      synthesis.addEventListener('voiceschanged', finish, { once: true });
-    });
-  }
+  if (generation !== attendanceSpeechGeneration) return;
+  const voices = synthesis.getVoices();
 
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'id-ID';
@@ -629,17 +964,16 @@ async function speakAttendanceMessage(text: string) {
   });
 }
 
-async function announceAttendance(message: string, success: boolean) {
-  try {
-    await playAttendanceTone(success);
-  } catch (error) {
-    console.warn('Suara notifikasi absensi tidak dapat diputar.', error);
-  }
-
-  try {
-    await speakAttendanceMessage(message);
-  } catch (error) {
+function announceAttendance(message: string, success: boolean, generation: number, playTone = true) {
+  if (generation !== attendanceSpeechGeneration) return;
+  void speakAttendanceMessage(message, generation).catch((error: unknown) => {
+    if (generation !== attendanceSpeechGeneration) return;
     console.warn('Ucapan absensi tidak dapat diputar.', error);
+  });
+  if (playTone) {
+    void playAttendanceTone(success).catch((error: unknown) => {
+      console.warn('Suara notifikasi absensi tidak dapat diputar.', error);
+    });
   }
 }
 
@@ -715,6 +1049,8 @@ function operationalSettingsFromResponse(result: unknown): OperationalSettings {
     ...(payload as Partial<OperationalSettings>),
     participant_overrides: unwrapArray<ParticipantSchedule>(payload, 'participant_overrides')
       .map((item) => ({ ...item, participant_id: String(item.participant_id) })),
+    staff_overrides: unwrapArray<StaffSchedule>(payload, 'staff_overrides')
+      .map((item) => ({ ...item, user_id: String(item.user_id) })),
   };
   const cooldownMinutes = Number(parsed.scan_cooldown_minutes);
   return {
@@ -723,6 +1059,52 @@ function operationalSettingsFromResponse(result: unknown): OperationalSettings {
       ? cooldownMinutes
       : initialSettings.scan_cooldown_minutes,
   };
+}
+
+function SidebarIcon({ kind }: { kind: 'home' | 'scanner' | 'monitor' | 'master' | 'identity' | 'staff' | 'students' | 'classroom' | 'settings' | 'schedule' | 'accounts' | 'gateway' | 'backup' | 'trash' | 'activity' | 'app' | 'billing' }) {
+  const icons = {
+    home: <><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10M9.5 20v-6h5v6"/></>,
+    scanner: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h10M7 15h6"/></>,
+    monitor: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 16l3-4 3 2 4-5"/></>,
+    master: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M8 9h13M8 15h13"/></>,
+    identity: <><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></>,
+    staff: <><circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M2.5 20a5.5 5.5 0 0 1 11 0M14 20a4.5 4.5 0 0 1 7.5-3.3"/></>,
+    students: <><path d="m3 9 9-5 9 5-9 5-9-5Z"/><path d="M7 12v5c3 2 7 2 10 0v-5"/></>,
+    classroom: <><path d="M3 21V6l9-3 9 3v15"/><path d="M7 9h2M12 9h2M17 9h2M7 13h2M12 13h2M17 13h2M7 17h2M12 17h2M17 17h2"/></>,
+    settings: <><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2M12 19.2v2M21.2 12h-2M4.8 12h-2M18.5 5.5l-1.4 1.4M6.9 17.1l-1.4 1.4M18.5 18.5l-1.4-1.4M6.9 6.9 5.5 5.5"/><circle cx="12" cy="12" r="7"/></>,
+    schedule: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M8 14h3M8 18h6"/></>,
+    accounts: <><circle cx="12" cy="8" r="3"/><circle cx="5" cy="10" r="2"/><circle cx="19" cy="10" r="2"/><path d="M5 20v-2a7 7 0 0 1 14 0v2M2 20v-1a4 4 0 0 1 6-3.5M22 20v-1a4 4 0 0 0-6-3.5"/></>,
+    gateway: <><path d="M5 4h14v16H5zM8 8h8M8 12h5M8 16h3"/><path d="M3 8h2M3 12h2M19 8h2M19 12h2"/></>,
+    backup: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 9h8M8 13h5M16 15v3M13 16l3 3 3-3"/></>,
+    trash: <><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></>,
+    activity: <><path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 4v4h4M12 7v5l3 2"/></>,
+    app: <><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M9 18h6M12 6v6M9 9l3-3 3 3"/></>,
+    billing: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h10M7 15h5M16 13v4"/></>,
+  };
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{icons[kind]}</svg>;
+}
+
+function TableActionIcon({ kind }: { kind: 'view' | 'edit' | 'delete' }) {
+  return <svg className="table-action-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    {kind === 'view'
+      ? <><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /></>
+      : kind === 'edit'
+        ? <path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z" />
+        : <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6" />}
+  </svg>;
+}
+
+function KpiIcon({ kind }: { kind: 'teacher' | 'student' | 'attendance' | 'classroom' }) {
+  if (kind === 'teacher') {
+    return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="9" cy="7" r="3"/><path d="M3.5 20v-2.2A5.8 5.8 0 0 1 9.3 12h.4a5.8 5.8 0 0 1 5.8 5.8V20"/><path d="M16 5.5h5M18.5 3v5"/></svg>;
+  }
+  if (kind === 'student') {
+    return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="8" r="3"/><path d="M5.5 20v-1.5A6.5 6.5 0 0 1 12 12a6.5 6.5 0 0 1 6.5 6.5V20"/><path d="m5 8 7-4 7 4-7 4-7-4Z"/></svg>;
+  }
+  if (kind === 'attendance') {
+    return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/><path d="m4 7 5-4 7 5 5-5"/></svg>;
+  }
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 21V6l9-3 9 3v15"/><path d="M7 9h2M12 9h2M17 9h2M7 13h2M12 13h2M17 13h2M7 17h2M12 17h2M17 17h2"/></svg>;
 }
 
 function PasswordEye({ visible }: { visible: boolean }) {
@@ -737,7 +1119,7 @@ function PasswordEye({ visible }: { visible: boolean }) {
 
 function database(schoolId: string | number): Promise<IDBPDatabase<ScannerCache>> {
   if (!('indexedDB' in window)) throw new Error('Penyimpanan lokal tidak tersedia pada browser ini.');
-  return openDB<ScannerCache>(`saas-school-${schoolId}`, 6, {
+  return openDB<ScannerCache>(`saas-school-${schoolId}`, 9, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
         db.createObjectStore('participants', { keyPath: 'id' });
@@ -749,7 +1131,20 @@ function database(schoolId: string | number): Promise<IDBPDatabase<ScannerCache>
       if (oldVersion < 4) db.createObjectStore('attendanceState', { keyPath: 'key' });
       if (oldVersion < 5) db.createObjectStore('pendingSettings');
       if (oldVersion < 6) db.createObjectStore('branding');
+      if (oldVersion < 7) {
+        db.createObjectStore('accountUsers');
+        db.createObjectStore('pendingAccountChanges', { keyPath: 'id' });
+      }
+      if (oldVersion < 8) db.createObjectStore('employees', { keyPath: 'id' });
+      if (oldVersion < 9) {
+        db.deleteObjectStore('employees');
+        db.createObjectStore('employees', { keyPath: 'id' });
+        db.createObjectStore('staffRoster', { keyPath: 'id' });
+      }
     },
+  }).then((db) => {
+    db.addEventListener('versionchange', () => db.close(), { once: true });
+    return db;
   });
 }
 
@@ -757,8 +1152,8 @@ function createSettingsRevision() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function dailyAttendanceKey(participantId: string, attendanceDate: string) {
-  return `${participantId}:${attendanceDate}`;
+function dailyAttendanceKey(participantId: string, attendanceDate: string, personType?: 'employee') {
+  return `${personType === 'employee' ? 'employee:' : ''}${participantId}:${attendanceDate}`;
 }
 
 function toLocalTime(value?: string | null) {
@@ -787,6 +1182,10 @@ function phoneNationalDigits(value: string) {
   const digits = value.replace(/\D/g, '');
   const national = digits.startsWith('62') ? digits.slice(2) : digits.replace(/^0+/, '');
   return national.slice(0, 13);
+}
+
+function numericDigits(value: string) {
+  return value.replace(/\D/g, '');
 }
 
 function rupiah(value: number) {
@@ -906,8 +1305,75 @@ function downloadReport(
   URL.revokeObjectURL(url);
 }
 
+function exportDateList(from: string, to: string): string[] {
+  const start = new Date(`${from}T12:00:00`);
+  const end = new Date(`${to}T12:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) return [];
+  const dates: string[] = [];
+  const cursor = new Date(start);
+  while (cursor <= end) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
+
+function exportColumnName(columnNumber: number): string {
+  let value = columnNumber;
+  let name = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    value = Math.floor((value - 1) / 26);
+  }
+  return name;
+}
+
+function exportStatusCode(row?: ReportRow): string {
+  if (!row) return '-';
+  const raw = String(row.attendance_status ?? '').toLocaleLowerCase('id');
+  if (raw.includes('sakit')) return 'S';
+  if (raw.includes('izin')) return 'I';
+  if (raw.includes('tidak_sesuai') || raw.includes('tidak sesuai')) return 'HS';
+  if (raw.includes('pulang') || (row.checkout_diff_minutes ?? 0) > 0) return 'PC';
+  if ((row.late_minutes ?? row.menit_terlambat ?? 0) > 0) return 'TL';
+  if (row.check_in_at && !row.check_out_at) return 'B';
+  if (row.check_in_at) return 'H';
+  return 'A';
+}
+
+function exportStatusPresent(code: string): boolean {
+  return ['H', 'B', 'HS', 'TL', 'PC'].includes(code);
+}
+
+function formatExportDate(value: string): string {
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function formatExportMonth(value: string): string {
+  const date = new Date(`${value}-01T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+}
+
 export default function App() {
   const [session, setSession] = useState<SchoolSession | null>(readSession);
+  const initialEntrancePending = useRef(true);
+  const hasSession = session !== null;
+  useEffect(() => {
+    if (!hasSession) {
+      initialEntrancePending.current = true;
+      return;
+    }
+    const timerId = window.setTimeout(() => {
+      initialEntrancePending.current = false;
+    }, 900);
+    return () => window.clearTimeout(timerId);
+  }, [hasSession]);
   const [applicationName, setApplicationName] = useState(() => {
     try {
       return localStorage.getItem(PLATFORM_APPLICATION_NAME_KEY)?.trim() || 'Ruang Hadir';
@@ -926,15 +1392,26 @@ export default function App() {
   const [schoolBrandingName, setSchoolBrandingName] = useState('');
   const [schoolLogoUpload, setSchoolLogoUpload] = useState('');
   const [schoolBrandingBusy, setSchoolBrandingBusy] = useState(false);
+  const [schoolIdentityExtra, setSchoolIdentityExtra] = useState({
+    npsn: '',
+    contact: '',
+    email: '',
+    address: '',
+  });
   const [schoolBackupBusy, setSchoolBackupBusy] = useState(false);
   const [schoolRestoreFile, setSchoolRestoreFile] = useState<File | null>(null);
   const [schoolRestoreConfirmation, setSchoolRestoreConfirmation] = useState('');
   const [page, setPage] = useState<Page>(() => {
     if (session) return initialPage(session);
+
+    const specifiedPage = getPageFromLocation(window.location.search, window.location.hash, window.location.pathname);
+    if (specifiedPage) return specifiedPage;
+
     return new URLSearchParams(window.location.search).get('billing') === 'return'
       ? 'billing'
       : 'dashboard';
   });
+  const lastRouteRef = useRef({ page, authenticated: Boolean(session) });
   const [loginView, setLoginView] = useState<LoginView>('login');
   const [loginForm, setLoginForm] = useState({ school_code: '', username: '', password: '' });
   const [registrationForm, setRegistrationForm] = useState(initialRegistrationForm);
@@ -946,15 +1423,110 @@ export default function App() {
   const [showRegistrationPassword, setShowRegistrationPassword] = useState(false);
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [scannableEmployees, setScannableEmployees] = useState<ScannableEmployee[]>([]);
+  const [staffRecords, setStaffRecords] = useState<EmployeeRecord[]>([]);
   const [classrooms, setClassrooms] = useState<Classroom[]>([]);
+  const [extracurriculars, setExtracurriculars] = useState<Extracurricular[]>(() => readExtracurriculars(session?.school.id ? String(session.school.id) : ''));
+  useEffect(() => {
+    if (session?.school.id) {
+      setExtracurriculars(readExtracurriculars(String(session.school.id)));
+    }
+  }, [session?.school.id]);
+  useEffect(() => {
+    if (!session?.school.id) {
+      setCustomAttendanceEvents([]);
+      setAttendanceEventId('');
+      return;
+    }
+    try {
+      const events = readCustomAttendanceEvents(session.school.id);
+      setCustomAttendanceEvents(events);
+      setAttendanceEventId((current) =>
+        events.some((item) => item.id === current && item.active) ? current : '');
+    } catch (reason) {
+      setCustomAttendanceEvents([]);
+      setAttendanceEventId('');
+      setMessage(reason instanceof Error ? reason.message : 'Daftar event sekolah tidak dapat dibaca.', true);
+    }
+  }, [session?.school.id, page]);
   const [settings, setSettings] = useState<OperationalSettings>(initialSettings);
   const [scheduleParticipantId, setScheduleParticipantId] = useState('');
+  const [scheduleEmployeeId, setScheduleEmployeeId] = useState('');
   const [scheduleOverrides, setScheduleOverrides] = useState<Record<number, string>>({});
   const [scheduleCheckOutOverrides, setScheduleCheckOutOverrides] = useState<Record<number, string>>({});
   const [participantImportResult, setParticipantImportResult] = useState<ParticipantImportResult | null>(null);
   const [participantImportPreview, setParticipantImportPreview] = useState<ParticipantImportDraft[]>([]);
   const [roles, setRoles] = useState<Record<string, unknown>[]>([]);
   const [users, setUsers] = useState<Record<string, unknown>[]>([]);
+  const [accountSearch, setAccountSearch] = useState('');
+  const [accountTablePage, setAccountTablePage] = useState(1);
+  const [selectedAccountUserIds, setSelectedAccountUserIds] = useState<Set<string>>(new Set());
+  const [pendingAccountUserIds, setPendingAccountUserIds] = useState<Set<string>>(new Set());
+  const [accountUserModalOpen, setAccountUserModalOpen] = useState(false);
+  const [roleManagementModalOpen, setRoleManagementModalOpen] = useState(false);
+  const [showAccountPassword, setShowAccountPassword] = useState(false);
+  const [generatedResetPassword, setGeneratedResetPassword] = useState('');
+  const [accountPhotoLoading, setAccountPhotoLoading] = useState(false);
+  const [accountUserForm, setAccountUserForm] = useState({
+    id: '',
+    display_name: '',
+    username: '',
+    whatsapp_phone: '',
+    role_id: '',
+    is_active: true,
+    password: '',
+    profile_photo_data: null as string | null,
+    profile_photo_changed: false,
+  });
+  const [staffSearch, setStaffSearch] = useState('');
+  const [staffPositionFilter, setStaffPositionFilter] = useState('');
+  const [staffFilterOpen, setStaffFilterOpen] = useState(false);
+  const [staffTablePage, setStaffTablePage] = useState(1);
+  const [selectedStaffIds, setSelectedStaffIds] = useState<Set<string>>(new Set());
+  const [localEmployeeTrash, setLocalEmployeeTrash] = useState<LocalEmployeeTrashRecord[]>(() =>
+    session ? readLocalEmployeeTrash(String(session.school.id)) : []);
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [staffDetail, setStaffDetail] = useState<Record<string, unknown> | StaffExtra | null>(null);
+  const [staffImportModalOpen, setStaffImportModalOpen] = useState(false);
+  const [staffImportRows, setStaffImportRows] = useState<StaffExtra[]>([]);
+  const [staffForm, setStaffForm] = useState({
+    id: '', name: '', position: '', phone: '', qr_code: '', gender: '' as '' | 'Laki-laki' | 'Perempuan',
+    is_local: false,
+  });
+  const [staffQrWasEdited, setStaffQrWasEdited] = useState(false);
+  useEffect(() => {
+    if (!staffModalOpen && !staffDetail && !staffImportModalOpen) return;
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = htmlOverflow;
+    };
+  }, [staffModalOpen, staffDetail, staffImportModalOpen]);
+  useEffect(() => {
+    if (!scheduleEmployeeId) return;
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = htmlOverflow;
+    };
+  }, [scheduleEmployeeId]);
+  useEffect(() => {
+    if (!accountUserModalOpen && !roleManagementModalOpen) return;
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = htmlOverflow;
+    };
+  }, [accountUserModalOpen, roleManagementModalOpen]);
   const [roleSavingId, setRoleSavingId] = useState('');
   const [apkDriveUrl, setApkDriveUrl] = useState('');
   const [billingData, setBillingData] = useState<BillingData | null>(null);
@@ -996,11 +1568,18 @@ export default function App() {
   const [googleSheetsSecret, setGoogleSheetsSecret] = useState('');
   const [googleSheetsBusy, setGoogleSheetsBusy] = useState(false);
   const [reportRows, setReportRows] = useState<ReportRow[]>([]);
+  const [employeeReportRows, setEmployeeReportRows] = useState<ReportRow[]>([]);
   const [permissionReportRows, setPermissionReportRows] = useState<PermissionReportRow[]>([]);
   const [reportView, setReportView] = useState<'attendance' | 'permissions'>('attendance');
   const [reportPeriod, setReportPeriod] = useState<'daily' | 'monthly'>('monthly');
   const [reportDate, setReportDate] = useState(initialDate);
   const [reportMonth, setReportMonth] = useState(initialDate.slice(0, 7));
+  const [reportRangeFrom, setReportRangeFrom] = useState(`${initialDate.slice(0, 7)}-01`);
+  const [reportRangeTo, setReportRangeTo] = useState(() => {
+    const [year, month] = initialDate.slice(0, 7).split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return `${initialDate.slice(0, 7)}-${String(lastDay).padStart(2, '0')}`;
+  });
   const [reportClassroom, setReportClassroom] = useState('');
   const [selectedReportEntries, setSelectedReportEntries] = useState<Set<string>>(new Set());
   const [selectedPermissionEntries, setSelectedPermissionEntries] = useState<Set<string>>(new Set());
@@ -1013,20 +1592,72 @@ export default function App() {
   const [queueRefreshVersion, setQueueRefreshVersion] = useState(0);
   const [manualCode, setManualCode] = useState('');
   const [manualAttendanceOpen, setManualAttendanceOpen] = useState(false);
+  const [manualAttendanceTarget, setManualAttendanceTarget] = useState<'participant' | 'employee'>('participant');
   const [manualAttendanceQuery, setManualAttendanceQuery] = useState('');
   const [manualParticipantId, setManualParticipantId] = useState('');
   const [manualAttendanceBusy, setManualAttendanceBusy] = useState(false);
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<Set<string>>(new Set());
   const [scanClock, setScanClock] = useState(() => new Date());
   const [participantForm, setParticipantForm] = useState({
-    full_name: '', classroom_id: '', qr_code: '', participant_phone: '',
+    full_name: '', nisn: '', gender: '' as '' | 'Laki-laki' | 'Perempuan',
+    classroom_id: '', qr_code: '', participant_phone: '',
   });
+  const [qrWasEdited, setQrWasEdited] = useState(false);
+  const [participantImportModalOpen, setParticipantImportModalOpen] = useState(false);
+  const [participantSearch, setParticipantSearch] = useState('');
+  const [participantClassFilter, setParticipantClassFilter] = useState('');
+  const [participantGenderFilter, setParticipantGenderFilter] = useState('');
+  const [participantTablePage, setParticipantTablePage] = useState(1);
+  const [participantFilterOpen, setParticipantFilterOpen] = useState(false);
   const [editingParticipantId, setEditingParticipantId] = useState('');
-  const [classroomForm, setClassroomForm] = useState({ id: '', name: '' });
+  const [participantModalOpen, setParticipantModalOpen] = useState(false);
+  const [participantDetail, setParticipantDetail] = useState<Participant | null>(null);
+  useEffect(() => {
+    if (!participantModalOpen && !participantDetail && !participantImportModalOpen) return;
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = htmlOverflow;
+    };
+  }, [participantModalOpen, participantDetail, participantImportModalOpen]);
+  const [classroomForm, setClassroomForm] = useState({
+    id: '', name: '', grade_level: '', type: '',
+    teacher_name: '', is_active: true,
+  });
+  const [classroomModalOpen, setClassroomModalOpen] = useState(false);
+  const [classroomSearch, setClassroomSearch] = useState('');
+  const [classroomStatusFilter, setClassroomStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [classroomFilterOpen, setClassroomFilterOpen] = useState(false);
+  const [extracurricularForm, setExtracurricularForm] = useState({
+    id: '', category: '', name: '', description: '',
+    day: '', start_time: '', end_time: '', quota: '',
+    instructor_type: 'internal' as 'internal' | 'external',
+    instructor_name: '', member_ids: [] as string[],
+  });
+  const [extracurricularModalOpen, setExtracurricularModalOpen] = useState(false);
+  const [extracurricularDetail, setExtracurricularDetail] = useState<Extracurricular | null>(null);
+  const [extracurricularSearch, setExtracurricularSearch] = useState('');
+  const [extracurricularMemberSearch, setExtracurricularMemberSearch] = useState('');
+  const [extracurricularFilterCategory, setExtracurricularFilterCategory] = useState<string[]>([]);
+  const [extracurricularFilterOpen, setExtracurricularFilterOpen] = useState(false);
+  const [extracurricularFilterSearch, setExtracurricularFilterSearch] = useState('');
+  useEffect(() => {
+    if (!extracurricularModalOpen && !extracurricularDetail && !classroomModalOpen) return;
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = htmlOverflow;
+    };
+  }, [extracurricularModalOpen, extracurricularDetail, classroomModalOpen]);
   const [roleForm, setRoleForm] = useState<{ role_key: string; role_name: string; permissions: Permission[] }>({
     role_key: '', role_name: '', permissions: [],
   });
-  const [userForm, setUserForm] = useState({ username: '', display_name: '', password: '', role_id: '' });
   const [operationalForm, setOperationalForm] = useState(initialSettings);
   const [scannerPreferences, setScannerPreferences] = useState(initialScannerPreferences);
   const [scannerPreferencesReady, setScannerPreferencesReady] = useState(false);
@@ -1034,9 +1665,44 @@ export default function App() {
   const [cameraResumeDelayElapsed, setCameraResumeDelayElapsed] = useState(false);
   const [scannerPinForm, setScannerPinForm] = useState('');
   const [scannerMenuOpen, setScannerMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [notificationEntries, setNotificationEntries] = useState<ActivityLogEntry[]>([]);
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
+  const [dismissedNotificationIds, setDismissedNotificationIds] = useState<string[]>([]);
+  const notificationWrapRef = useRef<HTMLDivElement>(null);
+  const profileWrapRef = useRef<HTMLDivElement>(null);
+  const [profileDialog, setProfileDialog] = useState<'profile' | 'password' | null>(null);
+  const [logoutConfirmationOpen, setLogoutConfirmationOpen] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    display_name: '',
+    username: '',
+    whatsapp_phone: '',
+    profile_photo_data: null as string | null,
+    profile_photo_changed: false,
+  });
+  const [profilePasswordForm, setProfilePasswordForm] = useState({
+    current_password: '', new_password: '', confirm_password: '',
+  });
+  const [showProfilePasswords, setShowProfilePasswords] = useState({
+    current: false, next: false, confirm: false,
+  });
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('ruang_hadir_sidebar_collapsed') === 'true'; }
+    catch { return false; }
+  });
+  const [masterMenuOpen, setMasterMenuOpen] = useState(true);
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
   const [scannerMenuPin, setScannerMenuPin] = useState('');
   const [scannerMenuTarget, setScannerMenuTarget] = useState<ScannerMenuTarget | null>(null);
   const [scannerUnlockBusy, setScannerUnlockBusy] = useState(false);
+  const [scannerAttendanceMode, setScannerAttendanceMode] = useState<ScannerAttendanceMode>('regular');
+  const [attendanceModeTarget, setAttendanceModeTarget] = useState<ScannerAttendanceMode>('regular');
+  const [customAttendanceEvents, setCustomAttendanceEvents] = useState<CustomAttendanceEvent[]>([]);
+  const [attendanceEventId, setAttendanceEventId] = useState('');
+  const [attendanceEventSelection, setAttendanceEventSelection] = useState('');
   const [holidayForm, setHolidayForm] = useState({ date: '', name: '' });
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraRotation, setCameraRotation] = useState(initialScannerPreferences.cameraManualRotation);
@@ -1065,6 +1731,7 @@ export default function App() {
     gamma: null,
   });
   const settingsSyncPromiseRef = useRef<Promise<void> | null>(null);
+  const accountChangesSyncPromiseRef = useRef<Promise<void> | null>(null);
   const scannerIdleRef = useRef(false);
   const resetScannerIdleTimerRef = useRef<() => void>(() => {});
   const handleScanRef = useRef<
@@ -1077,6 +1744,69 @@ export default function App() {
   const scanInFlightParticipantRef = useRef(new Set<string>());
   const confirmationResolverRef = useRef<((accepted: boolean) => void) | null>(null);
   const reportAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setLocalEmployeeTrash(session ? readLocalEmployeeTrash(String(session.school.id)) : []);
+  }, [session?.school.id]);
+  useEffect(() => {
+    if (!session) {
+      setNotificationEntries([]);
+      setReadNotificationIds([]);
+      setDismissedNotificationIds([]);
+      return;
+    }
+    const schoolId = String(session.school.id);
+    setNotificationEntries(readActivityLogs(schoolId).sort((a, b) =>
+      new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()));
+    setReadNotificationIds(loadNotificationIds(
+      `${NOTIFICATION_READ_KEY_PREFIX}:${schoolId}`,
+    ));
+    setDismissedNotificationIds(loadNotificationIds(
+      `${NOTIFICATION_DISMISSED_KEY_PREFIX}:${schoolId}`,
+    ));
+  }, [session?.school.id]);
+  useEffect(() => {
+    if (!session) return;
+    const schoolId = String(session.school.id);
+    const refreshNotificationEntries = (event: Event) => {
+      const detail = (event as CustomEvent<{ schoolId?: string }>).detail;
+      if (detail?.schoolId !== schoolId) return;
+      setNotificationEntries(readActivityLogs(schoolId).sort((a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()));
+    };
+    window.addEventListener('ruang-hadir:activity-log-updated', refreshNotificationEntries);
+    return () => window.removeEventListener('ruang-hadir:activity-log-updated', refreshNotificationEntries);
+  }, [session?.school.id]);
+  useEffect(() => {
+    if (!notificationOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && !notificationWrapRef.current?.contains(event.target)) {
+        setNotificationOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
+  }, [notificationOpen]);
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && !profileWrapRef.current?.contains(event.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
+  }, [profileMenuOpen]);
+  useEffect(() => {
+    if (profileDialog === null && !logoutConfirmationOpen && !confirmationDialog) return;
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = htmlOverflow;
+    };
+  }, [confirmationDialog, logoutConfirmationOpen, profileDialog]);
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let active = true;
@@ -1223,8 +1953,48 @@ export default function App() {
     () => aggregateMonthlyPermissionReport(permissionReportRows),
     [permissionReportRows],
   );
-  const invalidImportRowCount = participantImportPreview.filter((row) =>
-    !row.full_name.trim() || !classrooms.some((classroom) => classroom.id === row.classroom_id)).length;
+  const activeParticipants = useMemo(
+    () => participants.filter(isActiveParticipant),
+    [participants],
+  );
+  const todayReportRows = useMemo(
+    () => reportRows.filter((row) => row.attendance_date === initialDate),
+    [reportRows],
+  );
+  const todayPresentParticipantIds = useMemo(
+    () => new Set(todayReportRows.filter((row) => row.check_in_at).map((row) => String(row.participant_id))),
+    [todayReportRows],
+  );
+  const activeStudentCount = activeParticipants.length;
+  const presentStudentCount = todayPresentParticipantIds.size;
+  const attendancePercentage = activeStudentCount > 0
+    ? Math.round((presentStudentCount / activeStudentCount) * 100)
+    : 0;
+  const activeClassroomCount = classrooms.length;
+  const averageStudentsPerClass = activeClassroomCount > 0
+    ? activeStudentCount / activeClassroomCount
+    : 0;
+  const averageStudentsLabel = averageStudentsPerClass.toLocaleString('id-ID', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const invalidImportRowCount = participantImportPreview.filter((row) => {
+    const nisn = numericDigits(row.participant_code);
+    const qrCode = row.qr_code.trim();
+    const duplicateNisn = participantImportPreview.some((other) =>
+      other.source_row !== row.source_row &&
+      numericDigits(other.participant_code) === nisn &&
+      Boolean(nisn));
+    const existingNisn = participants.some((participant) => numericDigits(participant.nisn ?? '') === nisn && Boolean(nisn));
+    const duplicateQr = participantImportPreview.some((other) =>
+      other.source_row !== row.source_row &&
+      other.qr_code.trim() === qrCode &&
+      Boolean(qrCode));
+    const existingQr = participants.some((participant) => participant.qr_code.trim() === qrCode && Boolean(qrCode));
+    return !row.full_name.trim() ||
+      !classrooms.some((classroom) => classroom.id === row.classroom_id) ||
+      duplicateNisn || existingNisn || duplicateQr || existingQr;
+  }).length;
   const connected = online && !offlineMode;
   const markOfflineIfNeeded = (reason: unknown) => {
     if (!isNetworkUnavailableError(reason)) return false;
@@ -1284,12 +2054,12 @@ export default function App() {
   }, [session?.token]);
 
   useEffect(() => {
-    if (!session || page !== 'billing' || session.user.role_key !== 'admin-sekolah') return;
+    if (!session || (page !== 'billing' && page !== 'downloads') || session.user.role_key !== 'admin-sekolah') return;
     void loadBillingData();
   }, [page, session?.token]);
 
   useEffect(() => {
-    if (!session || page !== 'billing' || billingProvider !== 'duitku') {
+    if (!session || session.user.role_key !== 'admin-sekolah' || (page !== 'billing' && page !== 'downloads') || billingProvider !== 'duitku') {
       setPaymentMethods([]);
       setPaymentMethod('');
       return;
@@ -1338,6 +2108,22 @@ export default function App() {
     setSchoolBranding(null);
     setSchoolBrandingName(session.school.name);
     setSchoolLogoUpload('');
+    try {
+      const cachedIdentity = localStorage.getItem(`${SCHOOL_IDENTITY_EXTRA_KEY_PREFIX}:${session.school.id}`);
+      if (cachedIdentity) {
+        const parsed = JSON.parse(cachedIdentity) as Partial<typeof schoolIdentityExtra>;
+        setSchoolIdentityExtra({
+          npsn: typeof parsed.npsn === 'string' ? numericDigits(parsed.npsn) : '',
+          contact: typeof parsed.contact === 'string' ? numericDigits(parsed.contact) : '',
+          email: typeof parsed.email === 'string' ? parsed.email : '',
+          address: typeof parsed.address === 'string' ? parsed.address : '',
+        });
+      } else {
+        setSchoolIdentityExtra({ npsn: '', contact: '', email: '', address: '' });
+      }
+    } catch {
+      setSchoolIdentityExtra({ npsn: '', contact: '', email: '', address: '' });
+    }
     void (async () => {
       let db: IDBPDatabase<ScannerCache> | null = null;
       try {
@@ -1391,7 +2177,7 @@ export default function App() {
   }, [session?.token]);
 
   useEffect(() => {
-    if (!session || page !== 'settings' || !googleSheetsSettings.is_enabled) return;
+    if (!session || !googleSheetsSettings.is_enabled) return;
     let active = true;
     const timer = window.setInterval(() => {
       request<{ settings: GoogleSheetsSettings }>('/school/settings/google-sheets', session.token)
@@ -1413,7 +2199,7 @@ export default function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [page, session?.token, googleSheetsSettings.is_enabled]);
+  }, [session?.token, googleSheetsSettings.is_enabled]);
 
   useEffect(() => {
     let active = true;
@@ -1748,15 +2534,34 @@ export default function App() {
     });
   }, [connectivityVersion, online, session?.school.id, session?.token]);
 
+  useEffect(() => {
+    if (!session || !connected) return;
+    void syncPendingAccountChanges().catch((reason: unknown) => {
+      if (isNetworkUnavailableError(reason)) {
+        setOfflineMode(true);
+        return;
+      }
+      setMessage(reason instanceof Error ? reason.message : 'Perubahan pengguna gagal disinkronkan.', true);
+    });
+  }, [connectivityVersion, connected, session?.school.id, session?.token]);
+
   async function loadSchoolData(currentSession: SchoolSession) {
     if (currentSession.school.subscription_expired) return;
     const db = await database(currentSession.school.id);
     const cached = await db.getAll('participants');
+    const cachedEmployees = await db.getAll('employees');
+    const cachedStaffRoster = await db.getAll('staffRoster');
     const canReadMaster = hasPermission(currentSession.user.permissions, 'participants.view') ||
       hasPermission(currentSession.user.permissions, 'scanner.use');
+    const canReadEmployees = hasPermission(currentSession.user.permissions, 'scanner.use') ||
+      hasPermission(currentSession.user.permissions, 'school.users.view');
+    const canReadStaffRoster = hasPermission(currentSession.user.permissions, 'school.users.view') ||
+      hasPermission(currentSession.user.permissions, 'school.users.edit');
     const canReadSettings = hasPermission(currentSession.user.permissions, 'settings.operational.view') ||
       canReadMaster;
     setParticipants(canReadMaster ? cached : []);
+    setScannableEmployees(canReadEmployees ? cachedEmployees : []);
+    setStaffRecords(canReadStaffRoster ? cachedStaffRoster : []);
     setClassrooms([]);
     const cachedSettings = canReadSettings ? await db.get('settings', 'operational') : undefined;
     if (cachedSettings && canReadSettings) {
@@ -1773,14 +2578,31 @@ export default function App() {
       return;
     }
     try {
-      const [participantResult, classroomResult, settingResult] = await Promise.all([
+      const [participantResponse, classroomResponse, settingResponse, employeeResponse, staffResponse] = await Promise.allSettled([
         canReadMaster ? request<unknown>('/school/participants', currentSession.token) : Promise.resolve(null),
         canReadMaster ? request<unknown>('/school/classrooms', currentSession.token) : Promise.resolve(null),
         canReadSettings ? request<unknown>('/school/settings', currentSession.token) : Promise.resolve(null),
+        canReadEmployees ? request<unknown>('/school/scanner-employees', currentSession.token) : Promise.resolve(null),
+        canReadStaffRoster ? request<unknown>('/school/employees', currentSession.token) : Promise.resolve(null),
       ]);
+      const participantResult = participantResponse.status === 'fulfilled' ? participantResponse.value : null;
+      const classroomResult = classroomResponse.status === 'fulfilled' ? classroomResponse.value : null;
+      const settingResult = settingResponse.status === 'fulfilled' ? settingResponse.value : null;
+      const employeeResult = employeeResponse.status === 'fulfilled' ? employeeResponse.value : null;
+      const staffResult = staffResponse.status === 'fulfilled' ? staffResponse.value : null;
+      const failedResponse = [participantResponse, classroomResponse, settingResponse, employeeResponse, staffResponse]
+        .find((response) => response.status === 'rejected');
       if (participantResult) {
         const freshParticipants = unwrapArray<Participant>(participantResult, 'participants')
-          .map((item) => ({ ...item, id: String(item.id) }));
+          .map((item) => ({
+            ...item,
+            id: String(item.id),
+            nisn: /^\d+$/.test(String(item.nisn ?? '').trim())
+              ? String(item.nisn).trim()
+              : /^\d+$/.test(String(item.participant_code ?? '').trim())
+                ? String(item.participant_code).trim()
+                : '',
+          }));
         setParticipants(freshParticipants);
         const write = db.transaction('participants', 'readwrite');
         await write.store.clear();
@@ -1790,14 +2612,39 @@ export default function App() {
       if (classroomResult && typeof classroomResult === 'object') {
         setClassrooms(unwrapArray<Classroom>(classroomResult, 'classrooms'));
       }
+      if (employeeResult) {
+        const freshEmployees = unwrapArray<ScannableEmployee>(employeeResult, 'employees')
+          .map((item) => ({ ...item, id: String(item.id) }));
+        setScannableEmployees(freshEmployees);
+        const write = db.transaction('employees', 'readwrite');
+        await write.store.clear();
+        for (const employee of freshEmployees) await write.store.put(employee);
+        await write.done;
+      }
+      if (staffResult) {
+        const freshStaff = unwrapArray<EmployeeRecord>(staffResult, 'employees')
+          .map((item) => ({ ...item, id: String(item.id) }));
+        setStaffRecords(freshStaff);
+        const write = db.transaction('staffRoster', 'readwrite');
+        await write.store.clear();
+        for (const employee of freshStaff) await write.store.put(employee);
+        await write.done;
+      }
       if (settingResult) {
         const nextSettings = operationalSettingsFromResponse(settingResult);
         setSettings(nextSettings);
         setOperationalForm(nextSettings);
         await db.put('settings', nextSettings, 'operational');
       }
-      setOfflineMode(false);
-      setError('');
+      if (failedResponse) {
+        setOfflineMode(true);
+        setError(failedResponse.reason instanceof Error
+          ? failedResponse.reason.message
+          : 'Sebagian data master gagal dimuat.');
+      } else {
+        setOfflineMode(false);
+        setError('');
+      }
     } catch (reason) {
       setOfflineMode(true);
       if (canReadMaster && !cached.length) {
@@ -1834,10 +2681,16 @@ export default function App() {
     setPendingCount(await db.countFromIndex('queue', 'by-status', 'pending'));
   }
 
+  function scanBelongsToCurrentAttendanceMode(scan: QueuedScan): boolean {
+    return scannerAttendanceMode === 'event'
+      ? scan.jenis_absen === 'custom_event' && scan.custom_event_id === attendanceEventId
+      : scan.jenis_absen !== 'custom_event';
+  }
+
   async function resetLocalHistory() {
     if (!session || !await requestConfirmation({
       title: 'Reset riwayat scanner',
-      message: 'Hapus riwayat scan yang sudah tersinkron dari perangkat ini? Scan yang belum tersinkron akan tetap disimpan dan dicoba ulang.',
+      message: `Hapus riwayat ${scannerAttendanceMode === 'event' ? 'event' : 'absensi reguler'} yang sudah tersinkron dari perangkat ini? Scan yang belum tersinkron akan tetap disimpan dan dicoba ulang.`,
       confirmLabel: 'Hapus riwayat tersinkron',
     })) return;
     try {
@@ -1847,16 +2700,18 @@ export default function App() {
       const attendanceState = transaction.objectStore('attendanceState');
       const scans = await queue.getAll();
       for (const scan of scans) {
-        if (scan.status_sync !== 'synced') continue;
-        const key = dailyAttendanceKey(scan.id_peserta, scan.attendance_date);
-        const previous = await attendanceState.get(key);
-        await attendanceState.put(mergeDailyAttendanceState(previous, scan));
+        if (scan.status_sync !== 'synced' || !scanBelongsToCurrentAttendanceMode(scan)) continue;
+        if (scan.jenis_absen !== 'custom_event') {
+          const key = dailyAttendanceKey(scan.id_peserta, scan.attendance_date, scan.person_type);
+          const previous = await attendanceState.get(key);
+          await attendanceState.put(mergeDailyAttendanceState(previous, scan));
+        }
         await queue.delete(scan.id_unik);
       }
       await transaction.done;
       setPendingCount(await db.countFromIndex('queue', 'by-status', 'pending'));
       setHistoryResetVersion((current) => current + 1);
-      setMessage('Riwayat scan yang sudah tersinkron berhasil dihapus. Scan pending tetap tersimpan.');
+      setMessage(`Riwayat ${scannerAttendanceMode === 'event' ? 'event' : 'absensi reguler'} yang sudah tersinkron berhasil dihapus. Scan pending tetap tersimpan.`);
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Riwayat scanner gagal dihapus.', true);
     }
@@ -1869,13 +2724,14 @@ export default function App() {
       db.getAll('queue'),
       db.getAll('participants'),
     ]);
-    if (!scans.length) throw new Error('Belum ada data riwayat offline untuk diekspor.');
+    const filteredScans = scans.filter(scanBelongsToCurrentAttendanceMode);
+    if (!filteredScans.length) throw new Error('Belum ada data riwayat pada mode absensi ini untuk diekspor.');
 
     const participantNames = new Map(participants.map((participant) => [
       String(participant.id),
       participant.full_name,
     ]));
-    const sortedScans = [...scans].sort((left, right) =>
+    const sortedScans = [...filteredScans].sort((left, right) =>
       right.client_timestamp.localeCompare(left.client_timestamp),
     );
     const ExcelJS = await loadExcelJS();
@@ -1910,7 +2766,9 @@ export default function App() {
         participant_id: scan.id_peserta,
         attendance_date: formatAttendanceDate(scan.attendance_date),
         client_timestamp: toLocalTime(scan.client_timestamp),
-        event_type: scan.jenis_absen === 'check_in'
+        event_type: scan.jenis_absen === 'custom_event'
+          ? `Event · ${scan.custom_event_name ?? scan.custom_event_id ?? 'Event'}`
+          : scan.jenis_absen === 'check_in'
           ? 'Masuk'
           : scan.jenis_absen === 'check_out'
             ? 'Pulang'
@@ -2209,19 +3067,190 @@ export default function App() {
   }
 
   async function signOut() {
-    if (!await requestConfirmation({
-      title: 'Keluar dari akun?',
-      message: 'Apakah Anda yakin ingin keluar dari akun sekolah ini?',
-      confirmLabel: 'Keluar akun',
-    })) return;
+    try {
+      localStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch (reason) {
+      setMessage(reason instanceof Error
+        ? `Sesi lokal gagal dihapus: ${reason.message}`
+        : 'Sesi lokal gagal dihapus.', true);
+      return;
+    }
     controlsRef.current?.stop();
     controlsRef.current = null;
-    localStorage.removeItem(SESSION_KEY);
     setSession(null);
     setParticipants([]);
+    setStaffRecords([]);
+    setScannableEmployees([]);
+    setUsers([]);
     setPage('dashboard');
     setError('');
     setNotice('');
+  }
+
+  function openProfileDialog() {
+    if (!session) return;
+    setProfileForm({
+      display_name: session.user.display_name,
+      username: session.user.username ?? '',
+      whatsapp_phone: session.user.whatsapp_phone ?? '',
+      profile_photo_data: session.user.profile_photo_data ?? null,
+      profile_photo_changed: false,
+    });
+    setProfileMenuOpen(false);
+    setNotificationOpen(false);
+    setError('');
+    setNotice('');
+    setProfileDialog('profile');
+  }
+
+  function closeProfileDialog() {
+    setProfileDialog(null);
+    setProfilePasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+    setShowProfilePasswords({ current: false, next: false, confirm: false });
+    setError('');
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || profileBusy) return;
+    if (!connected) {
+      setMessage('Mengubah profil memerlukan koneksi internet.', true);
+      return;
+    }
+    setProfileBusy(true);
+    setError('');
+    try {
+      const result = await request<{ user: Pick<UserInfo, 'id' | 'display_name' | 'username' | 'whatsapp_phone' | 'profile_photo_data'> }>(
+        '/school/profile',
+        session.token,
+        {
+          method: 'PATCH',
+          body: {
+            display_name: profileForm.display_name,
+            username: profileForm.username,
+            whatsapp_phone: profileForm.whatsapp_phone,
+            ...(profileForm.profile_photo_changed
+              ? { profile_photo_data: profileForm.profile_photo_data }
+              : {}),
+          },
+        },
+      );
+      const nextSession = {
+        ...session,
+        user: { ...session.user, ...result.user },
+      };
+      setSession(nextSession);
+      setProfileDialog(null);
+      try {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+        setNotice('Profil berhasil diperbarui.');
+      } catch (reason) {
+        setError(reason instanceof Error
+          ? `Profil sudah diperbarui, tetapi sesi lokal tidak dapat disimpan: ${reason.message}`
+          : 'Profil sudah diperbarui, tetapi sesi lokal tidak dapat disimpan.');
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Profil gagal diperbarui.');
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function changeProfilePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || profileBusy) return;
+    if (!connected) {
+      setMessage('Mengganti password memerlukan koneksi internet.', true);
+      return;
+    }
+    if (profilePasswordForm.new_password !== profilePasswordForm.confirm_password) {
+      setMessage('Konfirmasi password baru tidak sama.', true);
+      return;
+    }
+    const newPasswordValid = profilePasswordForm.new_password.length >= 8 &&
+      /[A-Z]/.test(profilePasswordForm.new_password) &&
+      /\d/.test(profilePasswordForm.new_password) &&
+      /[^A-Za-z0-9\s]/.test(profilePasswordForm.new_password) &&
+      new TextEncoder().encode(profilePasswordForm.new_password).length <= 72;
+    if (!newPasswordValid) {
+      setMessage('Password baru minimal 8 karakter serta harus memiliki huruf besar, angka, dan simbol (maksimal 72 byte).', true);
+      return;
+    }
+    setProfileBusy(true);
+    setError('');
+    try {
+      const result = await request<{ access_token: string; message: string }>(
+        '/school/profile/password',
+        session.token,
+        {
+          method: 'POST',
+          body: {
+            current_password: profilePasswordForm.current_password,
+            new_password: profilePasswordForm.new_password,
+          },
+        },
+      );
+      const nextSession = { ...session, token: result.access_token };
+      setSession(nextSession);
+      setProfilePasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+      setShowProfilePasswords({ current: false, next: false, confirm: false });
+      setProfileDialog(null);
+      try {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+        setNotice(result.message);
+      } catch (reason) {
+        setError(reason instanceof Error
+          ? `Password sudah diperbarui, tetapi sesi lokal tidak dapat disimpan: ${reason.message}`
+          : 'Password sudah diperbarui, tetapi sesi lokal tidak dapat disimpan.');
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Password gagal diperbarui.');
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  function persistNotificationIds(prefix: string, ids: string[]) {
+    if (!session) return false;
+    try {
+      localStorage.setItem(
+        `${prefix}:${session.school.id}`,
+        JSON.stringify([...new Set(ids)].slice(-200)),
+      );
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Preferensi notifikasi tidak dapat disimpan.');
+      return false;
+    }
+  }
+
+  function markAllNotificationsRead() {
+    const next = notificationEntries.map((entry) => entry.id);
+    if (persistNotificationIds(NOTIFICATION_READ_KEY_PREFIX, [...readNotificationIds, ...next])) {
+      setReadNotificationIds((current) => [...new Set([...current, ...next])].slice(-200));
+    }
+  }
+
+  function markNotificationRead(entryId: string) {
+    if (readNotificationIds.includes(entryId)) return;
+    const next = [...readNotificationIds, entryId].slice(-200);
+    if (persistNotificationIds(NOTIFICATION_READ_KEY_PREFIX, next)) setReadNotificationIds(next);
+  }
+
+  function dismissNotification(entryId: string) {
+    const next = [...dismissedNotificationIds, entryId].slice(-200);
+    if (persistNotificationIds(NOTIFICATION_DISMISSED_KEY_PREFIX, next)) {
+      setDismissedNotificationIds((current) => [...new Set([...current, entryId])].slice(-200));
+    }
+  }
+
+  function clearNotifications() {
+    const next = notificationEntries.map((entry) => entry.id);
+    if (persistNotificationIds(NOTIFICATION_DISMISSED_KEY_PREFIX, [...dismissedNotificationIds, ...next])) {
+      setDismissedNotificationIds((current) =>
+        [...new Set([...current, ...next])].slice(-200));
+    }
   }
 
   function setMessage(message: string, isError = false) {
@@ -2266,7 +3295,8 @@ export default function App() {
             const record = await queue.get(id);
             if (!record) continue;
             await queue.put({ ...record, status_sync: 'synced' });
-            const key = dailyAttendanceKey(record.id_peserta, record.attendance_date);
+            if (record.jenis_absen === 'custom_event') continue;
+            const key = dailyAttendanceKey(record.id_peserta, record.attendance_date, record.person_type);
             const previous = await attendanceState.get(key);
             await attendanceState.put(mergeDailyAttendanceState(previous, record));
           }
@@ -2287,7 +3317,8 @@ export default function App() {
           );
           for (const record of ignoredRecords) {
             await queue.delete(record.id_unik);
-            const key = dailyAttendanceKey(record.id_peserta, record.attendance_date);
+            if (record.jenis_absen === 'custom_event') continue;
+            const key = dailyAttendanceKey(record.id_peserta, record.attendance_date, record.person_type);
             const current = await attendanceState.get(key);
             if (current?.last_scan_at !== record.client_timestamp) continue;
             if (record.local_previous_state) {
@@ -2305,7 +3336,8 @@ export default function App() {
             const record = await queue.get(id);
             if (!record) continue;
             await queue.delete(id);
-            const key = dailyAttendanceKey(record.id_peserta, record.attendance_date);
+            if (record.jenis_absen === 'custom_event') continue;
+            const key = dailyAttendanceKey(record.id_peserta, record.attendance_date, record.person_type);
             const current = await attendanceState.get(key);
             if (current?.last_scan_at !== record.client_timestamp) continue;
             if (record.local_previous_state) {
@@ -2322,8 +3354,13 @@ export default function App() {
         const permissions = serverRecords.filter((record) =>
           record.jenis_absen === 'permission_out' || record.jenis_absen === 'permission_in',
         );
+        const eventAttendance = serverRecords.filter((record) =>
+          record.jenis_absen === 'custom_event',
+        );
         const normal = serverRecords.filter((record) =>
-          record.jenis_absen !== 'permission_out' && record.jenis_absen !== 'permission_in',
+          record.jenis_absen !== 'permission_out' &&
+          record.jenis_absen !== 'permission_in' &&
+          record.jenis_absen !== 'custom_event',
         );
         const permissionResult = permissions.length
           ? await request<{
@@ -2349,12 +3386,24 @@ export default function App() {
             body: { records: normal },
           })
           : { accepted_ids: [], ignored_ids: [], ignored: [], rejected_ids: [], rejected: [] };
+        const eventResult = eventAttendance.length
+          ? await request<{
+            accepted_ids: string[];
+            ignored_ids?: string[];
+            ignored?: Array<{ id_unik: string; reason: string }>;
+            rejected_ids?: string[];
+            rejected?: Array<{ id_unik: string; reason: string }>;
+          }>('/school/attendance/custom-events/sync-batch/session', session.token, {
+            method: 'POST',
+            body: { records: eventAttendance },
+          })
+          : { accepted_ids: [], ignored_ids: [], ignored: [], rejected_ids: [], rejected: [] };
         return {
-          accepted_ids: [...permissionResult.accepted_ids, ...normalResult.accepted_ids],
-          ignored_ids: [...(permissionResult.ignored_ids ?? []), ...(normalResult.ignored_ids ?? [])],
-          ignored: [...(permissionResult.ignored ?? []), ...(normalResult.ignored ?? [])],
-          rejected_ids: [...(permissionResult.rejected_ids ?? []), ...(normalResult.rejected_ids ?? [])],
-          rejected: [...(permissionResult.rejected ?? []), ...(normalResult.rejected ?? [])],
+          accepted_ids: [...permissionResult.accepted_ids, ...normalResult.accepted_ids, ...eventResult.accepted_ids],
+          ignored_ids: [...(permissionResult.ignored_ids ?? []), ...(normalResult.ignored_ids ?? []), ...(eventResult.ignored_ids ?? [])],
+          ignored: [...(permissionResult.ignored ?? []), ...(normalResult.ignored ?? []), ...(eventResult.ignored ?? [])],
+          rejected_ids: [...(permissionResult.rejected_ids ?? []), ...(normalResult.rejected_ids ?? []), ...(eventResult.rejected_ids ?? [])],
+          rejected: [...(permissionResult.rejected ?? []), ...(normalResult.rejected ?? []), ...(eventResult.rejected ?? [])],
         };
       },
     });
@@ -2404,9 +3453,18 @@ export default function App() {
             method: 'PUT',
             body: operation.payload,
           });
-        } else {
+        } else if (operation.kind === 'participant-schedule') {
           await request(
             `/school/participants/${encodeURIComponent(operation.participant_id)}/schedule`,
+            currentSession.token,
+            { method: 'PUT', body: { overrides: operation.overrides } },
+          );
+        } else {
+          const schedulePath = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operation.user_id)
+            ? `/school/employees/${encodeURIComponent(operation.user_id)}/schedule`
+            : `/school/users/${encodeURIComponent(operation.user_id)}/schedule`;
+          await request(
+            schedulePath,
             currentSession.token,
             { method: 'PUT', body: { overrides: operation.overrides } },
           );
@@ -2424,7 +3482,7 @@ export default function App() {
           await transaction.done;
           setSettings(operation.payload);
           setOperationalForm(operation.payload);
-        } else {
+        } else if (operation.kind === 'participant-schedule') {
           const cachedSettings = await db.get('settings', 'operational') ?? settings;
           const nextSettings = {
             ...cachedSettings,
@@ -2446,10 +3504,37 @@ export default function App() {
           await transaction.done;
           setSettings(nextSettings);
           setOperationalForm(nextSettings);
+        } else {
+          const cachedSettings = await db.get('settings', 'operational') ?? settings;
+          const nextSettings = {
+            ...cachedSettings,
+            staff_overrides: [
+              ...cachedSettings.staff_overrides.filter(
+                (item) => String(item.user_id) !== operation.user_id,
+              ),
+              ...operation.overrides.map((item) => ({
+                ...item,
+                user_id: operation.user_id,
+              })),
+            ],
+          };
+          const transaction = db.transaction(['settings', 'pendingSettings'], 'readwrite');
+          await Promise.all([
+            transaction.objectStore('settings').put(nextSettings, 'operational'),
+            transaction.objectStore('pendingSettings').delete(operation.id),
+          ]);
+          await transaction.done;
+          setSettings(nextSettings);
+          setOperationalForm(nextSettings);
         }
         synced += 1;
       }
       if (synced) {
+        appendActivityLog(String(currentSession.school.id), {
+          actor: String(currentSession.user.display_name ?? currentSession.user.username ?? 'Pengguna'),
+          action: 'Sinkronisasi antrean pending',
+          target: `${synced} pengaturan`,
+        });
         setOfflineMode(false);
         setMessage('Pengaturan lokal berhasil disinkronkan ke server.');
       }
@@ -2459,6 +3544,69 @@ export default function App() {
       await syncTask;
     } finally {
       if (settingsSyncPromiseRef.current === syncTask) settingsSyncPromiseRef.current = null;
+    }
+  }
+
+  async function syncPendingAccountChanges() {
+    if (!session || !connected) return;
+    if (accountChangesSyncPromiseRef.current) return accountChangesSyncPromiseRef.current;
+    const currentSession = session;
+    const syncTask = (async () => {
+      const db = await database(currentSession.school.id);
+      const queuedChanges = (await db.getAll('pendingAccountChanges'))
+        .filter((change) => change.school_id === String(currentSession.school.id))
+        .sort((left, right) => left.created_at.localeCompare(right.created_at));
+      let synced = 0;
+      for (const change of queuedChanges) {
+        if (!connected) break;
+        const cachedUsers = await db.get('accountUsers', 'users') ?? [];
+        const cachedUser = cachedUsers.find((user) => String(user.id) === change.user_id);
+        if (!cachedUser) throw new Error(`Pengguna ${change.user_id} tidak tersedia di cache untuk sinkronisasi.`);
+        let updatedUser: Record<string, unknown>;
+        if (change.kind === 'update') {
+          if (!change.payload) throw new Error(`Perubahan pengguna ${change.user_id} tidak memiliki data.`);
+          const result = await request<{ user?: Record<string, unknown> }>(
+            `/school/users/${encodeURIComponent(change.user_id)}`,
+            currentSession.token,
+            { method: 'PATCH', body: change.payload },
+          );
+          if (!result.user) throw new Error('Backend tidak mengembalikan data pengguna hasil sinkronisasi.');
+          updatedUser = result.user;
+        } else {
+          await request(
+            `/school/users/${encodeURIComponent(change.user_id)}`,
+            currentSession.token,
+            { method: 'DELETE' },
+          );
+          updatedUser = { ...cachedUser, is_active: 0 };
+        }
+        const nextCachedUsers = cachedUsers.map((user) =>
+          String(user.id) === change.user_id ? updatedUser : user);
+        const transaction = db.transaction(['accountUsers', 'pendingAccountChanges'], 'readwrite');
+        await Promise.all([
+          transaction.objectStore('accountUsers').put(nextCachedUsers, 'users'),
+          transaction.objectStore('pendingAccountChanges').delete(change.id),
+        ]);
+        await transaction.done;
+        setUsers((current) => current.map((user) =>
+          String(user.id) === change.user_id ? updatedUser : user));
+        if (change.kind === 'update' && change.payload) {
+          updateCachedCurrentUser(change.user_id, change.payload);
+        }
+        synced += 1;
+      }
+      if (synced) {
+        const remainingChanges = (await db.getAll('pendingAccountChanges'))
+          .filter((change) => change.school_id === String(currentSession.school.id));
+        setPendingAccountUserIds(new Set(remainingChanges.map((change) => change.user_id)));
+        setMessage(`${synced} perubahan pengguna berhasil disinkronkan.`);
+      }
+    })();
+    accountChangesSyncPromiseRef.current = syncTask;
+    try {
+      await syncTask;
+    } finally {
+      if (accountChangesSyncPromiseRef.current === syncTask) accountChangesSyncPromiseRef.current = null;
     }
   }
 
@@ -2494,8 +3642,10 @@ export default function App() {
     const previous = lastScanAtRef.current.get(value) ?? 0;
     if (now - previous < 3000) return false;
     lastScanAtRef.current.set(value, now);
+    const speechGeneration = interruptAttendanceSpeech();
     const scanTimestamp = new Date(now).toISOString();
     let participant: Participant | undefined;
+    let employee: ScannableEmployee | undefined;
     let lockedParticipantId: string | null = null;
     try {
       const db = await database(session.school.id);
@@ -2522,20 +3672,135 @@ export default function App() {
         }
       }
       if (!participant) {
+        employee = findEmployeeByScanCode(scannableEmployees, value);
+      }
+      if (!participant && !employee) {
+        const cachedEmployees = await db.getAll('employees');
+        employee = findEmployeeByScanCode(cachedEmployees, value);
+        if (cachedEmployees.length) setScannableEmployees(cachedEmployees);
+      }
+      if (!participant && !employee && online && !offlineMode &&
+          (can('scanner.use') || can('school.users.view'))) {
+        try {
+          const result = await request<unknown>('/school/scanner-employees', session.token);
+          const refreshedEmployees = unwrapArray<ScannableEmployee>(result, 'employees')
+            .map((item) => ({ ...item, id: String(item.id) }));
+          setScannableEmployees(refreshedEmployees);
+          const transaction = db.transaction('employees', 'readwrite');
+          await transaction.store.clear();
+          for (const item of refreshedEmployees) await transaction.store.put(item);
+          await transaction.done;
+          employee = findEmployeeByScanCode(refreshedEmployees, value);
+        } catch (reason) {
+          if (!isNetworkUnavailableError(reason)) throw reason;
+          setOfflineMode(true);
+        }
+      }
+      if (!participant && !employee) {
         throw new Error('QR/barcode tidak ditemukan di master peserta lokal. Hubungkan internet dan sinkronkan master peserta terlebih dahulu.');
       }
-      const matchedParticipant = participant;
+      const matchedParticipant: Participant = participant ?? {
+        id: String(employee?.id),
+        participant_code: employee?.qr_code ?? '',
+        full_name: employee?.full_name ?? '',
+        classroom_id: String(employee?.classroom_id ?? ''),
+        classroom_name: '',
+        qr_code: employee?.qr_code ?? '',
+        is_active: employee?.is_active,
+      };
+      const personType = employee ? 'employee' : undefined;
       const participantKey = String(matchedParticipant.id);
-      if (scanInFlightParticipantRef.current.has(participantKey)) {
-        throw new Error('Scan peserta ini sedang diproses.');
+      const attendanceIdentityKey = `${personType ?? 'participant'}:${participantKey}`;
+      if (scanInFlightParticipantRef.current.has(attendanceIdentityKey)) {
+        throw new Error(`Scan ${employee ? 'pegawai' : 'peserta'} ini sedang diproses.`);
       }
-      scanInFlightParticipantRef.current.add(participantKey);
-      lockedParticipantId = participantKey;
+      scanInFlightParticipantRef.current.add(attendanceIdentityKey);
+      lockedParticipantId = attendanceIdentityKey;
       const allScans = await db.getAll('queue');
+      if (scannerAttendanceMode === 'event') {
+        if (employee) throw new Error('Absensi event khusus saat ini hanya tersedia untuk siswa.');
+        const eventDate = schoolDateAt(new Date(scanTimestamp), scanSettings.timezone || 'Asia/Jakarta');
+        const event = customAttendanceEvents.find((item) => item.id === attendanceEventId);
+        const weekday = (new Date(`${eventDate}T00:00:00Z`).getUTCDay() + 6) % 7;
+        if (!event || !event.active ||
+            event.startDate > eventDate ||
+            event.endDate < eventDate ||
+            !event.weekdays.includes(weekday)) {
+          throw new Error('Event yang dipilih tidak aktif pada jadwal hari ini. Pilih event lain atau periksa Custom Jadwal.');
+        }
+        if (event.target === 'classes' &&
+            !event.classTargets.some((target) => String(target.id) === String(matchedParticipant.classroom_id))) {
+          throw new Error(`Peserta tidak termasuk kelas sasaran event ${event.name}.`);
+        }
+        if (event.target === 'extracurricular') {
+          const eligibleExtracurricular = extracurriculars.some((item) =>
+            event.extracurricularTargets.some((target) => String(target.id) === String(item.id)) &&
+            item.member_ids?.some((id) => String(id) === participantKey),
+          );
+          if (!eligibleExtracurricular) {
+            throw new Error(`Peserta tidak terdaftar pada ekstrakurikuler sasaran event ${event.name}.`);
+          }
+        }
+        if (allScans.some((record) =>
+          record.jenis_absen === 'custom_event' &&
+          record.custom_event_id === event.id &&
+          String(record.id_peserta) === participantKey &&
+          record.attendance_date === eventDate)) {
+          throw new Error(`Absensi ${matchedParticipant.full_name} untuk event ${event.name} sudah tercatat hari ini.`);
+        }
+        const scan: QueuedScan = {
+          id_unik: crypto.randomUUID(),
+          sekolah_id: String(session.school.id),
+          id_peserta: participantKey,
+          id_perangkat: null,
+          jenis_absen: 'custom_event',
+          custom_event_id: event.id,
+          custom_event_name: event.name,
+          scan_method: scanMethod,
+          attendance_date: eventDate,
+          client_timestamp: scanTimestamp,
+          status_kehadiran: 'hadir',
+          menit_terlambat: 0,
+          status_sync: 'pending',
+        };
+        await syncManager().enqueue(scan);
+        await refreshPendingCount();
+        const successMessage = `${matchedParticipant.full_name} hadir di event ${event.name}.`;
+        showScanFeedback(successMessage, true);
+        announceAttendance(successMessage, true, speechGeneration);
+        if (online) {
+          try {
+            const syncResult = await syncPending();
+            if (syncResult.ignored_ids.includes(scan.id_unik)) {
+              showScanFeedback(
+                `Absensi ${matchedParticipant.full_name} untuk event ${event.name} sudah tercatat.`,
+                false,
+              );
+              return false;
+            }
+            if (syncResult.rejected_ids.includes(scan.id_unik)) {
+              const reason = syncResult.rejected_details.find(
+                (item: { id_unik: string; reason: string }) => item.id_unik === scan.id_unik,
+              )?.reason;
+              showScanFeedback(
+                reason === 'event_already_recorded'
+                  ? `Absensi ${matchedParticipant.full_name} untuk event ${event.name} sudah tercatat.`
+                  : 'Server menolak absensi event. Coba sinkronkan kembali setelah memeriksa koneksi.',
+                false,
+              );
+              return false;
+            }
+          } catch (reason) {
+            if (isNetworkUnavailableError(reason)) setOfflineMode(true);
+            else throw reason;
+          }
+        }
+        return true;
+      }
       let initialCalculation = calculateAttendance({
         eventType: 'check_in',
         clientTimestamp: scanTimestamp,
-        participantId: matchedParticipant.id,
+        ...(employee ? { employeeId: employee.id } : { participantId: matchedParticipant.id }),
         settings: scanSettings,
       }) as ScanResult;
       if (initialCalculation.reason === 'non_working_day' && online && !offlineMode) {
@@ -2548,7 +3813,7 @@ export default function App() {
           initialCalculation = calculateAttendance({
             eventType: 'check_in',
             clientTimestamp: scanTimestamp,
-            participantId: matchedParticipant.id,
+            ...(employee ? { employeeId: employee.id } : { participantId: matchedParticipant.id }),
             settings: scanSettings,
           }) as ScanResult;
         } catch (reason) {
@@ -2558,9 +3823,11 @@ export default function App() {
       }
       const dailyState = await db.get(
         'attendanceState',
-        dailyAttendanceKey(matchedParticipant.id, initialCalculation.date),
+        dailyAttendanceKey(matchedParticipant.id, initialCalculation.date, personType),
       );
       const participantScans = allScans.filter((record) =>
+        record.jenis_absen !== 'custom_event' &&
+        (record.person_type ?? 'participant') === (personType ?? 'participant') &&
         String(record.id_peserta) === participantKey &&
         record.attendance_date === initialCalculation.date,
       );
@@ -2585,6 +3852,7 @@ export default function App() {
           participantScans,
           matchedParticipant.id,
           initialCalculation.date,
+          personType ?? 'participant',
         );
         if (!hasOpenPermissionOut) {
           throw new Error('Masuk Kembali ditolak. Pindai Izin Keluar terlebih dahulu.');
@@ -2609,7 +3877,7 @@ export default function App() {
         : calculateAttendance({
           eventType,
           clientTimestamp: scanTimestamp,
-          participantId: matchedParticipant.id,
+          ...(employee ? { employeeId: employee.id } : { participantId: matchedParticipant.id }),
           settings: scanSettings,
         }) as ScanResult;
       if (calculation.reason) {
@@ -2629,13 +3897,14 @@ export default function App() {
         client_timestamp: scanTimestamp,
         calculation,
       }) as QueuedScan;
+      if (employee) scan.person_type = 'employee';
       scan.participant_name = matchedParticipant.full_name;
       scan.local_previous_state = stateBeforeScan;
       await syncManager().enqueue(scan);
       const stateTransaction = db.transaction('attendanceState', 'readwrite');
       const attendanceStateStore = stateTransaction.objectStore('attendanceState');
       const latestState = await attendanceStateStore.get(
-        dailyAttendanceKey(matchedParticipant.id, scan.attendance_date),
+        dailyAttendanceKey(matchedParticipant.id, scan.attendance_date, scan.person_type),
       );
       await attendanceStateStore.put(mergeDailyAttendanceState(latestState, scan));
       await stateTransaction.done;
@@ -2654,6 +3923,7 @@ export default function App() {
         reason: '',
       });
       showScanFeedback(successMessage, true);
+      announceAttendance(successMessage, true, speechGeneration);
       await refreshPendingCount();
       if (online) {
         try {
@@ -2673,7 +3943,7 @@ export default function App() {
               reason,
             });
             showScanFeedback(failureMessage, false);
-            void announceAttendance(failureMessage, false);
+            announceAttendance(failureMessage, false, speechGeneration);
             return false;
           }
           if (syncResult.ignored_ids.includes(scan.id_unik)) {
@@ -2683,12 +3953,14 @@ export default function App() {
             if (attendanceSessionMode === 'auto' &&
                 eventType === 'check_out' &&
                 ignoredDetail?.reason === 'missing_check_in') {
-              const key = dailyAttendanceKey(matchedParticipant.id, initialCalculation.date);
+              const key = dailyAttendanceKey(matchedParticipant.id, initialCalculation.date, personType);
               const resetTransaction = db.transaction(['queue', 'attendanceState'], 'readwrite');
               const queueStore = resetTransaction.objectStore('queue');
               const localScans = await queueStore.getAll();
               for (const localScan of localScans) {
                 if (localScan.status_sync === 'synced' &&
+                    localScan.jenis_absen !== 'custom_event' &&
+                    (localScan.person_type ?? 'participant') === (personType ?? 'participant') &&
                     String(localScan.id_peserta) === participantKey &&
                     localScan.attendance_date === initialCalculation.date) {
                   await queueStore.delete(localScan.id_unik);
@@ -2729,7 +4001,7 @@ export default function App() {
                 reason: '',
               });
               showScanFeedback(correctedMessage, true);
-              void announceAttendance(correctedMessage, true);
+              announceAttendance(correctedMessage, true, speechGeneration, false);
               return true;
             }
             const reason = ignoredDetail?.reason === 'cooldown'
@@ -2744,12 +4016,19 @@ export default function App() {
               reason,
             });
             showScanFeedback(failureMessage, false);
-            void announceAttendance(failureMessage, false);
+            announceAttendance(failureMessage, false, speechGeneration);
             return false;
           }
         } catch (reason) {
           if (reason instanceof ApiError && reason.code === 'SUBSCRIPTION_EXPIRED') {
             markSubscriptionExpired();
+            const failureMessage = attendanceMessage(scanSettings.scan_failure_message, {
+              name: matchedParticipant.full_name,
+              status: '',
+              reason: 'Masa aktif sekolah telah berakhir.',
+            });
+            showScanFeedback(failureMessage, false);
+            announceAttendance(failureMessage, false, speechGeneration);
             try {
               await removeQueuedScan(scan.id_unik);
             } catch (cleanupError) {
@@ -2761,7 +4040,6 @@ export default function App() {
           console.warn('Scan tetap tersimpan lokal; sinkronisasi akan dicoba ulang.', reason);
         }
       }
-      void announceAttendance(successMessage, true);
       setAttendanceSessionMode('auto');
       return true;
     } catch (reason) {
@@ -2772,7 +4050,7 @@ export default function App() {
         reason: message,
       });
       showScanFeedback(failureMessage, false);
-      void announceAttendance(failureMessage, false);
+      announceAttendance(failureMessage, false, speechGeneration);
       return false;
     } finally {
       if (lockedParticipantId) scanInFlightParticipantRef.current.delete(lockedParticipantId);
@@ -2957,14 +4235,8 @@ export default function App() {
     reportAbortRef.current?.abort();
     const controller = new AbortController();
     reportAbortRef.current = controller;
-    let from = reportDate;
-    let to = reportDate;
-    if (reportPeriod === 'monthly') {
-      const [year, month] = reportMonth.split('-').map(Number);
-      from = `${reportMonth}-01`;
-      const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-      to = `${reportMonth}-${String(lastDay).padStart(2, '0')}`;
-    }
+    const from = reportRangeFrom;
+    const to = reportRangeTo;
     const query = new URLSearchParams({ from, to });
     if (reportClassroom) query.set('classroom_id', reportClassroom);
     setBusy(showLoading);
@@ -2993,6 +4265,25 @@ export default function App() {
         }
         setError('');
       }
+      if (reportView !== 'permissions' && reportAbortRef.current === controller) {
+        const employeeQuery = new URLSearchParams({ from, to, person_type: 'employee' });
+        const employeeResult = await request<unknown>(
+          `/school/attendance/report?${employeeQuery}`,
+          session.token,
+          { signal: controller.signal },
+        );
+        if (reportAbortRef.current === controller) {
+          setEmployeeReportRows(unwrapArray<ReportRow>(employeeResult, 'attendance'));
+        }
+        const permissionResult = await request<unknown>(
+          `/school/attendance/permissions/report?${query}`,
+          session.token,
+          { signal: controller.signal },
+        );
+        if (reportAbortRef.current === controller) {
+          setPermissionReportRows(unwrapArray<PermissionReportRow>(permissionResult, 'permissions'));
+        }
+      }
     } catch (reason) {
       if (!controller.signal.aborted && reportAbortRef.current === controller) {
         setMessage(reason instanceof Error ? reason.message : 'Rekap tidak dapat dimuat.', true);
@@ -3003,15 +4294,41 @@ export default function App() {
         setBusy(false);
       }
     }
-  }, [reportClassroom, reportDate, reportMonth, reportPeriod, reportView, session?.token]);
+  }, [reportClassroom, reportRangeFrom, reportRangeTo, reportView, session?.token]);
+
+  useEffect(() => {
+    if (!session || page !== 'dashboard' ||
+        !hasPermission(session.user.permissions, 'attendance.view')) return;
+    let active = true;
+    const query = new URLSearchParams({ from: initialDate, to: initialDate });
+    Promise.all([
+      request<unknown>(`/school/attendance/report?${query}`, session.token).catch(() => null),
+      request<unknown>(`/school/attendance/permissions/report?${query}`, session.token).catch(() => null),
+    ]).then(([attendanceResult, permissionResult]) => {
+      if (!active) return;
+      if (attendanceResult) setReportRows(unwrapArray<ReportRow>(attendanceResult, 'attendance'));
+      if (permissionResult) setPermissionReportRows(unwrapArray<PermissionReportRow>(permissionResult, 'permissions'));
+    });
+    const timer = window.setInterval(() => {
+      void Promise.all([
+        request<unknown>(`/school/attendance/report?${query}`, session.token).catch(() => null),
+        request<unknown>(`/school/attendance/permissions/report?${query}`, session.token).catch(() => null),
+      ]).then(([attendanceResult, permissionResult]) => {
+        if (!active) return;
+        if (attendanceResult) setReportRows(unwrapArray<ReportRow>(attendanceResult, 'attendance'));
+        if (permissionResult) setPermissionReportRows(unwrapArray<PermissionReportRow>(permissionResult, 'permissions'));
+      });
+    }, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [page, session?.token, session?.user.permissions]);
 
   useEffect(() => {
     setSelectedReportEntries(new Set());
     setSelectedPermissionEntries(new Set());
-  }, [reportClassroom, reportDate, reportMonth, reportPeriod, reportView]);
+  }, [reportClassroom, reportDate, reportMonth, reportPeriod, reportRangeFrom, reportRangeTo, reportView]);
 
   useEffect(() => {
-    if (!session || (page !== 'dashboard' && page !== 'reports') ||
+    if (!session || page !== 'reports' ||
         !hasPermission(session.user.permissions, 'attendance.view')) return;
     void loadReport();
     const timer = window.setInterval(() => void loadReport(undefined, false), 30000);
@@ -3023,24 +4340,130 @@ export default function App() {
     };
   }, [loadReport, page, session?.user.permissions]);
 
-  async function deleteReportEntries(entries: Array<Pick<ReportRow, 'participant_id' | 'attendance_date'>>) {
-    if (!session || !entries.length) return;
+  async function deleteReportEntries(
+    entries: Array<Pick<ReportRow, 'participant_id' | 'attendance_date'> & { person_type?: 'participant' | 'employee' }>,
+    note?: string,
+  ): Promise<boolean> {
+    if (!session || !entries.length) return false;
+    const targetType = entries.some((entry) => entry.person_type === 'employee') ? 'pegawai' : 'peserta didik';
+    const action = entries.length === 1 ? 'Hapus absensi' : 'Kosongkan absensi';
     if (!await requestConfirmation({
-      title: 'Hapus riwayat rekap',
-      message: `Hapus ${entries.length} riwayat absensi dari rekap portal sekolah? Penghapusan ini tidak dapat dibatalkan. Salinan yang sudah dikirim ke Google Sheets tidak ikut dihapus.`,
-      confirmLabel: 'Hapus riwayat',
-    })) return;
+      title: action,
+      message: `${action} ${entries.length} catatan absensi ${targetType} pada periode aktif? Tindakan ini tidak dapat dibatalkan.`,
+      confirmLabel: entries.length === 1 ? 'Hapus' : 'Kosongkan',
+    })) return false;
     setBusy(true);
     try {
       const result = await request<{ deleted_count: number }>('/school/attendance/report', session.token, {
         method: 'DELETE',
         body: { entries },
       });
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: 'Kosongkan absensi',
+        target: `${result.deleted_count} catatan absensi`,
+        note: note || 'Kosongkan massal/satuan absensi',
+      });
       setSelectedReportEntries(new Set());
       setMessage(`${result.deleted_count} catatan absensi berhasil dihapus dari rekap.`);
       await loadReport(undefined, false);
+      return true;
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Riwayat rekap gagal dihapus.', true);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+
+  }
+
+  async function updateReportAttendance(payload: AttendanceUpdatePayload) {
+    if (!session) return;
+    setBusy(true);
+    try {
+      await request('/school/attendance/report', session.token, {
+        method: 'PUT',
+        body: {
+          participant_id: payload.participantId,
+          attendance_date: payload.attendanceDate,
+          check_in_at: payload.checkInAt,
+          check_out_at: payload.checkOutAt,
+          attendance_status: payload.attendanceStatus ?? 'default',
+          person_type: payload.personType ?? 'participant',
+          note: payload.note,
+        },
+      });
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: 'Ubah absensi',
+        target: `${payload.personType === 'employee' ? 'Pegawai' : 'Peserta'} ${payload.participantId} · ${payload.attendanceDate}`,
+        note: [payload.attendanceStatus && payload.attendanceStatus !== 'default'
+          ? `Status: ${payload.attendanceStatus === 'sakit' ? 'Sakit' : 'Izin'}`
+          : 'Status: Default',
+          payload.note,
+        ].filter(Boolean).join(' · '),
+      });
+      await loadReport(undefined, false);
+      setMessage('Jam absensi berhasil diperbarui.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Jam absensi gagal diperbarui.', true);
+      throw reason;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateReportAttendanceBulk(
+    payloads: AttendanceUpdatePayload[],
+    undo = false,
+  ): Promise<BulkAttendanceUpdateResult> {
+    if (!session || !payloads.length) return { succeeded: [], skipped: [], failures: [] };
+    setBusy(true);
+    const succeeded: AttendanceUpdatePayload[] = [];
+    const skipped: AttendanceUpdatePayload[] = [];
+    const failures: string[] = [];
+    try {
+      for (let offset = 0; offset < payloads.length; offset += 5) {
+        const batch = payloads.slice(offset, offset + 5);
+        const results = await Promise.allSettled(batch.map((payload) =>
+          request<{ skipped?: boolean }>('/school/attendance/report', session.token, {
+            method: 'PUT',
+            body: {
+              participant_id: payload.participantId,
+              attendance_date: payload.attendanceDate,
+              check_in_at: payload.checkInAt,
+              check_out_at: payload.checkOutAt,
+              attendance_status: payload.attendanceStatus ?? 'default',
+              person_type: payload.personType ?? 'participant',
+              note: payload.note,
+              skip_if_exists: !undo && payload.skipIfExists === true,
+            },
+          })));
+        results.forEach((result, index) => {
+          if (result.status === 'fulfilled') {
+            if (result.value?.skipped) skipped.push(batch[index]);
+            else succeeded.push(batch[index]);
+          }
+          else failures.push(result.reason instanceof Error
+            ? `${batch[index].participantId} (${batch[index].attendanceDate}): ${result.reason.message}`
+            : `${batch[index].participantId} (${batch[index].attendanceDate}): gagal disimpan`);
+        });
+      }
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: undo ? 'Batalkan ubah status massal' : 'Ubah status massal',
+        target: `${succeeded.length} tersimpan, ${skipped.length} dilewati, ${failures.length} gagal`,
+        note: `${payloads[0].personType === 'employee' ? 'Pegawai' : 'Peserta didik'} · ${undo ? 'Pulihkan status sebelumnya' : payloads[0].attendanceStatus === 'sakit' ? 'Sakit' : 'Izin'} · ${payloads[0].attendanceDate}${payloads.length > 1 ? ` hingga ${payloads[payloads.length - 1].attendanceDate}` : ''}`,
+      });
+      await loadReport(undefined, false);
+      setMessage(failures.length
+        ? `${succeeded.length} perubahan ${undo ? 'dipulihkan' : 'tersimpan'}; ${skipped.length} dilewati; ${failures.length} gagal. Periksa rincian pada dialog.`
+        : skipped.length
+          ? `${succeeded.length} status berhasil diperbarui; ${skipped.length} catatan yang baru terisi dilewati.`
+        : undo
+          ? `${succeeded.length} perubahan status berhasil dibatalkan.`
+          : `${succeeded.length} status berhasil diperbarui.`);
+      return { succeeded, skipped, failures };
     } finally {
       setBusy(false);
     }
@@ -3124,17 +4547,51 @@ export default function App() {
   async function saveParticipant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session) return;
+    const nisn = numericDigits(participantForm.nisn);
+    const qrCode = participantForm.qr_code.trim();
+    const duplicateNisn = participants.find((participant) =>
+      String(participant.id) !== editingParticipantId &&
+      numericDigits(participant.nisn ?? '') === nisn &&
+      Boolean(nisn));
+    if (duplicateNisn) {
+      setMessage(`NISN ${nisn} sudah digunakan oleh ${duplicateNisn.full_name}.`, true);
+      return;
+    }
+    const duplicateQr = participants.find((participant) =>
+      String(participant.id) !== editingParticipantId &&
+      String(participant.qr_code ?? '').trim() === qrCode &&
+      Boolean(qrCode));
+    if (duplicateQr) {
+      setMessage(`QR/Barcode ${qrCode} sudah digunakan oleh ${duplicateQr.full_name}.`, true);
+      return;
+    }
     setBusy(true);
     try {
       const isEditing = Boolean(editingParticipantId);
       await request(
         isEditing ? `/school/participants/${editingParticipantId}` : '/school/participants',
         session.token,
-        { method: isEditing ? 'PUT' : 'POST', body: participantForm },
+        {
+          method: isEditing ? 'PUT' : 'POST',
+          body: {
+            full_name: participantForm.full_name.trim(),
+            classroom_id: participantForm.classroom_id,
+            qr_code: participantForm.qr_code,
+            participant_code: numericDigits(participantForm.nisn),
+            participant_phone: numericDigits(participantForm.participant_phone),
+          },
+        },
       );
-      setParticipantForm({ full_name: '', classroom_id: '', qr_code: '', participant_phone: '' });
+      setParticipantForm({ full_name: '', nisn: '', gender: '', classroom_id: '', qr_code: '', participant_phone: '' });
+      setQrWasEdited(false);
       setEditingParticipantId('');
+      setParticipantModalOpen(false);
       await loadSchoolData(session);
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: isEditing ? 'Edit siswa' : 'Tambah siswa',
+        target: participantForm.full_name.trim(),
+      });
       setMessage(isEditing ? 'Data peserta berhasil diperbarui.' : 'Peserta berhasil ditambahkan.');
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Data peserta gagal disimpan.', true);
@@ -3147,11 +4604,28 @@ export default function App() {
     setEditingParticipantId(participant.id);
     setParticipantForm({
       full_name: participant.full_name,
+      nisn: numericDigits(participant.nisn ?? ''),
+      gender: participant.gender ?? '',
       classroom_id: participant.classroom_id,
       qr_code: participant.qr_code,
-      participant_phone: participant.participant_phone ?? '',
+      participant_phone: numericDigits(participant.participant_phone ?? ''),
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setQrWasEdited(true);
+    setParticipantModalOpen(true);
+  }
+
+  function openParticipantModal() {
+    setEditingParticipantId('');
+    setParticipantForm({ full_name: '', nisn: '', gender: '', classroom_id: '', qr_code: '', participant_phone: '' });
+    setQrWasEdited(false);
+    setParticipantModalOpen(true);
+  }
+
+  function closeParticipantModal() {
+    setParticipantModalOpen(false);
+    setEditingParticipantId('');
+    setParticipantForm({ full_name: '', nisn: '', gender: '', classroom_id: '', qr_code: '', participant_phone: '' });
+    setQrWasEdited(false);
   }
 
   async function saveClassroom(event: FormEvent<HTMLFormElement>) {
@@ -3160,18 +4634,30 @@ export default function App() {
     setBusy(true);
     try {
       const isEdit = Boolean(classroomForm.id);
+      let savedId = classroomForm.id;
       if (classroomForm.id) {
         await request(`/school/classrooms/${classroomForm.id}`, session.token, {
           method: 'PUT',
           body: { name: classroomForm.name.trim() },
         });
       } else {
-        await request('/school/classrooms', session.token, {
+        const result = await request<{ classroom?: Classroom } | Classroom>('/school/classrooms', session.token, {
           method: 'POST',
           body: { name: classroomForm.name.trim() },
         });
+        const resultRecord = result as { classroom?: Classroom };
+        savedId = String(resultRecord.classroom?.id ?? (result as Classroom).id ?? globalThis.crypto?.randomUUID?.() ?? `classroom-${Date.now()}`);
       }
-      setClassroomForm({ id: '', name: '' });
+      const metadata = readClassroomMetadata(String(session.school.id));
+      metadata[savedId] = {
+        grade_level: classroomForm.grade_level,
+        type: classroomForm.type,
+        teacher_name: classroomForm.teacher_name,
+        is_active: classroomForm.is_active,
+      };
+      localStorage.setItem(classroomMetadataStorageKey(String(session.school.id)), JSON.stringify(metadata));
+      setClassroomForm({ id: '', name: '', grade_level: '', type: '', teacher_name: '', is_active: true });
+      setClassroomModalOpen(false);
       await loadSchoolData(session);
       setMessage(isEdit ? 'Nama kelas diperbarui.' : 'Kelas berhasil ditambahkan.');
     } catch (reason) {
@@ -3181,7 +4667,36 @@ export default function App() {
     }
   }
 
+  function openNewClassroom() {
+    setClassroomForm({ id: '', name: '', grade_level: '', type: '', teacher_name: '', is_active: true });
+    setClassroomModalOpen(true);
+  }
+
+  function openEditClassroom(classroom: Classroom) {
+    const metadata = readClassroomMetadata(session ? String(session.school.id) : '');
+    const extra = metadata[String(classroom.id)];
+    setClassroomForm({
+      id: classroom.id,
+      name: classroom.name,
+      grade_level: extra?.grade_level ?? classroom.grade_level ?? '',
+      type: extra?.type ?? classroom.type ?? '',
+      teacher_name: extra?.teacher_name ?? classroom.teacher_name ?? '',
+      is_active: extra?.is_active !== undefined ? Boolean(Number(extra.is_active)) : classroom.is_active !== false,
+    });
+    setClassroomModalOpen(true);
+  }
+
+  function closeClassroomModal() {
+    setClassroomModalOpen(false);
+    setClassroomForm({ id: '', name: '', grade_level: '', type: '', teacher_name: '', is_active: true });
+  }
+
   async function deleteClassroom(classroom: Classroom) {
+    const linkedStudents = participants.filter((participant) => participant.classroom_id === classroom.id);
+    if (linkedStudents.length) {
+      setMessage(`Kelas ${classroom.name} masih dipakai oleh ${linkedStudents.length} siswa. Pindahkan siswa sebelum menghapus.`, true);
+      return;
+    }
     if (!session || !await requestConfirmation({
       title: 'Hapus kelas',
       message: `Hapus kelas ${classroom.name}?`,
@@ -3190,7 +4705,15 @@ export default function App() {
     setBusy(true);
     try {
       await request(`/school/classrooms/${classroom.id}`, session.token, { method: 'DELETE' });
+      const metadata = readClassroomMetadata(String(session.school.id));
+      delete metadata[String(classroom.id)];
+      localStorage.setItem(classroomMetadataStorageKey(String(session.school.id)), JSON.stringify(metadata));
       await loadSchoolData(session);
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: 'Hapus data master',
+        target: `Kelas · ${classroom.name}`,
+      });
       setMessage('Kelas berhasil dihapus.');
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Kelas gagal dihapus.', true);
@@ -3199,16 +4722,138 @@ export default function App() {
     }
   }
 
+  function saveExtracurricular(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || !extracurricularForm.category || !extracurricularForm.name.trim() ||
+      !extracurricularForm.description.trim() || !extracurricularForm.day ||
+      !extracurricularForm.start_time || !extracurricularForm.end_time ||
+      !extracurricularForm.quota || !extracurricularForm.instructor_name.trim()) {
+      setMessage('Lengkapi seluruh kolom bertanda wajib.', true);
+      return;
+    }
+    const quota = Number(extracurricularForm.quota);
+    if (!Number.isInteger(quota) || quota < 1) {
+      setMessage('Kuota ekstrakurikuler harus berupa angka minimal 1.', true);
+      return;
+    }
+    if (extracurricularForm.member_ids.length > quota) {
+      setMessage(`Jumlah anggota (${extracurricularForm.member_ids.length}) melebihi kuota ${quota}.`, true);
+      return;
+    }
+    const conflicts = extracurriculars
+      .filter((item) => item.id !== extracurricularForm.id)
+      .filter((item) => item.day === extracurricularForm.day)
+      .filter((item) => extracurricularForm.member_ids.some((id) => item.member_ids?.includes(id)))
+      .filter((item) => Boolean(item.start_time && item.end_time) &&
+        extracurricularForm.start_time < (item.end_time ?? '') &&
+        extracurricularForm.end_time > (item.start_time ?? ''));
+    if (conflicts.length) {
+      const conflictNames = [...new Set(conflicts.flatMap((item) =>
+        extracurricularForm.member_ids
+          .filter((id) => item.member_ids?.includes(id))
+          .map((id) => participants.find((participant) => String(participant.id) === id)?.full_name)
+          .filter((name): name is string => Boolean(name)),
+      ))];
+      setMessage(`Jadwal bentrok dengan ${conflicts.map((item) => item.name).join(', ')} pada siswa: ${conflictNames.join(', ') || 'peserta terpilih'}.`, true);
+      return;
+    }
+    const nextItem: Extracurricular = {
+      id: extracurricularForm.id || globalThis.crypto?.randomUUID?.() || `extracurricular-${Date.now()}`,
+      category: extracurricularForm.category,
+      name: extracurricularForm.name.trim(),
+      description: extracurricularForm.description.trim(),
+      day: extracurricularForm.day,
+      start_time: extracurricularForm.start_time,
+      end_time: extracurricularForm.end_time,
+      quota: Number(extracurricularForm.quota),
+      instructor_type: extracurricularForm.instructor_type,
+      instructor_name: extracurricularForm.instructor_name.trim(),
+      member_ids: extracurricularForm.member_ids,
+    };
+    const nextItems = extracurricularForm.id
+      ? extracurriculars.map((item) => item.id === extracurricularForm.id ? nextItem : item)
+      : [...extracurriculars, nextItem];
+    localStorage.setItem(extracurricularStorageKey(String(session.school.id)), JSON.stringify(nextItems));
+    setExtracurriculars(nextItems);
+    setExtracurricularForm({
+      id: '', category: '', name: '', description: '',
+      day: '', start_time: '', end_time: '', quota: '',
+      instructor_type: 'internal', instructor_name: '', member_ids: [],
+    });
+    setExtracurricularMemberSearch('');
+    setExtracurricularModalOpen(false);
+    appendActivityLog(String(session.school.id), {
+      actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+      action: extracurricularForm.id ? 'Edit ekstrakurikuler' : 'Tambah ekstrakurikuler',
+      target: nextItem.name,
+      note: `${nextItem.member_ids?.length ?? 0}/${nextItem.quota} anggota · ${nextItem.day} ${nextItem.start_time}-${nextItem.end_time}`,
+    });
+    setMessage(extracurricularForm.id ? 'Ekstrakurikuler diperbarui.' : 'Ekstrakurikuler berhasil ditambahkan.');
+  }
+
+  function openNewExtracurricular() {
+    setExtracurricularForm({
+      id: '', category: '', name: '', description: '',
+      day: '', start_time: '', end_time: '', quota: '',
+      instructor_type: 'internal', instructor_name: '', member_ids: [],
+    });
+    setExtracurricularMemberSearch('');
+    setExtracurricularModalOpen(true);
+  }
+
+  function openEditExtracurricular(item: Extracurricular) {
+    setExtracurricularForm({
+      id: item.id,
+      category: item.category ?? '',
+      name: item.name,
+      description: item.description,
+      day: item.day ?? '',
+      start_time: item.start_time ?? '',
+      end_time: item.end_time ?? '',
+      quota: item.quota ? String(item.quota) : '',
+      instructor_type: item.instructor_type ?? 'internal',
+      instructor_name: item.instructor_name ?? '',
+      member_ids: item.member_ids ?? [],
+    });
+    setExtracurricularMemberSearch('');
+    setExtracurricularModalOpen(true);
+  }
+
+  function closeExtracurricularModals() {
+    setExtracurricularModalOpen(false);
+    setExtracurricularDetail(null);
+  }
+
+  async function deleteExtracurricular(item: Extracurricular) {
+    if (!session || !await requestConfirmation({
+      title: 'Hapus ekstrakurikuler',
+      message: `Hapus ekstrakurikuler ${item.name}? Saat ini terdaftar ${(item.member_ids ?? []).length} peserta didik.`,
+      confirmLabel: 'Hapus ekstrakurikuler',
+    })) return;
+    const nextItems = extracurriculars.filter((current) => current.id !== item.id);
+    localStorage.setItem(extracurricularStorageKey(String(session.school.id)), JSON.stringify(nextItems));
+    setExtracurriculars(nextItems);
+    appendActivityLog(String(session.school.id), {
+      actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+      action: 'Hapus ekstrakurikuler',
+      target: item.name,
+      note: `${(item.member_ids ?? []).length} anggota terdampak`,
+    });
+    setMessage('Ekstrakurikuler berhasil dihapus.');
+  }
+
   async function downloadParticipantTemplate() {
     try {
       const ExcelJS = await loadExcelJS();
       const workbook = new ExcelJS.Workbook();
-      const participantSheet = workbook.addWorksheet('Peserta');
+      const participantSheet = workbook.addWorksheet('Siswa');
       participantSheet.columns = [
-        { header: 'Nama Lengkap', key: 'full_name', width: 32 },
-        { header: 'Nama Kelas', key: 'classroom_id', width: 24 },
+        { header: 'Nama', key: 'full_name', width: 32 },
+        { header: 'NISN', key: 'nisn', width: 20 },
+        { header: 'Kelas', key: 'classroom_id', width: 24 },
+        { header: 'Jenis Kelamin', key: 'gender', width: 18 },
         { header: 'QR / Barcode', key: 'qr_code', width: 28 },
-        { header: 'No WA Peserta', key: 'participant_phone', width: 20 },
+        { header: 'No HP', key: 'participant_phone', width: 20 },
       ];
       participantSheet.views = [{ state: 'frozen', ySplit: 1 }];
       participantSheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -3217,6 +4862,14 @@ export default function App() {
         pattern: 'solid',
         fgColor: { argb: 'FF176F4C' },
       };
+      participantSheet.addRow({
+        full_name: 'Contoh Nama Siswa',
+        nisn: '0012345678',
+        classroom_id: classrooms[0]?.name ?? 'Kelas 7A',
+        gender: 'Laki-laki',
+        qr_code: 'CONTOH-NAMA-SISWA',
+        participant_phone: '081234567890',
+      });
 
       const classroomSheet = workbook.addWorksheet('Referensi Kelas');
       classroomSheet.columns = [
@@ -3244,6 +4897,283 @@ export default function App() {
     }
   }
 
+  async function downloadAttendanceExcel(options: AttendanceExportOptions) {
+      if (!session) return;
+      setBusy(true);
+      try {
+        const dates = exportDateList(options.from, options.to);
+        const selectedClassroomNames = options.classroomIds.length
+          ? new Set(classrooms
+            .filter((classroom) => options.classroomIds.includes(classroom.id))
+            .map((classroom) => classroom.name))
+          : null;
+        const query = options.search.trim().toLocaleLowerCase('id');
+        const targetRows = options.tab === 'participants'
+          ? participants
+            .filter(isActiveParticipant)
+            .filter((participant) =>
+              !selectedClassroomNames || selectedClassroomNames.has(participant.classroom_name ?? ''))
+            .filter((participant) => !query || participant.full_name.toLocaleLowerCase('id').includes(query))
+            .map((participant) => ({
+              id: String(participant.id),
+              name: formatDisplayName(participant.full_name),
+              group: participant.classroom_name ?? 'Tanpa kelas',
+            }))
+            .sort((left, right) =>
+              left.group.localeCompare(right.group, 'id') ||
+              left.name.localeCompare(right.name, 'id'))
+          : (options.employees ?? [])
+            .filter((employee) => employee.is_active !== false && employee.is_active !== 0 && employee.is_active !== '0')
+            .filter((employee) => !query || employee.display_name.toLocaleLowerCase('id').includes(query))
+            .map((employee) => ({
+              id: String(employee.id),
+              name: employee.display_name,
+              group: employee.position || 'Pegawai',
+            }))
+            .sort((left, right) => left.name.localeCompare(right.name, 'id'));
+        const selectedTargetIds = new Set(targetRows.map((target) => target.id));
+        const filteredRows = (options.tab === 'participants' ? reportRows : options.employeeRows ?? []).filter((row) =>
+          row.attendance_date >= options.from &&
+          row.attendance_date <= options.to &&
+          (options.tab === 'teachers' || !selectedClassroomNames || selectedClassroomNames.has(row.classroom_name)) &&
+          (options.tab === 'participants' || selectedTargetIds.has(String(row.participant_id))));
+        const rowFor = (targetId: string, date: string) =>
+          filteredRows.find((row) => String(row.participant_id) === targetId &&
+            row.attendance_date === date);
+        const permissionRows = await request<unknown>(
+            `/school/attendance/permissions/report?${new URLSearchParams({
+              from: options.from,
+              to: options.to,
+              ...(options.tab === 'teachers' ? { person_type: 'employee' } : { person_type: 'participant' }),
+            })}`,
+            session.token,
+          ).then((result) => unwrapArray<PermissionReportRow>(result, 'permissions')
+            .filter((row) => (options.tab === 'teachers'
+              ? !query || row.participant_name.toLocaleLowerCase('id').includes(query)
+              : (!selectedClassroomNames || selectedClassroomNames.has(row.classroom_name)) &&
+                (!query || [row.participant_name, row.participant_code]
+                  .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query)))))
+            .sort((left, right) =>
+              left.attendance_date.localeCompare(right.attendance_date) ||
+              (options.tab === 'participants'
+                ? left.classroom_name.localeCompare(right.classroom_name, 'id')
+                : 0) ||
+              left.participant_name.localeCompare(right.participant_name, 'id')));
+
+        const ExcelJS = await loadExcelJS();
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = 'Ruang Hadir';
+        workbook.created = new Date();
+        const softBlue = 'FFE8EFFF';
+        const blue = 'FF315CF4';
+        const border = 'FFDCE3EF';
+        const titleFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: blue } };
+        const headerFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: softBlue } };
+        const styleHeader = (sheet: Worksheet, rowNumber: number) => {
+          const row = sheet.getRow(rowNumber);
+          row.font = { bold: true, color: { argb: 'FF203052' } };
+          row.fill = headerFill;
+          row.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+          row.border = {
+            top: { style: 'thin', color: { argb: border } },
+            bottom: { style: 'thin', color: { argb: border } },
+            left: { style: 'thin', color: { argb: border } },
+            right: { style: 'thin', color: { argb: border } },
+          };
+        };
+        const styleTitle = (sheet: Worksheet, rowNumber: number) => {
+          const row = sheet.getRow(rowNumber);
+          row.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 14 };
+          row.fill = titleFill;
+          row.alignment = { vertical: 'middle', horizontal: 'center' };
+        };
+
+        const dashboard = workbook.addWorksheet('Dashboard & Rekap');
+        dashboard.views = [{ state: 'frozen', ySplit: 5 }];
+        dashboard.mergeCells('A1:H1');
+        dashboard.getCell('A1').value = 'DASHBOARD & REKAP KEHADIRAN';
+        styleTitle(dashboard, 1);
+        dashboard.mergeCells('A2:H2');
+        dashboard.getCell('A2').value = `${session.school.name} · ${options.tab === 'participants' ? 'Peserta Didik' : 'Pegawai'}`;
+        dashboard.getRow(2).alignment = { horizontal: 'center' };
+        dashboard.addRow(['PARAMETER FILTER EXPORT APLIKASI']);
+        dashboard.mergeCells('A3:H3');
+        styleHeader(dashboard, 3);
+        dashboard.addRows([
+          ['Rentang Tanggal Awal', options.from, 'Rentang Tanggal Akhir', options.to, 'Filter Kelas', options.classroomIds.length ? options.classroomIds.map((id) => classrooms.find((item) => item.id === id)?.name).filter(Boolean).join(', ') : 'Semua Kelas', 'Filter Bulan / Tahun', formatExportMonth(options.from.slice(0, 7))],
+          ['Tahun Ajaran', '2026 / 2027', 'Pencarian', options.search || '-', 'Jenis Data', options.tab === 'participants' ? 'Peserta Didik' : 'Pegawai'],
+        ]);
+        dashboard.addRow(['RINGKASAN AKUMULASI PRESENSI & IZIN']);
+        dashboard.mergeCells(`A${dashboard.rowCount}:H${dashboard.rowCount}`);
+        styleHeader(dashboard, dashboard.rowCount);
+        dashboard.addRow(['Indikator Presensi', 'Frekuensi / Total', '% Persentase', 'Total Durasi Keterlambatan (Menit)']);
+        styleHeader(dashboard, dashboard.rowCount);
+        const presentRows = filteredRows.filter((row) => exportStatusPresent(exportStatusCode(row)));
+        const lateRows = filteredRows.filter((row) => exportStatusCode(row) === 'TL');
+        const summaryRows = [
+          ['Hadir', presentRows.length, targetRows.length * dates.length ? presentRows.length / (targetRows.length * dates.length) : 0, lateRows.reduce((sum, row) => sum + (row.late_minutes ?? row.menit_terlambat ?? 0), 0)],
+          ['Terlambat', lateRows.length, targetRows.length * dates.length ? lateRows.length / (targetRows.length * dates.length) : 0, lateRows.reduce((sum, row) => sum + (row.late_minutes ?? row.menit_terlambat ?? 0), 0)],
+          ['Izin', permissionRows.length, targetRows.length * dates.length ? permissionRows.length / (targetRows.length * dates.length) : 0, 0],
+          ['Alfa', Math.max(0, targetRows.length * dates.length - presentRows.length - permissionRows.length), targetRows.length * dates.length ? Math.max(0, targetRows.length * dates.length - presentRows.length - permissionRows.length) / (targetRows.length * dates.length) : 0, 0],
+        ];
+        summaryRows.forEach((row) => dashboard.addRow(row));
+        for (let row = dashboard.rowCount - summaryRows.length + 1; row <= dashboard.rowCount; row += 1) {
+          dashboard.getCell(`C${row}`).numFmt = '0.0%';
+        }
+        dashboard.addRow(['REKAPITULASI TREN HARIAN']);
+        dashboard.mergeCells(`A${dashboard.rowCount}:H${dashboard.rowCount}`);
+        styleHeader(dashboard, dashboard.rowCount);
+        dashboard.addRow(['Tanggal', 'Hadir', 'Terlambat', 'Pulang Cepat', 'Sakit', 'Izin', 'Alfa', 'Total']);
+        styleHeader(dashboard, dashboard.rowCount);
+        dates.forEach((date) => {
+          const rows = filteredRows.filter((row) => row.attendance_date === date);
+          dashboard.addRow([
+            date,
+            rows.filter((row) => exportStatusCode(row) === 'H').length,
+            rows.filter((row) => exportStatusCode(row) === 'TL').length,
+            rows.filter((row) => exportStatusCode(row) === 'PC').length,
+            rows.filter((row) => exportStatusCode(row) === 'S').length,
+            rows.filter((row) => exportStatusCode(row) === 'I').length,
+            rows.filter((row) => exportStatusCode(row) === 'A').length,
+            rows.length,
+          ]);
+        });
+        dashboard.columns.forEach((column) => { column.width = 22; });
+
+        const matrix = workbook.addWorksheet(`Matriks ${formatExportMonth(options.from.slice(0, 7)).replace(' ', ' ')}`.slice(0, 31));
+        matrix.views = [{ state: 'frozen', xSplit: 3, ySplit: 8 }];
+        const matrixLastColumn = exportColumnName(3 + dates.length + 9);
+        matrix.mergeCells(`A1:${matrixLastColumn}1`);
+        matrix.getCell('A1').value = `MATRIKS ${options.tab === 'participants' ? 'PESERTA DIDIK' : 'PENGAJAR'}`;
+        styleTitle(matrix, 1);
+        matrix.mergeCells(`A2:${matrixLastColumn}2`);
+        matrix.getCell('A2').value = `${session.school.name} · ${formatExportDate(options.from)} - ${formatExportDate(options.to)}`;
+        matrix.getRow(2).alignment = { horizontal: 'center' };
+        matrix.addRow(['KETERANGAN SIMBOL / LEGEND']);
+        matrix.mergeCells(`A4:${matrixLastColumn}4`);
+        styleHeader(matrix, 4);
+        matrix.addRow(['H', 'Hadir', 'TL', 'Terlambat', 'PC', 'Pulang Cepat', 'S', 'Sakit', 'I', 'Izin', 'A', 'Alfa', '-']);
+        matrix.addRow(['No', options.tab === 'participants' ? 'Nama Peserta Didik' : 'Nama Pegawai', options.tab === 'participants' ? 'Kelas' : 'Jabatan', ...dates.map((date) => Number(date.slice(-2))),
+          'Hadir', 'Terlambat', 'Pulang Cepat', 'Sakit', 'Izin', 'Izin Terlambat', 'Izin Pulang Cepat', 'Alfa', '% Kehadiran']);
+        styleHeader(matrix, matrix.rowCount);
+        const dateStartColumn = 4;
+        const dateEndColumn = 3 + dates.length;
+        targetRows.forEach((target, index) => {
+          const row = matrix.addRow([
+            index + 1,
+            target.name,
+            target.group,
+            ...dates.map((date) => exportStatusCode(rowFor(target.id, date))),
+          ]);
+          const rowNumber = row.number;
+          const statusRange = `${exportColumnName(dateStartColumn)}${rowNumber}:${exportColumnName(dateEndColumn)}${rowNumber}`;
+          row.getCell(dateEndColumn + 1).value = { formula: `COUNTIF(${statusRange},"H")` };
+          row.getCell(dateEndColumn + 2).value = { formula: `COUNTIF(${statusRange},"TL")` };
+          row.getCell(dateEndColumn + 3).value = { formula: `COUNTIF(${statusRange},"PC")` };
+          row.getCell(dateEndColumn + 4).value = { formula: `COUNTIF(${statusRange},"S")` };
+          row.getCell(dateEndColumn + 5).value = { formula: `COUNTIF(${statusRange},"I")` };
+          row.getCell(dateEndColumn + 6).value = { formula: `COUNTIF(${statusRange},"IT")` };
+          row.getCell(dateEndColumn + 7).value = { formula: `COUNTIF(${statusRange},"IPC")` };
+          row.getCell(dateEndColumn + 8).value = { formula: `COUNTIF(${statusRange},"A")` };
+          row.getCell(dateEndColumn + 9).value = {
+            formula: `IFERROR(COUNTIF(${statusRange},"H")/COUNTA(${statusRange}),0)`,
+          };
+          row.getCell(dateEndColumn + 9).numFmt = '0.0%';
+        });
+        matrix.getRow(1).height = 28;
+        matrix.columns.forEach((column) => { column.width = 12; });
+        matrix.getColumn(2).width = 28;
+        matrix.getColumn(3).width = 18;
+
+        const permissionSheet = workbook.addWorksheet('Log Pengajuan Izin');
+        permissionSheet.mergeCells('A1:J1');
+        permissionSheet.getCell('A1').value = 'LOG PENGAJUAN IZIN';
+        styleTitle(permissionSheet, 1);
+        permissionSheet.addRow(options.tab === 'participants'
+          ? ['No', 'Nama Peserta Didik', 'Kelas', 'Tanggal', 'Jenis Pengajuan Izin', 'Jam Mulai', 'Jam Akhir', 'Durasi (Menit)', 'Catatan / Alasan', 'Status']
+          : ['No', 'Nama Pegawai', 'Jabatan', 'Tanggal', 'Jenis Pengajuan Izin', 'Jam Mulai', 'Jam Akhir', 'Durasi (Menit)', 'Catatan / Alasan', 'Status']);
+        styleHeader(permissionSheet, 2);
+        permissionRows.forEach((row, index) => {
+          permissionSheet.addRow([
+            index + 1,
+            row.participant_name,
+            row.classroom_name,
+            row.attendance_date,
+            'Izin Keluar',
+            row.permission_out_at ? toLocalTime(row.permission_out_at) : '',
+            row.permission_in_at ? toLocalTime(row.permission_in_at) : '',
+            row.duration_minutes ?? '',
+            '',
+            row.permission_in_at ? 'Kembali' : 'Berjalan',
+          ]);
+        });
+        permissionSheet.columns.forEach((column) => { column.width = 18; });
+        permissionSheet.getColumn(2).width = 28;
+        permissionSheet.getColumn(9).width = 32;
+
+        const attendanceSheet = workbook.addWorksheet('Log Kehadiran');
+        attendanceSheet.mergeCells('A1:N1');
+        attendanceSheet.getCell('A1').value = 'MASTER LOG PRESENSI HARIAN';
+        styleTitle(attendanceSheet, 1);
+        attendanceSheet.addRow(options.tab === 'participants'
+          ? ['No', 'Nama Peserta Didik', 'Kelas', 'Tanggal', 'Jam Clock-in', 'Jam Clock-out', 'Terlambat (Menit)', 'Hadir', 'Terlambat', 'Sakit', 'Izin', 'Alfa', 'Status Final', 'Jenis Data']
+          : ['No', 'Nama Pegawai', 'Jabatan', 'Tanggal', 'Jam Clock-in', 'Jam Clock-out', 'Terlambat (Menit)', 'Hadir', 'Terlambat', 'Sakit', 'Izin', 'Alfa', 'Status Final', 'Jenis Data']);
+        styleHeader(attendanceSheet, 2);
+        let attendanceNumber = 1;
+        dates.forEach((date) => {
+          targetRows.forEach((target) => {
+            const row = rowFor(target.id, date);
+            const code = exportStatusCode(row);
+            attendanceSheet.addRow(options.tab === 'participants'
+              ? [
+                attendanceNumber++, target.name, target.group, date,
+                row?.check_in_at ? toLocalTime(row.check_in_at) : '',
+                row?.check_out_at ? toLocalTime(row.check_out_at) : '',
+                row?.late_minutes ?? row?.menit_terlambat ?? 0,
+                exportStatusPresent(code) ? 1 : 0,
+                code === 'TL' ? 1 : 0,
+                code === 'S' ? 1 : 0,
+                code === 'I' ? 1 : 0,
+                code === 'A' ? 1 : 0,
+                code,
+                'Peserta Didik',
+              ]
+              : [
+                attendanceNumber++, target.name, target.group, date,
+                row?.check_in_at ? toLocalTime(row.check_in_at) : '',
+                row?.check_out_at ? toLocalTime(row.check_out_at) : '',
+                row?.late_minutes ?? row?.menit_terlambat ?? 0,
+                exportStatusPresent(code) ? 1 : 0,
+                code === 'TL' ? 1 : 0,
+                code === 'S' ? 1 : 0,
+                code === 'I' ? 1 : 0,
+                code === 'A' ? 1 : 0,
+                code,
+                'Pegawai',
+              ]);
+          });
+        });
+        attendanceSheet.columns.forEach((column) => { column.width = 16; });
+        attendanceSheet.getColumn(2).width = 28;
+        attendanceSheet.getColumn(3).width = 18;
+
+        const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+        const url = URL.createObjectURL(new Blob([bytes.buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `riwayat-kehadiran-${options.tab === 'participants' ? 'peserta-didik' : 'pegawai'}-${options.from}_${options.to}.xlsx`;
+        link.click();
+        URL.revokeObjectURL(url);
+        setMessage('File Excel kehadiran berhasil diunduh.');
+      } catch (reason) {
+        setMessage(reason instanceof Error ? reason.message : 'Unduhan Excel kehadiran gagal dibuat.', true);
+      } finally {
+        setBusy(false);
+      }
+    }
+
   async function importParticipants(file: File) {
     setBusy(true);
     setParticipantImportResult(null);
@@ -3267,7 +5197,7 @@ export default function App() {
       });
       const findColumn = (...names: string[]) =>
         names.map((name) => headerColumns.get(name)).find((column) => column !== undefined);
-      const codeColumn = findColumn('kode peserta', 'participant_code');
+      const codeColumn = findColumn('nisn', 'n i s n', 'kode peserta', 'participant_code');
       const nameColumn = findColumn('nama lengkap', 'full_name');
       const classroomColumn = findColumn('id kelas', 'classroom_id', 'kelas', 'nama kelas');
       const qrColumn = findColumn('qr / barcode', 'qr_code');
@@ -3303,11 +5233,11 @@ export default function App() {
         const classroomReference = value(classroomColumn);
         const participant = {
           source_row: String(rowNumber),
-          participant_code: value(codeColumn),
+          participant_code: numericDigits(value(codeColumn)),
           full_name: value(nameColumn),
           classroom_id: resolveClassroomId(classroomReference),
           qr_code: value(qrColumn),
-          participant_phone: value(participantPhoneColumn),
+          participant_phone: numericDigits(value(participantPhoneColumn)),
         };
         if (![participant.full_name, participant.classroom_id, participant.qr_code,
           participant.participant_phone, participant.participant_code, classroomReference].some(Boolean)) continue;
@@ -3337,7 +5267,12 @@ export default function App() {
     try {
       const result = await request<ParticipantImportResult>('/school/participants/import', session.token, {
         method: 'POST',
-        body: { participants: participantImportPreview },
+        body: {
+          participants: participantImportPreview.map((row) => ({
+            ...row,
+            participant_code: numericDigits(row.participant_code),
+          })),
+        },
       });
       setParticipantImportResult(result);
       const importedRows = new Set(
@@ -3451,10 +5386,98 @@ export default function App() {
     }
   }
 
+  function closeEmployeeSchedule() {
+    setScheduleEmployeeId('');
+  }
+
+  function openEmployeeSchedule(employeeId: string) {
+    if (!employeeId) return;
+    const existing = new Map(settings.staff_overrides
+      .filter((item) => String(item.user_id) === employeeId)
+      .map((item) => [Number(item.weekday), item]));
+    setScheduleOverrides(Object.fromEntries([...existing.entries()]
+      .map(([weekday, override]) => [weekday, override.check_in_deadline?.slice(0, 5) ?? ''])));
+    setScheduleCheckOutOverrides(Object.fromEntries([...existing.entries()]
+      .map(([weekday, override]) => [weekday, override.check_out_start?.slice(0, 5) ?? ''])));
+    setScheduleEmployeeId(employeeId);
+  }
+
+  async function saveEmployeeSchedule(employeeIdArg?: string, overridesArg?: ScheduleOverride[]) {
+    const employeeId = employeeIdArg ?? scheduleEmployeeId;
+    if (!session || !employeeId) return;
+    setBusy(true);
+    let savedLocally = false;
+    try {
+      const overrides = overridesArg ?? weekDays.map((_name, weekday): ScheduleOverride | null => {
+        const checkIn = scheduleOverrides[weekday];
+        const checkOut = scheduleCheckOutOverrides[weekday];
+        if (!checkIn && !checkOut) return null;
+        return {
+          weekday,
+          ...(checkIn ? { check_in_deadline: `${checkIn}:00` } : {}),
+          ...(checkOut ? { check_out_start: `${checkOut}:00` } : {}),
+        };
+      }).filter((item): item is ScheduleOverride => item !== null);
+      const nextSettings = {
+        ...settings,
+        staff_overrides: [
+          ...settings.staff_overrides.filter((item) => String(item.user_id) !== employeeId),
+          ...overrides.map((item) => ({ ...item, user_id: employeeId })),
+        ],
+      };
+      const operation: PendingSettingsOperation = {
+        id: `staff-schedule:${employeeId}`,
+        revision: createSettingsRevision(),
+        kind: 'staff-schedule',
+        user_id: employeeId,
+        overrides,
+      };
+      await persistPendingSettings(operation, nextSettings);
+      savedLocally = true;
+      if (!online || offlineMode) {
+        setOfflineMode(true);
+        closeEmployeeSchedule();
+        setMessage('Jadwal khusus pegawai tersimpan di perangkat dan akan disinkronkan saat online.');
+        return;
+      }
+      await syncPendingSettings();
+      const db = await database(session.school.id);
+      let pending = await db.get('pendingSettings', operation.id);
+      if (pending?.revision === operation.revision && online && !offlineMode) {
+        await syncPendingSettings();
+        pending = await db.get('pendingSettings', operation.id);
+      }
+      if (pending?.revision === operation.revision) {
+        closeEmployeeSchedule();
+        setMessage('Jadwal khusus pegawai tersimpan di perangkat dan akan disinkronkan saat online.');
+        return;
+      }
+      closeEmployeeSchedule();
+      setMessage('Jadwal khusus pegawai berhasil disimpan dan tersedia untuk scanner offline.');
+    } catch (reason) {
+      if (isNetworkUnavailableError(reason) && savedLocally) {
+        setOfflineMode(true);
+        closeEmployeeSchedule();
+        setMessage('Jadwal khusus pegawai tersimpan di perangkat dan akan disinkronkan saat online.');
+      } else {
+        setMessage(
+          savedLocally && reason instanceof Error
+            ? `Jadwal tersimpan di perangkat, tetapi belum tersinkron: ${reason.message}`
+            : reason instanceof Error
+              ? reason.message
+              : 'Jadwal khusus pegawai gagal disimpan.',
+          true,
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function removeParticipant(participant: Participant) {
     if (!session || !await requestConfirmation({
       title: 'Hapus peserta',
-      message: `Hapus peserta ${participant.full_name}? Jika sudah memiliki riwayat absensi, sistem dapat menolak penghapusan.`,
+      message: `Hapus peserta ${formatDisplayName(participant.full_name)}? Jika sudah memiliki riwayat absensi, sistem dapat menolak penghapusan.`,
       confirmLabel: 'Hapus peserta',
     })) return;
     try {
@@ -3471,9 +5494,8 @@ export default function App() {
     }
   }
 
-  async function printSelectedQrs() {
-    const selected = participants.filter((participant) => selectedParticipantIds.has(participant.id));
-    if (!selected.length) return;
+  async function printQrCards(cards: Array<{ name: string; qr_code: string; detail?: string }>) {
+    if (!cards.length) return;
     let printWindow: Window | null = null;
     try {
       printWindow = window.open('', '_blank');
@@ -3481,24 +5503,49 @@ export default function App() {
       printWindow.opener = null;
       printWindow.document.write('<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Menyiapkan kartu QR</title></head><body>Menyiapkan kartu QR…</body></html>');
       printWindow.document.close();
-      const images = await Promise.all(selected.map(async (participant) => ({
-        ...participant,
-        image: await QRCode.toDataURL(participant.qr_code, { width: 280, margin: 2 }),
+      const images = await Promise.all(cards.map(async (card) => ({
+        ...card,
+        image: await QRCode.toDataURL(card.qr_code, { width: 280, margin: 2 }),
       })));
       printWindow.document.open();
-      printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Kartu QR Sekolah</title><style>
-        @page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;margin:0;color:#111}
+      printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Kartu QR Sekolah</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"><style>
+        @page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}body{font-family:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:#111}
         main{display:grid;grid-template-columns:repeat(4,1fr);gap:5mm}.item{display:grid;justify-items:center;gap:2mm;text-align:center;break-inside:avoid;padding:1mm}
-        img{width:32mm;height:32mm}.name{font-size:9pt;font-weight:bold;overflow-wrap:anywhere}
-      </style></head><body><main>${images.map((item) => `<article class="item"><img src="${item.image}" alt=""><div class="name">${item.full_name.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char)}</div></article>`).join('')}</main></body></html>`);
+        img{width:32mm;height:32mm}.name{font-size:9pt;font-weight:600;overflow-wrap:anywhere}.detail{font-size:7.5pt;color:#44546a;overflow-wrap:anywhere}
+      </style></head><body><main>${images.map((item) => {
+        const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
+        return `<article class="item"><img src="${item.image}" alt=""><div class="name">${escapeHtml(item.name)}</div>${item.detail ? `<div class="detail">${escapeHtml(item.detail)}</div>` : ''}</article>`;
+      }).join('')}</main></body></html>`);
       printWindow.document.close();
       await Promise.all(Array.from(printWindow.document.images, (image) => image.decode()));
+      await printWindow.document.fonts.ready;
       printWindow.focus();
       printWindow.print();
     } catch (reason) {
       printWindow?.close();
       setMessage(reason instanceof Error ? reason.message : 'QR gagal disiapkan untuk cetak.', true);
     }
+  }
+
+  async function printSelectedQrs() {
+    const source = selectedParticipantIds.size
+      ? participants.filter((participant) => selectedParticipantIds.has(participant.id))
+      : participants;
+    const missingQrCodes = source.filter((participant) => !String(participant.qr_code ?? '').trim());
+    if (selectedParticipantIds.size && missingQrCodes.length) {
+      setMessage(`QR/barcode belum diisi untuk: ${missingQrCodes.map((participant) => formatDisplayName(participant.full_name)).join(', ')}.`, true);
+      return;
+    }
+    const printable = source.filter((participant) => String(participant.qr_code ?? '').trim());
+    if (!printable.length) {
+      setMessage('Tidak ada QR/barcode siswa yang dapat dicetak.', true);
+      return;
+    }
+    await printQrCards(printable.map((participant) => ({
+      name: participant.full_name,
+      qr_code: participant.qr_code,
+      detail: `${participant.nisn || '—'} - ${participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}`,
+    })));
   }
 
   async function saveRole(event: FormEvent<HTMLFormElement>) {
@@ -3543,6 +5590,11 @@ export default function App() {
   }
 
   async function deleteRole(role: Record<string, unknown>) {
+    const linkedUsers = users.filter((user) => String(user.role_id) === String(role.id));
+    if (linkedUsers.length) {
+      setMessage(`Role ${String(role.role_name ?? '')} masih dipakai oleh ${linkedUsers.length} akun aktif. Pindahkan akun atau nonaktifkan role terlebih dahulu.`, true);
+      return;
+    }
     if (!session || role.id == null || !await requestConfirmation({
       title: 'Hapus role',
       message: `Hapus role ${String(role.role_name ?? '')}?`,
@@ -3551,39 +5603,702 @@ export default function App() {
     try {
       await request(`/school/roles/${String(role.id)}`, session.token, { method: 'DELETE' });
       setRoles((current) => current.filter((item) => String(item.id) !== String(role.id)));
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: 'Hapus role',
+        target: String(role.role_name ?? role.role_key ?? 'Role'),
+      });
       setMessage('Role berhasil dihapus.');
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Role gagal dihapus.', true);
     }
   }
 
-  async function saveUser(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function openNewStaff() {
+    setStaffForm({ id: '', name: '', position: '', phone: '', qr_code: '', gender: '', is_local: false });
+    setStaffQrWasEdited(false);
+    setStaffModalOpen(true);
+  }
+
+  function openEditStaff(user: {
+    id: string;
+    name: string;
+    position: string;
+    phone: string;
+    qr_code: string;
+    gender: string;
+  }) {
+    setStaffForm({
+      id: user.id,
+      name: user.name,
+      position: user.position,
+      phone: numericDigits(user.phone),
+      qr_code: user.qr_code,
+      gender: user.gender === 'Perempuan' ? 'Perempuan' : user.gender === 'Laki-laki' ? 'Laki-laki' : '',
+      is_local: false,
+    });
+    setStaffQrWasEdited(Boolean(user.qr_code.trim()));
+    setStaffModalOpen(true);
+  }
+
+  function closeStaffModal() {
+    setStaffModalOpen(false);
+    setStaffDetail(null);
+    setStaffForm({ id: '', name: '', position: '', phone: '', qr_code: '', gender: '', is_local: false });
+    setStaffQrWasEdited(false);
+  }
+
+  function deleteLocalStaff(id: string) {
     if (!session) return;
+    const schoolId = String(session.school.id);
+    const listKey = `${staffMetadataStorageKey(schoolId)}_list`;
+    const trashKey = localEmployeeTrashStorageKey(schoolId);
+    const current = readLocalStaff(schoolId);
+    const staff = current.find((item) => String(item.id ?? '') === id);
+    if (!staff) throw new Error('Data pegawai lokal tidak ditemukan.');
+    const previousTrash = readLocalEmployeeTrash(schoolId);
+    const nextTrash = [{
+      id,
+      staff,
+      deletedAt: new Date().toISOString(),
+      actorName: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+    }, ...previousTrash];
+    localStorage.setItem(trashKey, JSON.stringify(nextTrash));
     try {
-      const result = await request<unknown>('/school/users', session.token, { method: 'POST', body: userForm });
-      setUsers((current) => [...current, ((result as { user?: Record<string, unknown> }).user ?? result) as Record<string, unknown>]);
-      setUserForm({ username: '', display_name: '', password: '', role_id: '' });
-      setMessage('Akun sekolah berhasil dibuat.');
+      localStorage.setItem(listKey, JSON.stringify(current.filter((item) => String(item.id ?? '') !== id)));
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : 'Akun sekolah gagal dibuat.', true);
+      localStorage.setItem(trashKey, JSON.stringify(previousTrash));
+      throw reason;
+    }
+    setLocalEmployeeTrash(nextTrash);
+  }
+
+  function restoreLocalEmployee(id: string) {
+    if (!session) throw new Error('Sesi pengguna tidak tersedia.');
+    const schoolId = String(session.school.id);
+    const listKey = `${staffMetadataStorageKey(schoolId)}_list`;
+    const trashKey = localEmployeeTrashStorageKey(schoolId);
+    const currentTrash = readLocalEmployeeTrash(schoolId);
+    const record = currentTrash.find((item) => item.id === id);
+    if (!record) throw new Error('Data pegawai lokal tidak ditemukan di Kotak Sampah.');
+    const current = readLocalStaff(schoolId);
+    if (current.some((item) => String(item.id ?? '') === id)) {
+      throw new Error('Pegawai dengan ID yang sama sudah ada di daftar.');
+    }
+    const nextTrash = currentTrash.filter((item) => item.id !== id);
+    localStorage.setItem(listKey, JSON.stringify([...current, record.staff]));
+    try {
+      localStorage.setItem(trashKey, JSON.stringify(nextTrash));
+    } catch (reason) {
+      localStorage.setItem(listKey, JSON.stringify(current));
+      throw reason;
+    }
+    setLocalEmployeeTrash(nextTrash);
+  }
+
+  function permanentlyDeleteLocalEmployee(id: string) {
+    if (!session) throw new Error('Sesi pengguna tidak tersedia.');
+    const schoolId = String(session.school.id);
+    const nextTrash = readLocalEmployeeTrash(schoolId).filter((item) => item.id !== id);
+    localStorage.setItem(localEmployeeTrashStorageKey(schoolId), JSON.stringify(nextTrash));
+    setLocalEmployeeTrash(nextTrash);
+  }
+
+  async function saveStaff(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || !staffForm.name.trim() || !staffForm.position.trim()) {
+      setMessage('Lengkapi nama dan jabatan pegawai.', true);
+      return;
+    }
+    const qrCode = staffForm.qr_code.trim();
+    const duplicateQr = allStaffRows.find((staff) =>
+      String(staff.id) !== staffForm.id &&
+      staff.qr_code.trim() === qrCode &&
+      Boolean(qrCode));
+    if (duplicateQr) {
+      setMessage(`QR/Barcode ${qrCode} sudah digunakan oleh ${duplicateQr.name}.`, true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const localStaff = readLocalStaff(String(session.school.id));
+      const localStaffIndex = localStaff.findIndex((staff) => String(staff.id ?? '') === staffForm.id);
+      if (staffForm.is_local && localStaffIndex >= 0) {
+        localStaff[localStaffIndex] = {
+          ...localStaff[localStaffIndex],
+          name: staffForm.name.trim(),
+          position: staffForm.position.trim(),
+          phone: numericDigits(staffForm.phone),
+          qr_code: staffForm.qr_code.trim(),
+          gender: staffForm.gender,
+        };
+        localStorage.setItem(`${staffMetadataStorageKey(String(session.school.id))}_list`, JSON.stringify(localStaff));
+        setMessage('Data pegawai lokal berhasil diperbarui.');
+      } else {
+        if (!connected) throw new Error('Data pegawai baru memerlukan koneksi internet. Data belum diubah.');
+        const body = {
+          name: staffForm.name.trim(),
+          position: staffForm.position.trim(),
+          phone: numericDigits(staffForm.phone) || null,
+          qr_code: staffForm.qr_code.trim() || undefined,
+          gender: staffForm.gender || null,
+        };
+        const result = staffForm.id
+          ? await request<{ employee: EmployeeRecord }>(
+            `/school/employees/${encodeURIComponent(staffForm.id)}`,
+            session.token,
+            { method: 'PATCH', body },
+          )
+          : await request<{ employee: EmployeeRecord }>(
+            '/school/employees',
+            session.token,
+            { method: 'POST', body },
+          );
+        const savedEmployee = { ...result.employee, id: String(result.employee.id) };
+        setStaffRecords((current) => staffForm.id
+          ? current.map((employee) => employee.id === staffForm.id ? savedEmployee : employee)
+          : [...current, savedEmployee]);
+        appendActivityLog(String(session.school.id), {
+          actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+          action: staffForm.id ? 'Edit pegawai' : 'Tambah pegawai',
+          target: staffForm.name.trim(),
+        });
+        setMessage(staffForm.id ? 'Data pegawai berhasil diperbarui.' : 'Pegawai berhasil ditambahkan.');
+      }
+      setStaffModalOpen(false);
+      setStaffForm({ id: '', name: '', position: '', phone: '', qr_code: '', gender: '', is_local: false });
+      setStaffQrWasEdited(false);
+      await loadSchoolData(session);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Pegawai gagal disimpan.', true);
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function deactivateUser(user: Record<string, unknown>) {
-    if (!session || user.id == null ||
-        !await requestConfirmation({
-          title: 'Nonaktifkan akun',
-          message: `Nonaktifkan akun ${String(user.username ?? '')}?`,
-          confirmLabel: 'Nonaktifkan akun',
-        })) return;
+  async function downloadStaffTemplate() {
     try {
-      await request(`/school/users/${String(user.id)}`, session.token, { method: 'DELETE' });
-      setUsers((current) => current.map((item) =>
-        String(item.id) === String(user.id) ? { ...item, is_active: 0 } : item));
-      setMessage('Akun sekolah dinonaktifkan.');
+      const ExcelJS = await loadExcelJS();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Pegawai');
+      sheet.columns = [
+        { header: 'Nama', key: 'name', width: 28 },
+        { header: 'Jabatan', key: 'position', width: 24 },
+        { header: 'Nomor HP', key: 'phone', width: 20 },
+        { header: 'NIP/ID', key: 'nip', width: 20 },
+      ];
+      sheet.addRow({ name: 'Contoh Nama Pegawai', position: 'Guru', phone: '081234567890', nip: '198001012020011001' });
+      sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315CF4' } };
+      const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+      const url = URL.createObjectURL(new Blob([bytes.buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'template-impor-pegawai.xlsx';
+      link.click();
+      URL.revokeObjectURL(url);
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : 'Akun sekolah gagal dinonaktifkan.', true);
+      setMessage(reason instanceof Error ? reason.message : 'Template pegawai gagal dibuat.', true);
+    }
+  }
+
+  async function importStaffFile(file: File) {
+    if (!session) return;
+    setBusy(true);
+    try {
+      const rows: StaffExtra[] = [];
+      if (/\.csv$/i.test(file.name) || file.type.includes('csv')) {
+        const text = await file.text();
+        text.split(/\r?\n/).slice(1).forEach((line) => {
+          const columns = line.split(',').map((value) => value.trim().replace(/^"|"$/g, ''));
+          if (columns.some(Boolean)) rows.push({ id: `staff-local-${Date.now()}-${rows.length}`, name: columns[0] ?? '', position: columns[1] ?? '', phone: numericDigits(columns[2] ?? ''), nip: columns[3] ?? '', is_local: true });
+        });
+      } else {
+        const ExcelJS = await loadExcelJS();
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(await file.arrayBuffer());
+        const sheet = workbook.worksheets[0];
+        sheet.eachRow((row, rowNumber) => {
+          if (rowNumber === 1) return;
+          rows.push({
+            id: `staff-local-${Date.now()}-${rows.length}`,
+            name: String(row.getCell(1).text ?? '').trim(),
+            position: String(row.getCell(2).text ?? '').trim(),
+            phone: numericDigits(String(row.getCell(3).text ?? '').trim()),
+            nip: String(row.getCell(4).text ?? '').trim(),
+            is_local: true,
+          });
+        });
+      }
+      const valid = rows.filter((row) => row.name.trim());
+      if (!valid.length) throw new Error('File tidak berisi data pegawai.');
+      if (!connected) throw new Error('Import pegawai memerlukan koneksi internet. File belum disimpan.');
+      const imported: StaffExtra[] = [];
+      const failures: string[] = [];
+      for (const row of valid) {
+        try {
+          const result = await request<{ employee: EmployeeRecord }>('/school/employees', session.token, {
+            method: 'POST',
+            body: {
+              name: row.name.trim(),
+              position: row.position.trim() || 'Pegawai',
+              phone: numericDigits(row.phone) || null,
+              employee_code: row.nip.trim() || null,
+              qr_code: row.qr_code?.trim() || undefined,
+              gender: row.gender || null,
+            },
+          });
+          imported.push({
+            id: String(result.employee.id),
+            name: result.employee.name,
+            position: result.employee.position,
+            phone: result.employee.phone ?? '',
+            nip: result.employee.employee_code ?? '',
+            qr_code: result.employee.qr_code,
+          });
+        } catch (reason) {
+          failures.push(`${row.name}: ${reason instanceof Error ? reason.message : 'gagal disimpan'}`);
+        }
+      }
+      setStaffImportRows(imported);
+      if (imported.length) await loadSchoolData(session);
+      setMessage(failures.length
+        ? `${imported.length} pegawai diimpor; ${failures.length} gagal. ${failures.join(' ')}`
+        : `${imported.length} pegawai berhasil diimpor.`, failures.length > 0);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Import pegawai gagal dibaca.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function persistAccountUsersCache(schoolId: string | number, nextUsers: Record<string, unknown>[]) {
+    const db = await database(schoolId);
+    await db.put('accountUsers', nextUsers, 'users');
+  }
+
+  async function queueAccountChange(change: PendingAccountChange, nextUsers: Record<string, unknown>[]) {
+    const db = await database(change.school_id);
+    const transaction = db.transaction(['accountUsers', 'pendingAccountChanges'], 'readwrite');
+    await Promise.all([
+      transaction.objectStore('accountUsers').put(nextUsers, 'users'),
+      transaction.objectStore('pendingAccountChanges').add(change),
+    ]);
+    await transaction.done;
+  }
+
+  function updateCachedCurrentUser(
+    userId: string,
+    changes: Partial<Pick<AccountUserUpdate, 'display_name' | 'username' | 'whatsapp_phone' | 'profile_photo_data'>>,
+  ) {
+    if (!session || String(session.user.id) !== userId) return true;
+    const nextSession: SchoolSession = {
+      ...session,
+      user: {
+        ...session.user,
+        ...(changes.username === undefined ? {} : { username: changes.username }),
+        ...(changes.display_name === undefined ? {} : { display_name: changes.display_name }),
+        ...(changes.whatsapp_phone === undefined ? {} : { whatsapp_phone: changes.whatsapp_phone }),
+        ...(!Object.hasOwn(changes, 'profile_photo_data')
+          ? {}
+          : { profile_photo_data: changes.profile_photo_data ?? null }),
+      },
+    };
+    setSession(nextSession);
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+      return true;
+    } catch (reason) {
+      console.error('Profil sesi pengguna diperbarui tetapi tidak dapat disimpan di perangkat.', reason);
+      setMessage('Data pengguna tersimpan, tetapi profil sesi tidak dapat disimpan di perangkat. Periksa penyimpanan perangkat.', true);
+      return false;
+    }
+  }
+
+  async function moveEmployeeToTrash(user: Record<string, unknown>, confirmed = false): Promise<string | null> {
+    if (!session || user.id == null) return 'Sesi pengguna tidak tersedia.';
+    if (!confirmed && !await requestConfirmation({
+      title: 'Hapus pengguna',
+      message: `Data ${String(user.display_name ?? user.username ?? 'pengguna')} akan dipindahkan ke Kotak Sampah dan dapat dipulihkan selama 30 hari.`,
+      confirmLabel: 'Pindahkan ke Kotak Sampah',
+    })) return null;
+    try {
+      if (!connected) throw new Error('Penghapusan pengguna memerlukan koneksi internet. Data belum diubah.');
+      const userId = String(user.id);
+      const schoolId = String(session.school.id);
+      const db = await database(session.school.id);
+      let currentUsers = await db.get('accountUsers', 'users') ?? users;
+      const [pendingSettings, queuedScans] = await Promise.all([
+        db.getAll('pendingSettings'),
+        db.getAll('queue'),
+      ]);
+      if (pendingSettings.some((operation) =>
+        operation.kind === 'staff-schedule' && operation.user_id === userId)) {
+        await syncPendingSettings();
+        const remainingSettings = await db.getAll('pendingSettings');
+        if (remainingSettings.some((operation) =>
+          operation.kind === 'staff-schedule' && operation.user_id === userId)) {
+          throw new Error('Jadwal pegawai masih menunggu sinkronisasi. Coba lagi setelah sinkron.');
+        }
+      }
+      if (queuedScans.some((scan) =>
+        scan.person_type === 'employee' && String(scan.id_peserta) === userId && scan.status_sync === 'pending')) {
+        throw new Error('Absensi pegawai masih menunggu sinkronisasi. Sinkronkan antrean sebelum menghapus pegawai.');
+      }
+      const queuedChanges = await db.getAll('pendingAccountChanges');
+      if (queuedChanges.some((change) => change.user_id === userId && change.school_id === schoolId)) {
+        await syncPendingAccountChanges();
+        const remainingChanges = await db.getAll('pendingAccountChanges');
+        if (remainingChanges.some((change) => change.user_id === userId && change.school_id === schoolId)) {
+          throw new Error('Perubahan sebelumnya masih menunggu sinkronisasi. Coba lagi setelah koneksi stabil.');
+        }
+        currentUsers = await db.get('accountUsers', 'users') ?? currentUsers;
+      }
+      await request(`/school/users/${encodeURIComponent(userId)}`, session.token, { method: 'DELETE' });
+      const nextUsers = currentUsers.filter((item) => String(item.id) !== userId);
+      setUsers(nextUsers);
+      setScannableEmployees((current) => current.filter((employee) => String(employee.id) !== userId));
+      setPendingAccountUserIds((current) => {
+        const next = new Set(current);
+        next.delete(userId);
+        return next;
+      });
+      setSelectedAccountUserIds((current) => {
+        const next = new Set(current);
+        next.delete(userId);
+        return next;
+      });
+      let cacheWarning = '';
+      try {
+        const transaction = db.transaction(['accountUsers', 'employees'], 'readwrite');
+        await Promise.all([
+          transaction.objectStore('accountUsers').put(nextUsers, 'users'),
+          transaction.objectStore('employees').delete(userId),
+        ]);
+        await transaction.done;
+      } catch (reason) {
+        console.error('Pengguna masuk Kotak Sampah, tetapi cache perangkat gagal diperbarui.', reason);
+        cacheWarning = ' Cache perangkat belum diperbarui.';
+      }
+      try {
+        appendActivityLog(schoolId, {
+          actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+          action: 'Hapus pengguna ke Kotak Sampah',
+          target: String(user.display_name ?? user.username ?? userId),
+        });
+      } catch (reason) {
+        console.error('Pengguna masuk Kotak Sampah, tetapi log aktivitas lokal gagal disimpan.', reason);
+        cacheWarning += ' Log aktivitas lokal gagal disimpan.';
+      }
+      setMessage(`Pengguna berhasil dipindahkan ke Kotak Sampah.${cacheWarning}`, Boolean(cacheWarning));
+      return null;
+    } catch (reason) {
+      const errorMessage = reason instanceof Error ? reason.message : 'Pengguna gagal dipindahkan ke Kotak Sampah.';
+      setMessage(errorMessage, true);
+      return errorMessage;
+    }
+  }
+
+  async function moveStaffToTrash(staff: { id: string; name: string }, confirmed = false): Promise<string | null> {
+    if (!session) return 'Sesi pengguna tidak tersedia.';
+    if (!confirmed && !await requestConfirmation({
+      title: 'Hapus pegawai',
+      message: `Data ${formatDisplayName(staff.name)} akan dipindahkan ke Kotak Sampah dan dapat dipulihkan selama 30 hari.`,
+      confirmLabel: 'Pindahkan ke Kotak Sampah',
+    })) return null;
+    try {
+      if (!connected) throw new Error('Penghapusan pegawai memerlukan koneksi internet. Data belum diubah.');
+      const employeeId = String(staff.id);
+      const db = await database(session.school.id);
+      const [pendingSettings, queuedScans] = await Promise.all([
+        db.getAll('pendingSettings'),
+        db.getAll('queue'),
+      ]);
+      if (pendingSettings.some((operation) =>
+        operation.kind === 'staff-schedule' && operation.user_id === employeeId)) {
+        await syncPendingSettings();
+        const remainingSettings = await db.getAll('pendingSettings');
+        if (remainingSettings.some((operation) =>
+          operation.kind === 'staff-schedule' && operation.user_id === employeeId)) {
+          throw new Error('Jadwal pegawai masih menunggu sinkronisasi. Coba lagi setelah sinkron.');
+        }
+      }
+      if (queuedScans.some((scan) =>
+        scan.person_type === 'employee' && String(scan.id_peserta) === employeeId && scan.status_sync === 'pending')) {
+        throw new Error('Absensi pegawai masih menunggu sinkronisasi. Sinkronkan antrean sebelum menghapus pegawai.');
+      }
+      await request(`/school/employees/${encodeURIComponent(employeeId)}`, session.token, { method: 'DELETE' });
+      setStaffRecords((current) => current.filter((employee) => employee.id !== employeeId));
+      setScannableEmployees((current) => current.filter((employee) => employee.id !== employeeId));
+      const transaction = db.transaction(['employees', 'staffRoster'], 'readwrite');
+      await Promise.all([
+        transaction.objectStore('employees').delete(employeeId),
+        transaction.objectStore('staffRoster').delete(employeeId),
+      ]);
+      await transaction.done;
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: 'Hapus pegawai ke Kotak Sampah',
+        target: formatDisplayName(staff.name),
+      });
+      setMessage('Pegawai berhasil dipindahkan ke Kotak Sampah.');
+      return null;
+    } catch (reason) {
+      const errorMessage = reason instanceof Error ? reason.message : 'Pegawai gagal dipindahkan ke Kotak Sampah.';
+      setMessage(errorMessage, true);
+      return errorMessage;
+    }
+  }
+
+  function openNewAccountUser() {
+    setGeneratedResetPassword('');
+    setShowAccountPassword(false);
+    setAccountPhotoLoading(false);
+    setAccountUserForm({
+      id: '',
+      display_name: '',
+      username: '',
+      whatsapp_phone: '',
+      role_id: '',
+      is_active: true,
+      password: '',
+      profile_photo_data: null,
+      profile_photo_changed: false,
+    });
+    setAccountUserModalOpen(true);
+  }
+
+  async function openEditAccountUser(user: Record<string, unknown>) {
+    const userId = String(user.id ?? '');
+    setGeneratedResetPassword('');
+    setShowAccountPassword(false);
+    setAccountUserForm({
+      id: userId,
+      display_name: String(user.display_name ?? ''),
+      username: String(user.username ?? ''),
+      whatsapp_phone: String(user.whatsapp_phone ?? ''),
+      role_id: String(user.role_id ?? ''),
+      is_active: Number(user.is_active) === 1,
+      password: '',
+      profile_photo_data: null,
+      profile_photo_changed: false,
+    });
+    setAccountUserModalOpen(true);
+    setAccountPhotoLoading(connected);
+    if (!connected || !session) return;
+    try {
+      const photo = await request<{ profile_photo_data?: string | null }>(
+        `/school/users/${encodeURIComponent(userId)}/profile-photo`,
+        session.token,
+      );
+      setAccountUserForm((current) => current.id === userId && !current.profile_photo_changed
+        ? { ...current, profile_photo_data: photo.profile_photo_data ?? null }
+        : current);
+    } catch (reason) {
+      if (isNetworkUnavailableError(reason)) {
+        setOfflineMode(true);
+      } else {
+        setMessage(reason instanceof Error ? reason.message : 'Foto profil pengguna gagal dimuat.', true);
+      }
+    } finally {
+      setAccountPhotoLoading(false);
+    }
+  }
+
+  function closeAccountUserModal() {
+    setAccountUserModalOpen(false);
+    setGeneratedResetPassword('');
+    setShowAccountPassword(false);
+    setAccountPhotoLoading(false);
+    setAccountUserForm({
+      id: '',
+      display_name: '',
+      username: '',
+      whatsapp_phone: '',
+      role_id: '',
+      is_active: true,
+      password: '',
+      profile_photo_data: null,
+      profile_photo_changed: false,
+    });
+  }
+
+  async function queueAccountUserUpdate(
+    accountUserId: string,
+    payload: AccountUserUpdate,
+    role: Record<string, unknown>,
+  ) {
+    if (!session) throw new Error('Sesi sekolah tidak tersedia.');
+    const currentUser = users.find((item) => String(item.id) === accountUserId);
+    if (!currentUser) throw new Error('Pengguna tidak tersedia di daftar lokal. Muat ulang data sebelum mengedit.');
+    const localUser = {
+      ...currentUser,
+      ...payload,
+      role_name: String(role.role_name ?? role.name ?? ''),
+    };
+    const nextUsers = users.map((item) =>
+      String(item.id) === accountUserId ? localUser : item);
+    await queueAccountChange({
+      id: createSettingsRevision(),
+      school_id: String(session.school.id),
+      user_id: accountUserId,
+      created_at: new Date().toISOString(),
+      kind: 'update',
+      payload,
+    }, nextUsers);
+    setUsers(nextUsers);
+    setPendingAccountUserIds((current) => new Set(current).add(accountUserId));
+    if (updateCachedCurrentUser(accountUserId, payload)) {
+      setMessage('Perubahan pengguna disimpan di perangkat dan menunggu sinkronisasi.');
+    }
+  }
+
+  async function saveAccountUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session) return;
+    if (!accountUserForm.id && !connected) {
+      setMessage('Tambah pengguna memerlukan koneksi internet agar password tidak disimpan sebagai operasi pending.', true);
+      return;
+    }
+    const role = roles.find((item) => String(item.id) === accountUserForm.role_id);
+    if (!role) {
+      setMessage('Pilih role pengguna yang valid.', true);
+      return;
+    }
+    const normalizedUsername = accountUserForm.username.trim().toLocaleLowerCase('id');
+    const duplicateUsername = users.find((user) =>
+      String(user.id) !== accountUserForm.id &&
+      String(user.username ?? '').trim().toLocaleLowerCase('id') === normalizedUsername);
+    if (duplicateUsername) {
+      setMessage(`Username ${accountUserForm.username.trim()} sudah digunakan oleh pengguna lain.`, true);
+      return;
+    }
+    const payload: AccountUserUpdate = {
+      display_name: accountUserForm.display_name.trim(),
+      username: accountUserForm.username.trim(),
+      whatsapp_phone: accountUserForm.whatsapp_phone.trim(),
+      role_id: accountUserForm.role_id,
+      is_active: accountUserForm.is_active,
+      ...(accountUserForm.profile_photo_changed
+        ? { profile_photo_data: accountUserForm.profile_photo_data }
+        : {}),
+    };
+    setBusy(true);
+    try {
+      if (accountUserForm.id) {
+        const accountUserId = accountUserForm.id;
+        if (!connected) {
+          await queueAccountUserUpdate(accountUserId, payload, role);
+        } else {
+          const db = await database(session.school.id);
+          let currentUsers = await db.get('accountUsers', 'users') ?? users;
+          const queuedChanges = await db.getAll('pendingAccountChanges');
+          if (queuedChanges.some((change) => change.user_id === accountUserId && change.school_id === String(session.school.id))) {
+            await syncPendingAccountChanges();
+            const remainingChanges = await db.getAll('pendingAccountChanges');
+            if (remainingChanges.some((change) => change.user_id === accountUserId && change.school_id === String(session.school.id))) {
+              throw new Error('Perubahan sebelumnya masih menunggu sinkronisasi. Coba lagi setelah koneksi stabil.');
+            }
+            currentUsers = await db.get('accountUsers', 'users') ?? currentUsers;
+          }
+          const result = await request<{ user?: Record<string, unknown> }>(
+            `/school/users/${accountUserId}`,
+            session.token,
+            { method: 'PATCH', body: payload },
+          ).catch(async (reason: unknown) => {
+            if (!isNetworkUnavailableError(reason)) throw reason;
+            setOfflineMode(true);
+            await queueAccountUserUpdate(accountUserId, payload, role);
+            return null;
+          });
+          if (result) {
+            const savedUser = result.user;
+            if (!savedUser) throw new Error('Backend tidak mengembalikan data pengguna yang berhasil diperbarui.');
+            const updatedUsers = currentUsers.map((item) =>
+              String(item.id) === accountUserId ? savedUser : item);
+            setUsers(updatedUsers);
+            let cacheFailed = false;
+            try {
+              await persistAccountUsersCache(session.school.id, updatedUsers);
+            } catch (reason) {
+              console.error('Pengguna diperbarui di server tetapi cache perangkat gagal diperbarui.', reason);
+              cacheFailed = true;
+            }
+            const sessionCached = updateCachedCurrentUser(accountUserId, payload);
+            if (cacheFailed) {
+              setMessage('Data pengguna tersimpan di server, tetapi cache perangkat gagal diperbarui.', true);
+            } else if (sessionCached) {
+              setMessage('Data pengguna berhasil diperbarui.');
+            }
+          }
+        }
+      } else {
+        const result = await request<{ user?: Record<string, unknown> }>('/school/users', session.token, {
+          method: 'POST',
+          body: {
+            ...payload,
+            classroom_id: session.user.classroom_id ?? null,
+            password: accountUserForm.password,
+            profile_photo_data: accountUserForm.profile_photo_data,
+          },
+        });
+        const createdUser = result.user;
+        if (!createdUser) throw new Error('Backend tidak mengembalikan data pengguna yang berhasil dibuat.');
+        const nextUsers = [...users, createdUser];
+        setUsers(nextUsers);
+        setAccountTablePage(Math.max(1, Math.ceil((users.length + 1) / TABLE_PAGE_SIZE)));
+        try {
+          await persistAccountUsersCache(session.school.id, nextUsers);
+          setMessage('Pengguna berhasil ditambahkan.');
+        } catch (reason) {
+          console.error('Pengguna dibuat di server tetapi cache perangkat gagal diperbarui.', reason);
+          setMessage('Pengguna berhasil dibuat di server, tetapi cache perangkat gagal diperbarui.', true);
+        }
+
+      }
+      closeAccountUserModal();
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Data pengguna gagal disimpan.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetAccountUserPassword() {
+    if (!session || !accountUserForm.id || !connected) return;
+    if (!await requestConfirmation({
+      title: 'Reset password pengguna',
+      message: `Buat password acak baru untuk ${accountUserForm.username}? Password lama akan langsung tidak berlaku dan password baru hanya ditampilkan sekali.`,
+      confirmLabel: 'Reset password',
+    })) return;
+    setBusy(true);
+    setGeneratedResetPassword('');
+    try {
+      const result = await request<{ temporary_password?: string; message?: string }>(
+        `/school/users/${encodeURIComponent(accountUserForm.id)}/reset-password`,
+        session.token,
+        { method: 'POST' },
+      );
+      if (!result.temporary_password) {
+        throw new Error('Backend tidak mengembalikan password sementara.');
+      }
+      setGeneratedResetPassword(result.temporary_password);
+      try {
+        appendActivityLog(String(session.school.id), {
+          actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+          action: 'Reset password pengguna',
+          target: accountUserForm.username,
+        });
+      } catch (reason) {
+        console.error('Password pengguna direset, tetapi log aktivitas lokal gagal disimpan.', reason);
+        setMessage('Password berhasil direset dan ditampilkan sekali, tetapi log aktivitas lokal gagal disimpan.', true);
+        return;
+      }
+      setMessage(result.message ?? 'Password berhasil direset. Salin password dan sampaikan dengan aman.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Password pengguna gagal direset.', true);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -3713,6 +6428,32 @@ export default function App() {
     setScannerMenuOpen(true);
   }
 
+  function availableCustomAttendanceEvents(): CustomAttendanceEvent[] {
+    const today = schoolDateAt(new Date(), settings.timezone || 'Asia/Jakarta');
+    const weekday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+    return customAttendanceEvents.filter((item) =>
+      item.active &&
+      item.startDate <= today &&
+      item.endDate >= today &&
+      item.weekdays.includes(weekday),
+    );
+  }
+
+  function requestAttendanceModeChange() {
+    const target = scannerAttendanceMode === 'regular' ? 'event' : 'regular';
+    const eventOptions = availableCustomAttendanceEvents();
+    setAttendanceModeTarget(target);
+    setAttendanceEventSelection(
+      eventOptions.some((item) => item.id === attendanceEventId)
+        ? attendanceEventId
+        : eventOptions[0]?.id ?? '',
+    );
+    setScannerMenuTarget('attendance-mode');
+    setScannerMenuPin('');
+    setError('');
+    setScannerMenuOpen(true);
+  }
+
   function continueToScannerMenuTarget(target: ScannerMenuTarget) {
     setScannerMenuOpen(false);
     setScannerMenuPin('');
@@ -3724,6 +6465,11 @@ export default function App() {
       setError('');
       setNotice('');
       void resetLocalHistory();
+    } else if (target === 'attendance-mode') {
+      setScannerAttendanceMode(attendanceModeTarget);
+      if (attendanceModeTarget === 'event') setAttendanceEventId(attendanceEventSelection);
+      setError('');
+      setNotice('');
     } else {
       setPage(target);
     }
@@ -3736,8 +6482,18 @@ export default function App() {
     if (!session || !scannerMenuTarget) return;
     const target = scannerMenuTarget;
     if (!connected) {
+      if (target === 'attendance-mode') {
+        setError('Koneksi internet diperlukan untuk memverifikasi PIN dan mengganti mode absensi.');
+        return;
+      }
       setOfflineMode(true);
       continueToScannerMenuTarget(target);
+      return;
+    }
+    if (target === 'attendance-mode' &&
+        attendanceModeTarget === 'event' &&
+        !availableCustomAttendanceEvents().some((item) => item.id === attendanceEventSelection)) {
+      setError('Tidak ada event aktif pada jadwal hari ini. Atur event terlebih dahulu di Pengaturan > Custom Jadwal.');
       return;
     }
     setScannerUnlockBusy(true);
@@ -3748,7 +6504,9 @@ export default function App() {
       });
       continueToScannerMenuTarget(target);
     } catch (reason) {
-      if (markOfflineIfNeeded(reason)) {
+      if (target === 'attendance-mode' && isNetworkUnavailableError(reason)) {
+        setError('PIN tidak dapat diverifikasi tanpa koneksi internet. Mode absensi tidak berubah.');
+      } else if (markOfflineIfNeeded(reason)) {
         continueToScannerMenuTarget(target);
       } else {
         setError(reason instanceof Error ? reason.message : 'PIN scanner tidak benar.');
@@ -3760,6 +6518,27 @@ export default function App() {
 
   async function submitManualAttendance() {
     if (manualAttendanceBusy) return;
+    if (manualAttendanceTarget === 'employee') {
+      const employee = staffRecords.find((staff) => staff.id === manualParticipantId);
+      if (!employee?.qr_code.trim()) {
+        setError(employee ? 'QR/Barcode pegawai belum diisi.' : 'Pilih pegawai terlebih dahulu.');
+        return;
+      }
+      setManualAttendanceBusy(true);
+      try {
+        const saved = await handleScan(employee.qr_code, 'MANUAL_INPUT');
+        if (saved) {
+          setManualAttendanceOpen(false);
+          setManualAttendanceQuery('');
+          setManualParticipantId('');
+          setManualAttendanceTarget('participant');
+          setPage('scanner');
+        }
+      } finally {
+        setManualAttendanceBusy(false);
+      }
+      return;
+    }
     const participant = participants.find((item) => String(item.id) === manualParticipantId);
     if (!participant) {
       setError('Pilih peserta terlebih dahulu.');
@@ -3773,6 +6552,7 @@ export default function App() {
         setManualAttendanceOpen(false);
         setManualAttendanceQuery('');
         setManualParticipantId('');
+        setManualAttendanceTarget('participant');
         setPage('scanner');
       }
     } finally {
@@ -3835,9 +6615,40 @@ export default function App() {
       setSchoolBranding(result.branding);
       setSchoolBrandingName(result.branding.application_name);
       setSchoolLogoUpload('');
+      const identityExtra = {
+        ...schoolIdentityExtra,
+        npsn: numericDigits(schoolIdentityExtra.npsn),
+        contact: numericDigits(schoolIdentityExtra.contact),
+      };
+      setSchoolIdentityExtra(identityExtra);
+      localStorage.setItem(`${SCHOOL_IDENTITY_EXTRA_KEY_PREFIX}:${session.school.id}`, JSON.stringify(identityExtra));
       setMessage('Nama aplikasi dan logo sekolah berhasil disimpan.');
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Identitas sekolah gagal disimpan.', true);
+    } finally {
+      setSchoolBrandingBusy(false);
+    }
+  }
+
+  async function updateSchoolTheme(theme: SchoolTheme) {
+    if (!session) return;
+    setSchoolBrandingBusy(true);
+    try {
+      const result = await request<{ branding: SchoolBranding }>('/school/branding', session.token, {
+        method: 'PUT',
+        body: {
+          application_name: schoolBrandingName.trim() || session.school.name,
+          theme,
+          ...(schoolLogoUpload ? { logo_data_url: schoolLogoUpload } : {}),
+        },
+      });
+      const db = await database(session.school.id);
+      await db.put('branding', result.branding, 'school');
+      setSchoolBranding(result.branding);
+      setSchoolLogoUpload('');
+      setMessage('Tema warna scanner berhasil disimpan.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Tema warna scanner gagal disimpan.', true);
     } finally {
       setSchoolBrandingBusy(false);
     }
@@ -4224,39 +7035,176 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!session || page !== 'roles') return;
-    if (hasPermission(session.user.permissions, 'school.roles.view')) {
+    try { localStorage.setItem('ruang_hadir_sidebar_collapsed', String(sidebarCollapsed)); }
+    catch { /* Penyimpanan sidebar bersifat opsional. */ }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    if (page === 'settings-identity' || page === 'participants' || page === 'classrooms' || page === 'extracurriculars' || page === 'roles') {
+      setMasterMenuOpen(true);
+      setSettingsMenuOpen(false);
+    } else if (page.startsWith('settings-') || page === 'accounts') {
+      setSettingsMenuOpen(true);
+      setMasterMenuOpen(false);
+    } else {
+      setMasterMenuOpen(false);
+      setSettingsMenuOpen(false);
+    }
+  }, [page]);
+
+  useEffect(() => {
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (!session) {
+      if (currentUrl !== '/login') window.history.replaceState({ page: 'login' }, '', '/login');
+      lastRouteRef.current = { page, authenticated: false };
+      return;
+    }
+
+    const targetPath = getPathForPage(page) ?? '/beranda';
+    const parameters = new URLSearchParams(window.location.search);
+    const targetUrl = `${targetPath}${page === 'billing' && parameters.get('billing') === 'return' ? '?billing=return' : ''}`;
+    if (currentUrl !== targetUrl) {
+      const currentPage = getPageFromLocation(window.location.search, window.location.hash, window.location.pathname);
+      const isInAppNavigation = lastRouteRef.current.authenticated
+        && page !== lastRouteRef.current.page
+        && currentPage === lastRouteRef.current.page;
+      window.history[isInAppNavigation ? 'pushState' : 'replaceState']({ page }, '', targetUrl);
+    }
+    lastRouteRef.current = { page, authenticated: true };
+  }, [page, session]);
+
+  useEffect(() => {
+    function handlePopState() {
+      if (!session) {
+        window.history.replaceState({ page: 'login' }, '', '/login');
+        return;
+      }
+      const nextPage = getPageFromLocation(window.location.search, window.location.hash, window.location.pathname);
+      if (nextPage) {
+        setPage(nextPage);
+        return;
+      }
+      window.history.replaceState({ page: 'dashboard' }, '', '/beranda');
+      setPage('dashboard');
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    if ((page === 'accounts' || page === 'roles') && hasPermission(session.user.permissions, 'school.roles.view')) {
       void request<unknown>('/school/roles', session.token)
-        .then((result) => setRoles(unwrapArray(result, 'roles')))
-        .catch((reason: unknown) => setMessage(reason instanceof Error ? reason.message : 'Role gagal dimuat.', true));
+        .then((result) => {
+          if (active) setRoles(unwrapArray(result, 'roles'));
+        })
+        .catch((reason: unknown) => {
+          if (active) setMessage(reason instanceof Error ? reason.message : 'Role gagal dimuat.', true);
+        });
     }
-    if (hasPermission(session.user.permissions, 'school.users.view')) {
-      void request<unknown>('/school/users', session.token)
-        .then((result) => setUsers(unwrapArray(result, 'users')))
-        .catch((reason: unknown) => setMessage(reason instanceof Error ? reason.message : 'Akun sekolah gagal dimuat.', true));
+    if ((page === 'accounts' || page === 'roles' || page === 'settings-attendance' || page === 'reports' || page === 'extracurriculars') && hasPermission(session.user.permissions, 'school.users.view')) {
+      if (page === 'accounts' || page === 'roles') {
+        void (async () => {
+          const db = await database(session.school.id);
+          const [cachedUsers, pendingChanges] = await Promise.all([
+            db.get('accountUsers', 'users'),
+            db.getAll('pendingAccountChanges'),
+          ]);
+          const schoolPendingChanges = pendingChanges
+            .filter((change) => change.school_id === String(session.school.id))
+            .sort((left, right) => left.created_at.localeCompare(right.created_at));
+          const applyPendingChanges = (records: Record<string, unknown>[]) => {
+            const byId = new Map(records.map((user) => [String(user.id), user]));
+            for (const change of schoolPendingChanges) {
+              const existing = byId.get(change.user_id);
+              if (!existing) continue;
+              if (change.kind === 'deactivate') {
+                byId.set(change.user_id, { ...existing, is_active: 0 });
+              } else if (change.payload) {
+                const role = roles.find((item) => String(item.id) === change.payload?.role_id);
+                byId.set(change.user_id, {
+                  ...existing,
+                  ...change.payload,
+                  role_name: String(role?.role_name ?? existing.role_name ?? ''),
+                });
+              }
+            }
+            return [...byId.values()];
+          };
+          if (!active) return;
+          setUsers(applyPendingChanges(cachedUsers ?? []));
+          setPendingAccountUserIds(new Set(schoolPendingChanges.map((change) => change.user_id)));
+          if (!online || offlineMode) return;
+          try {
+            const result = await request<unknown>('/school/users', session.token);
+            const serverUsers = unwrapArray<Record<string, unknown>>(result, 'users');
+            const visibleUsers = applyPendingChanges(serverUsers);
+            await db.put('accountUsers', visibleUsers, 'users');
+            if (active) {
+              setUsers(visibleUsers);
+              setPendingAccountUserIds(new Set(schoolPendingChanges.map((change) => change.user_id)));
+            }
+          } catch (reason) {
+            if (!active) return;
+            if (isNetworkUnavailableError(reason)) {
+              setOfflineMode(true);
+              setMessage('Daftar pengguna dimuat dari cache perangkat. Perubahan akun akan disinkronkan saat koneksi pulih.');
+            } else {
+              setMessage(reason instanceof Error ? reason.message : 'Daftar pengguna gagal dimuat.', true);
+            }
+          }
+        })().catch((reason: unknown) => {
+          if (active) setMessage(reason instanceof Error ? reason.message : 'Cache pengguna gagal dimuat.', true);
+        });
+      } else {
+        void request<unknown>('/school/users', session.token)
+          .then((result) => {
+            if (active) setUsers(unwrapArray(result, 'users'));
+          })
+          .catch((reason: unknown) => {
+            if (active) setMessage(reason instanceof Error ? reason.message : 'Daftar pengguna gagal dimuat.', true);
+          });
+      }
     }
-  }, [page, session?.token]);
+    return () => { active = false; };
+  }, [page, session?.token, connectivityVersion, online, offlineMode]);
+
+  function openSettingsSection(section: SettingsModule) {
+    setMobileNavOpen(false);
+    setSettingsMenuOpen(section !== 'identity');
+    setMasterMenuOpen(section === 'identity');
+    setPage(`settings-${section}`);
+  }
 
   const navItems = useMemo(() => {
-    const items: { id: Page; label: string; permission?: Permission | Permission[] }[] = [
-      { id: 'scanner', label: 'Scanner', permission: 'scanner.use' },
-      { id: 'dashboard', label: 'Ringkasan & Rekap', permission: ['dashboard.view', 'attendance.view'] },
-      { id: 'participants', label: 'Peserta', permission: 'participants.view' },
-      { id: 'settings', label: 'Pengaturan', permission: 'settings.operational.view' },
-      { id: 'roles', label: 'Akun & Role', permission: ['school.users.view', 'school.roles.view'] },
-      { id: 'downloads', label: 'Unduh APK' },
-      ...(session?.user.role_key === 'admin-sekolah' ? [{ id: 'billing' as const, label: 'Langganan' }] : []),
+    const items: { id: Page; label: string; group?: 'master' | 'settings'; permission?: Permission | Permission[] }[] = [
+      { id: 'dashboard', label: 'Beranda', permission: ['dashboard.view', 'attendance.view'] },
+      { id: 'scanner', label: 'Absensi Kehadiran', permission: 'scanner.use' },
+      { id: 'reports', label: 'Monitoring Kehadiran', permission: 'attendance.view' },
+      { id: 'settings-identity', label: 'Identitas Sekolah', group: 'master', permission: 'settings.operational.view' },
+      { id: 'roles', label: 'Data Pegawai', group: 'master', permission: ['school.users.view', 'school.users.edit'] },
+      { id: 'participants', label: 'Data Siswa', group: 'master', permission: 'participants.view' },
+      { id: 'classrooms', label: 'Data Kelas', group: 'master', permission: 'participants.view' },
+      { id: 'extracurriculars', label: 'Data Ekstrakurikuler', group: 'master', permission: 'participants.view' },
+      { id: 'settings-scanner', label: 'Pengaturan Scanner', group: 'settings', permission: 'settings.operational.view' },
+      { id: 'settings-attendance', label: 'Pengaturan Absensi', group: 'settings', permission: 'settings.operational.view' },
+      { id: 'settings-schedule', label: 'Jadwal default', permission: 'settings.operational.view' },
+      { id: 'settings-custom-schedule', label: 'Custom Jadwal', permission: 'settings.operational.view' },
+      { id: 'accounts', label: 'Manajemen Pengguna', group: 'settings', permission: ['school.users.view', 'school.users.edit', 'school.roles.view', 'school.roles.edit'] },
+      { id: 'settings-gateway', label: 'WA Gateway', group: 'settings', permission: 'settings.operational.view' },
+      ...(session?.user.role_key === 'admin-sekolah' ? [{ id: 'settings-backup' as const, label: 'Backup dan Restore', group: 'settings' as const }] : []),
+      { id: 'settings-trash', label: 'Kotak Sampah', group: 'settings', permission: 'settings.operational.view' },
+      { id: 'settings-activity-log', label: 'Log aktivitas', group: 'settings', permission: 'settings.operational.view' },
+      { id: 'downloads', label: 'Layanan Aplikasi' },
     ];
     return items.filter((item) => !item.permission || (Array.isArray(item.permission)
       ? item.permission.some((permission) => can(permission))
       : can(item.permission)));
   }, [session?.user.permissions, session?.user.role_key]);
-  const confirmationPrompt = confirmationDialog ? <div
+  const confirmationPrompt = confirmationDialog ? createPortal(<div
     className="pin-modal-backdrop"
     role="presentation"
-    onMouseDown={(event) => {
-      if (event.target === event.currentTarget) resolveConfirmation(false);
-    }}
   >
     <section className="pin-modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
       <div className="pin-modal-icon" aria-hidden="true">!</div>
@@ -4267,7 +7215,7 @@ export default function App() {
         <button type="button" className="button danger" onClick={() => resolveConfirmation(true)}>{confirmationDialog.confirmLabel}</button>
       </div>
     </section>
-  </div> : null;
+  </div>, document.body) : null;
 
   if (!session) {
     return (
@@ -4396,42 +7344,501 @@ export default function App() {
     );
   }
 
+  const visibleNotifications = notificationEntries
+    .filter((entry) => !dismissedNotificationIds.includes(entry.id))
+    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  const unreadNotificationCount = visibleNotifications.filter((entry) =>
+    !readNotificationIds.includes(entry.id)).length;
+  const filteredParticipants = participants
+    .filter((participant) => {
+      const query = participantSearch.trim().toLocaleLowerCase('id');
+      return !query || [participant.full_name, participant.nisn]
+        .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query));
+    })
+    .filter((participant) => !participantClassFilter || participant.classroom_id === participantClassFilter)
+    .filter((participant) => !participantGenderFilter || participant.gender === participantGenderFilter);
+  const participantPageCount = Math.max(1, Math.ceil(filteredParticipants.length / TABLE_PAGE_SIZE));
+  const currentParticipantPage = Math.min(participantTablePage, participantPageCount);
+  const visibleParticipants = filteredParticipants.slice(
+    (currentParticipantPage - 1) * TABLE_PAGE_SIZE,
+    currentParticipantPage * TABLE_PAGE_SIZE,
+  );
+  const filteredAccountUsers = users.filter((user) => {
+    const query = accountSearch.trim().toLocaleLowerCase('id');
+    return !query || [user.display_name, user.username, user.whatsapp_phone]
+      .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query));
+  });
+  const accountPageCount = Math.max(1, Math.ceil(filteredAccountUsers.length / TABLE_PAGE_SIZE));
+  const currentAccountPage = Math.min(accountTablePage, accountPageCount);
+  const visibleAccountUsers = filteredAccountUsers.slice(
+    (currentAccountPage - 1) * TABLE_PAGE_SIZE,
+    currentAccountPage * TABLE_PAGE_SIZE,
+  );
+  const schoolId = String(session.school.id);
+  const localStaffRows = readLocalStaff(schoolId);
+  const localTrashItems: LocalTrashItem[] = localEmployeeTrash.map((item) => {
+    const expiresAt = new Date(Date.parse(item.deletedAt) + 30 * 24 * 60 * 60 * 1000);
+    return {
+      id: item.id,
+      item_type: 'local_employee',
+      summary: item.staff.name,
+      actor_name: item.actorName,
+      deleted_at: item.deletedAt,
+      expires_at: expiresAt.toISOString(),
+      remaining_days: Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000))),
+    };
+  });
+  const allStaffRows = [
+    ...staffRecords.map((staff) => ({
+      id: staff.id,
+      name: staff.name,
+      position: staff.position,
+      phone: staff.phone ?? '',
+      qr_code: staff.qr_code,
+      gender: staff.gender ?? '',
+      active: Number(staff.is_active) !== 0,
+      user: null,
+      is_local: false,
+    })),
+    ...localStaffRows.map((staff) => ({
+      id: staff.id ?? (staff.nip || staff.name),
+      name: staff.name,
+      position: staff.position,
+      phone: staff.phone,
+      qr_code: staff.qr_code ?? '',
+      gender: staff.gender ?? '',
+      active: true,
+      user: null,
+      is_local: true,
+    })),
+  ];
+  const activeEmployeeOptions = allStaffRows
+    .filter((staff) => staff.active)
+    .map((staff) => ({
+      value: staff.name,
+      label: formatDisplayName(staff.name),
+      detail: staff.position || 'Pegawai',
+    }));
+  function employeeOptionsWithCurrentSelection(selectedName: string) {
+    if (!selectedName || activeEmployeeOptions.some((option) => option.value === selectedName)) {
+      return activeEmployeeOptions;
+    }
+    return [
+      ...activeEmployeeOptions,
+      {
+        value: selectedName,
+        label: formatDisplayName(selectedName),
+        detail: 'Pilihan tersimpan sebelumnya',
+      },
+    ];
+  }
+  const employeeRows = allStaffRows;
+  const filteredStaffRows = employeeRows
+    .filter((staff) => !staffPositionFilter || staff.position === staffPositionFilter)
+    .filter((staff) => {
+      const query = staffSearch.trim().toLocaleLowerCase('id');
+      return !query || [staff.name, staff.position, staff.phone].some((value) => value.toLocaleLowerCase('id').includes(query));
+    });
+  const selectableStaffRows = filteredStaffRows;
+  const staffPageCount = Math.max(1, Math.ceil(filteredStaffRows.length / TABLE_PAGE_SIZE));
+  const currentStaffPage = Math.min(staffTablePage, staffPageCount);
+  const visibleStaffRows = filteredStaffRows.slice(
+    (currentStaffPage - 1) * TABLE_PAGE_SIZE,
+    currentStaffPage * TABLE_PAGE_SIZE,
+  );
+
+  async function removeSelectedStaff() {
+    if (!session) return;
+    const selected = employeeRows.filter((staff) =>
+      selectedStaffIds.has(String(staff.id)),
+    );
+    if (!selected.length || !await requestConfirmation({
+      title: 'Hapus pegawai terpilih',
+      message: `${selected.length} pegawai akan dipindahkan ke Kotak Sampah. Data dapat dipulihkan selama 30 hari.`,
+      confirmLabel: 'Pindahkan ke Kotak Sampah',
+    })) return;
+
+    setBusy(true);
+    let processedCount = 0;
+    const failedIds = new Set<string>();
+    const failures: string[] = [];
+    try {
+      for (const staff of selected) {
+        const id = String(staff.id);
+        if (!staff.is_local) {
+          const error = await moveStaffToTrash(staff, true);
+          if (error) {
+            failedIds.add(id);
+            failures.push(`${staff.name}: ${error}`);
+          } else {
+            processedCount += 1;
+          }
+        } else {
+          try {
+            deleteLocalStaff(id);
+            processedCount += 1;
+          } catch (reason) {
+            failedIds.add(id);
+            failures.push(`${staff.name}: ${reason instanceof Error ? reason.message : 'Gagal menghapus data lokal.'}`);
+          }
+        }
+      }
+      setSelectedStaffIds(failedIds);
+      setMessage(failures.length
+        ? `${processedCount} pegawai dipindahkan; ${failures.length} gagal. ${failures.join(' ')}`
+        : `${processedCount} pegawai berhasil dipindahkan ke Kotak Sampah.`, failures.length > 0);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function printSelectedStaffQrs() {
+    const selected = selectedStaffIds.size
+      ? employeeRows.filter((staff) => selectedStaffIds.has(String(staff.id)))
+      : employeeRows;
+    if (!selected.length) {
+      setMessage('Tidak ada data pegawai yang dapat dicetak.', true);
+      return;
+    }
+    const printable = selected.filter((staff) => staff.qr_code.trim());
+    const missingQrCodes = selected.filter((staff) => !staff.qr_code.trim());
+    if (selectedStaffIds.size && missingQrCodes.length) {
+      setMessage(`QR/barcode belum diisi untuk: ${missingQrCodes.map((staff) => staff.name).join(', ')}.`, true);
+      return;
+    }
+    if (!printable.length) {
+      setMessage('Tidak ada QR/barcode pegawai yang dapat dicetak.', true);
+      return;
+    }
+    await printQrCards(printable.map((staff) => ({ name: staff.name, qr_code: staff.qr_code })));
+  }
+
+  const billingContent = (
+    <>
+      {session.school.subscription_expired && <div className="alert warning"><strong>Masa aktif sekolah telah berakhir.</strong> Scan dan fitur operasional dihentikan sampai langganan diperpanjang. Silakan lanjutkan pembayaran di bawah ini.</div>}
+      {session.school.subscription_expired && session.user.role_key !== 'admin-sekolah' && <div className="panel"><p className="muted">Hubungi Admin Sekolah untuk melakukan pembayaran perpanjangan langganan.</p></div>}
+      {billingData && (
+        <>
+          <div className="panel billing-status-panel">
+            <div><small>Status langganan</small><strong>{billingData.subscription.status === 'lifetime' ? 'Lifetime' : billingData.subscription.expired ? 'Kedaluwarsa' : billingData.subscription.status === 'trial' ? 'Uji coba' : 'Aktif'}</strong></div>
+            <div><small>Masa berlaku</small><strong>{billingData.subscription.status === 'lifetime' ? 'Selamanya' : billingData.subscription.expires_at ? new Date(billingData.subscription.expires_at).toLocaleDateString('id-ID') : billingData.subscription.trial_ends_at ? new Date(billingData.subscription.trial_ends_at).toLocaleDateString('id-ID') : 'Belum ditentukan'}</strong></div>
+          </div>
+          {billingData.subscription.status !== 'lifetime' && (
+            <form className="panel billing-form" onSubmit={(event) => void saveBillingEmail(event)}>
+              <h2>Profil tagihan Kasera</h2>
+              <div className="form-grid">
+                <label>Email tagihan
+                  <input type="email" autoComplete="email" maxLength={254} required value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} />
+                </label>
+                <button className="button primary" disabled={billingEmailBusy}>{billingEmailBusy ? 'Menyimpan…' : 'Simpan email tagihan'}</button>
+              </div>
+            </form>
+          )}
+          {billingData.subscription.status !== 'lifetime' && (
+            <form className="panel billing-form" onSubmit={(event) => void startBillingPayment(event)}>
+              <h2>Pilih paket</h2>
+              <div className="form-grid">
+                <label>Paket
+                  <select value={billingPlan} onChange={(event) => setBillingPlan(event.target.value as 'monthly' | 'lifetime')}>
+                    <option value="monthly">Bulanan · {rupiah(billingData.prices.monthly)}</option>
+                    <option value="lifetime">Lifetime · {rupiah(billingData.prices.lifetime)}</option>
+                  </select>
+                </label>
+                <label>Payment gateway
+                  <select value={billingProvider} onChange={(event) => setBillingProvider(event.target.value as 'xendit' | 'duitku' | 'kasera')}>
+                    {billingData.providers.xendit && <option value="xendit">Xendit</option>}
+                    {billingData.providers.duitku && <option value="duitku">Duitku</option>}
+                    {billingData.providers.kasera && <option value="kasera">Kasera</option>}
+                  </select>
+                </label>
+                <label>Email bukti pembayaran<input type="email" autoComplete="email" required maxLength={255} value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} /></label>
+                {billingProvider === 'duitku' && <label>Metode pembayaran
+                  <select required value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
+                    {paymentMethods.map((method) => <option key={method.code} value={method.code}>{method.name}{method.fee ? ` · biaya ${rupiah(method.fee)}` : ''}</option>)}
+                  </select>
+                </label>}
+                <div className="billing-total"><span>Total</span><strong>{rupiah(billingPlan === 'lifetime' ? billingData.prices.lifetime : billingData.prices.monthly)}</strong></div>
+                <button className="button primary" disabled={billingBusy || (!billingData.providers.xendit && !billingData.providers.duitku && !billingData.providers.kasera) || (billingProvider === 'duitku' && !paymentMethod)}>
+                  {billingBusy ? 'Membuat tagihan…' : 'Lanjutkan pembayaran'}
+                </button>
+              </div>
+            </form>
+          )}
+          <div className="panel">
+            <div className="section-title"><div><h2>Riwayat tagihan</h2></div><button className="button secondary" onClick={() => void loadBillingData()}>Muat ulang</button></div>
+            <div className="table-scroll"><table><thead><tr><th>Order</th><th>Paket</th><th>Provider</th><th>Jumlah</th><th>Status</th><th>Tanggal</th><th>Link</th></tr></thead><tbody>
+              {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}</td><td>{new Date(order.created_at).toLocaleString('id-ID')}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td></tr>)}
+              {!billingData.orders.length && <tr><td colSpan={7} className="empty">Belum ada tagihan.</td></tr>}
+            </tbody></table></div>
+          </div>
+        </>
+      )}
+    </>
+  );
+
   return (
-    <div className={page === 'scanner' ? 'portal-shell scanner-active' : 'portal-shell'} data-school-theme={schoolBranding?.theme ?? 'current'}>
+    <div className={`${page === 'scanner' ? 'portal-shell scanner-active' : 'portal-shell'}${sidebarCollapsed && page !== 'scanner' ? ' sidebar-collapsed' : ''}${initialEntrancePending.current ? ' initial-entry' : ''}`} data-school-theme={schoolBranding?.theme ?? 'current'}>
       <header className="topbar">
-        <div className="brand"><div className={`brand-mark${schoolBranding?.logo_data_url ? ' has-logo' : ''}`}>{schoolBranding?.logo_data_url ? <img src={schoolBranding.logo_data_url} alt="" /> : 'RH'}</div><div><strong>{session.school.name}</strong><small>Kode sekolah · {session.school.school_code}</small></div></div>
+        <div className="topbar-page">
+          {page !== 'scanner' && <button className="topbar-menu-toggle" type="button" aria-label="Buka atau tutup menu" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen((open) => !open)}>
+            <span aria-hidden="true"><i /><i /><i /></span>
+          </button>}
+          {page === 'scanner' && <button className="topbar-menu-toggle" type="button" aria-label="Menu" onClick={() => requestScannerMenu('dashboard')}>
+            <span aria-hidden="true"><i /><i /><i /></span>
+          </button>}
+          <div className="topbar-page-copy">
+            <strong>{page === 'billing' ? 'Layanan Aplikasi' : navItems.find((item) => item.id === page)?.label ?? 'Beranda'}</strong>
+          </div>
+        </div>
         <div className="top-actions">
-          <span className={`connection ${connected ? 'online' : 'offline'}`}><i />{connected ? 'Online' : 'Offline'}</span>
-          <span className="pending-pill">{pendingCount} pending</span>
-          {!page ? null : page === 'scanner'
-            ? <button className="button scanner-menu-button" type="button" onClick={() => requestScannerMenu('dashboard')}>Menu</button>
-            : <><span className="user-chip">{session.user.display_name} · {session.user.role_name}</span><button className="button secondary" onClick={() => void signOut()}>Keluar</button></>}
+          {page !== 'scanner' && <div className="topbar-notifications-wrap" ref={notificationWrapRef}>
+            <button
+              className="topbar-notification"
+              type="button"
+              aria-label="Buka notifikasi"
+              aria-expanded={notificationOpen}
+              aria-controls="header-notifications"
+              onClick={() => {
+                const nextOpen = !notificationOpen;
+                if (nextOpen && session) {
+                  setNotificationEntries(readActivityLogs(String(session.school.id)).sort((a, b) =>
+                    new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()));
+                }
+                setNotificationOpen(nextOpen);
+                setProfileMenuOpen(false);
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16l-2-2Z"/><path d="M10 21h4"/></svg>
+              {unreadNotificationCount > 0 && <span className="notification-badge">{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</span>}
+            </button>
+            {notificationOpen && <section className="header-notification-panel" id="header-notifications" aria-label="Notifikasi terbaru">
+              <header className="header-notification-heading">
+                <h2>Notifikasi</h2>
+                <div>
+                  <button type="button" disabled={!unreadNotificationCount} onClick={markAllNotificationsRead}>Tandai dibaca</button>
+                  <button type="button" disabled={!visibleNotifications.length} onClick={clearNotifications}>Bersihkan</button>
+                </div>
+              </header>
+              <div className="header-notification-list">
+                {!visibleNotifications.length && <p className="header-notification-empty">Belum ada notifikasi</p>}
+                {visibleNotifications.map((entry) => (
+                  <article className={`header-notification-item${readNotificationIds.includes(entry.id) ? '' : ' is-unread'}`} key={entry.id}>
+                    <button className="header-notification-content" type="button" onClick={() => markNotificationRead(entry.id)}>
+                      <span className="header-notification-dot" aria-hidden="true" />
+                      <span className="header-notification-copy">
+                        <strong>{entry.action}</strong>
+                        <span>{entry.target}</span>
+                        {entry.note && <small>{entry.note}</small>}
+                        <time dateTime={entry.timestamp} title={new Date(entry.timestamp).toLocaleString('id-ID')}>
+                          {notificationRelativeTime(entry.timestamp)}
+                        </time>
+                      </span>
+                    </button>
+                    <button
+                      className="header-notification-dismiss"
+                      type="button"
+                      aria-label={`Bersihkan notifikasi ${entry.action}`}
+                      onClick={() => dismissNotification(entry.id)}
+                    >×</button>
+                  </article>
+                ))}
+              </div>
+              <p className="header-notification-note">Membersihkan daftar tidak menghapus log aktivitas.</p>
+            </section>}
+          </div>}
+          <span className="topbar-divider" aria-hidden="true" />
+          <div className="topbar-profile-wrap" ref={profileWrapRef}>
+            <button className="topbar-profile" type="button" onClick={() => setProfileMenuOpen((open) => !open)} aria-expanded={profileMenuOpen} aria-label="Buka menu akun pengguna">
+              <span className="topbar-avatar">
+                {session.user.profile_photo_data
+                  ? <img src={session.user.profile_photo_data} alt="" />
+                  : formatDisplayName(session.user.display_name).split(/\s+/).map((part) => part[0] ?? '').join('').slice(0, 2).toUpperCase()}
+              </span>
+            </button>
+            {profileMenuOpen && <div className="topbar-profile-menu" role="menu">
+              <button type="button" role="menuitem" onClick={openProfileDialog}>Edit profil</button>
+              <button className="profile-menu-signout" type="button" role="menuitem" onClick={() => {
+                setProfileMenuOpen(false);
+                setLogoutConfirmationOpen(true);
+              }}>Keluar</button>
+            </div>}
+          </div>
         </div>
       </header>
       <div className={page === 'scanner' ? 'portal-layout kiosk-layout' : 'portal-layout'}>
-        {page !== 'scanner' && <nav className="side-nav" aria-label="Menu sekolah">
-          {navItems.map((item) => (
-            <button key={item.id} data-page={item.id} aria-current={page === item.id ? 'page' : undefined} className={page === item.id ? 'nav-item active' : 'nav-item'} onClick={() => item.id === 'scanner' ? setPage('scanner') : setPage(item.id)}>
-              {item.label}{item.id === 'scanner' && pendingCount > 0 && <span className="nav-badge">{pendingCount}</span>}
+        {page !== 'scanner' && <nav className={`side-nav${mobileNavOpen ? ' is-mobile-open' : ''}${sidebarCollapsed ? ' is-collapsed' : ''}`} aria-label="Menu sekolah">
+          <div className="school-nav-brand">
+            <div className={`brand-mark${schoolBranding?.logo_data_url ? ' has-logo' : ''}`}>{schoolBranding?.logo_data_url ? <img src={schoolBranding.logo_data_url} alt="" /> : 'RH'}</div>
+            <strong>{schoolBranding?.application_name || session.school.name}</strong>
+            <button className="sidebar-minimize" type="button" aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Minimize sidebar'} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={sidebarCollapsed ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'} /></svg>
             </button>
-          ))}
+          </div>
+
+          {can('dashboard.view') && <button data-page="dashboard" aria-current={page === 'dashboard' ? 'page' : undefined} className={page === 'dashboard' ? 'nav-item active' : 'nav-item'} onClick={() => { setMobileNavOpen(false); setPage('dashboard'); }} title="Beranda"><span className="nav-icon"><SidebarIcon kind="home" /></span><span className="nav-label">Beranda</span></button>}
+          {can('scanner.use') && <button data-page="scanner" className="nav-item" onClick={() => { setMobileNavOpen(false); setPage('scanner'); }} title="Absensi Kehadiran"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Absensi Kehadiran</span>{pendingCount > 0 && <span className="nav-badge">{pendingCount}</span>}</button>}
+          {can('attendance.view') && <button data-page="reports" aria-current={page === 'reports' ? 'page' : undefined} className={page === 'reports' ? 'nav-item active' : 'nav-item'} onClick={() => { setMobileNavOpen(false); setPage('reports'); }} title="Monitoring Kehadiran"><span className="nav-icon"><SidebarIcon kind="monitor" /></span><span className="nav-label">Monitoring Kehadiran</span></button>}
+
+          {(can('settings.operational.view') || can('participants.view') || can('school.users.view') || can('school.roles.view')) && <div className="nav-master-group">
+            <button className="nav-group-toggle" type="button" aria-expanded={masterMenuOpen} onClick={() => {
+              if (sidebarCollapsed) setSidebarCollapsed(false);
+              setMasterMenuOpen((open) => {
+                if (!open) setSettingsMenuOpen(false);
+                return !open;
+              });
+            }} title="Master Data">
+              <span className="nav-icon"><SidebarIcon kind="master" /></span>
+              <span className="nav-label">Master Data</span>
+              <svg className={masterMenuOpen ? 'chevron is-open' : 'chevron'} viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
+            </button>
+            <div className={masterMenuOpen ? 'nav-submenu is-open' : 'nav-submenu'}>
+              {can('settings.operational.view') && <button className={page === 'settings-identity' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('identity')} title="Identitas Sekolah"><span className="nav-icon"><SidebarIcon kind="identity" /></span><span className="nav-label">Identitas Sekolah</span></button>}
+              {can('school.users.view') || can('school.users.edit') ? <button className={page === 'roles' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('roles'); }} title="Data Pegawai"><span className="nav-icon"><SidebarIcon kind="staff" /></span><span className="nav-label">Data Pegawai</span></button> : null}
+              {can('participants.view') && <button className={page === 'participants' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('participants'); }} title="Data Siswa"><span className="nav-icon"><SidebarIcon kind="students" /></span><span className="nav-label">Data Siswa</span></button>}
+              {can('participants.view') && <button className={page === 'classrooms' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('classrooms'); }} title="Data Kelas"><span className="nav-icon"><SidebarIcon kind="classroom" /></span><span className="nav-label">Data Kelas</span></button>}
+              {can('participants.view') && <button className={page === 'extracurriculars' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('extracurriculars'); }} title="Data Ekstrakurikuler"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Data Ekstrakurikuler</span></button>}
+            </div>
+          </div>}
+
+          {can('settings.operational.view') && <div className="nav-settings-group">
+            <button className="nav-item nav-group-toggle settings-parent" type="button" aria-expanded={settingsMenuOpen} onClick={() => {
+              if (sidebarCollapsed) setSidebarCollapsed(false);
+              setSettingsMenuOpen((open) => {
+                if (!open) setMasterMenuOpen(false);
+                return !open;
+              });
+            }} title="Pengaturan">
+              <span className="nav-icon"><SidebarIcon kind="settings" /></span><span className="nav-label">Pengaturan</span>
+              <svg className={settingsMenuOpen ? 'chevron is-open' : 'chevron'} viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
+            </button>
+            <div className={settingsMenuOpen ? 'nav-submenu is-open' : 'nav-submenu'}>
+              <button className={page === 'settings-scanner' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('scanner')} title="Pengaturan Scanner"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Pengaturan Scanner</span></button>
+              <button className={page === 'settings-attendance' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('attendance')} title="Pengaturan Absensi"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Pengaturan Absensi</span></button>
+              {(can('school.users.view') || can('school.users.edit') || can('school.roles.view') || can('school.roles.edit')) && <button className={page === 'accounts' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setSettingsMenuOpen(true); setMasterMenuOpen(false); setPage('accounts'); }} title="Manajemen Pengguna"><span className="nav-icon"><SidebarIcon kind="accounts" /></span><span className="nav-label">Manajemen Pengguna</span></button>}
+              <button className={page === 'settings-gateway' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('gateway')} title="WA Gateway"><span className="nav-icon"><SidebarIcon kind="gateway" /></span><span className="nav-label">WA Gateway</span></button>
+              {session.user.role_key === 'admin-sekolah' && <button className={page === 'settings-backup' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('backup')} title="Backup dan Restore"><span className="nav-icon"><SidebarIcon kind="backup" /></span><span className="nav-label">Backup dan Restore</span></button>}
+              <button className={page === 'settings-trash' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('trash')} title="Kotak Sampah"><span className="nav-icon"><SidebarIcon kind="trash" /></span><span className="nav-label">Kotak Sampah</span></button>
+              <button className={page === 'settings-activity-log' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('activity-log')} title="Log aktivitas"><span className="nav-icon"><SidebarIcon kind="activity" /></span><span className="nav-label">Log aktivitas</span></button>
+            </div>
+          </div>}
+
+          <button className={page === 'downloads' || page === 'billing' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => { setMobileNavOpen(false); setPage('downloads'); }} title="Layanan Aplikasi"><span className="nav-icon"><SidebarIcon kind="app" /></span><span className="nav-label">Layanan Aplikasi</span></button>
         </nav>}
-        <main className={page === 'scanner' ? 'content scanner-kiosk' : 'content'}>
+        <main key={page} className={`${page === 'scanner' ? 'content scanner-kiosk page-transition' : 'content page-transition'}${page === 'settings-schedule' ? ' default-schedule-page' : ''}`}>
           {page === 'dashboard' && can('dashboard.view') && (
-            <section>
-              <p className="eyebrow">DASHBOARD SEKOLAH</p>
-              <h1>Ringkasan absensi</h1>
-              <p className="muted">Data operasional untuk {session.school.name}.</p>
-              <div className="metric-grid">
-                <article className="metric-card"><span>Peserta aktif lokal</span><strong>{participants.length}</strong></article>
-                <article className="metric-card"><span>Antrean belum terkirim</span><strong>{pendingCount}</strong></article>
-                <article className="metric-card"><span>Status koneksi</span><strong className={connected ? 'text-green' : 'text-red'}>{connected ? 'Online' : 'Offline'}</strong></article>
+            <section className="home-dashboard">
+              <article className="home-hero-banner">
+                <div>
+                  <h2>Selamat datang, {formatDisplayName(session.user.display_name)}</h2>
+                </div>
+                <button type="button" className="button banner-button" onClick={() => setPage('scanner')}>Mulai Absensi</button>
+              </article>
+              <div className="modern-kpi-grid">
+                <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon blue"><KpiIcon kind="teacher" /></span><button type="button" onClick={() => setPage('settings-attendance')}>Lihat Semua</button></div><p>Kehadiran Pegawai</p><strong>0 / 0</strong><small>Belum ada data pegawai aktif atau kehadiran hari ini</small><div className="kpi-progress"><span style={{ width: '0%' }} /></div></article>
+                <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon green"><KpiIcon kind="student" /></span><button type="button" onClick={() => setPage('reports')}>Lihat Semua</button></div><p>Kehadiran Peserta Didik</p><strong>{presentStudentCount} / {activeStudentCount}</strong><small>Hadir hari ini dari total {activeStudentCount} peserta aktif lokal</small><div className="kpi-progress"><span style={{ width: `${attendancePercentage}%` }} /></div></article>
+                <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon violet"><KpiIcon kind="attendance" /></span><button type="button" onClick={() => setPage('reports')}>Lihat Semua</button></div><p>Persentase Kehadiran Hari Ini</p><strong>{attendancePercentage}%</strong><small>{presentStudentCount} hadir dari {activeStudentCount} peserta aktif</small><div className="kpi-progress"><span style={{ width: `${attendancePercentage}%` }} /></div></article>
+                <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon amber"><KpiIcon kind="classroom" /></span><button type="button" onClick={() => setPage('participants')}>Lihat Semua</button></div><p>Rata-Rata Siswa per Kelas</p><strong>{averageStudentsLabel}</strong><small>Dari {activeStudentCount} siswa di {activeClassroomCount} kelas aktif</small><div className="kpi-progress"><span style={{ width: activeClassroomCount > 0 ? '72%' : '0%' }} /></div></article>
               </div>
+
+              <div className="dashboard-summary-grid">
+                <article className="panel dashboard-status-card">
+                  <div className="section-title"><div><h2>Sinkronisasi operasional</h2></div></div>
+                  <div className="dashboard-status-list">
+                    <div><span>Status koneksi</span><strong className={connected ? 'text-green' : 'text-red'}>{connected ? 'Online' : 'Offline'}</strong></div>
+                    <div><span>Antrean belum terkirim</span><strong>{pendingCount} pending</strong></div>
+                    <div><span>Sinkronisasi terakhir</span><strong>{googleSheetsSettings.last_sync_at ? `Berhasil ${googleSheetsSettings.last_sync_at} UTC` : 'Belum ada sinkronisasi tercatat'}</strong></div>
+                  </div>
+                </article>
+
+                <article className="panel dashboard-attendance-card">
+                  <div className="section-title"><div><h2>Kehadiran Hari Ini</h2></div></div>
+                  <div className="dashboard-attendance-grid">
+                    <div><span>Clock-in</span><strong>{reportRows.filter((row) => row.attendance_date === initialDate && row.check_in_at).length}</strong><small>{reportRows.filter((row) => row.attendance_date === initialDate && row.check_out_at).length} sudah clock-out</small></div>
+                    <div><span>Terlambat</span><strong>{reportRows.filter((row) => row.attendance_date === initialDate && ((row.late_minutes ?? row.menit_terlambat ?? 0) > 0)).length}</strong><small>Peserta terlambat hari ini</small></div>
+                    <div><span>Izin / Sakit</span><strong>{permissionReportRows.filter((row) => row.attendance_date === initialDate).length}</strong><small>{permissionReportRows.filter((row) => row.attendance_date === initialDate && row.permission_in_at).length} sudah kembali</small></div>
+                  </div>
+                  <div className="dashboard-actions">
+                    <button type="button" className="button primary" onClick={() => setPage('scanner')}>Buka Absensi</button>
+                    <button type="button" className="button secondary" onClick={() => setPage('reports')}>Buka Monitoring</button>
+                  </div>
+                </article>
+              </div>
+
+              <article className="panel dashboard-recent-card">
+                <div className="section-title"><div><h2>Scan Terbaru Hari Ini</h2></div></div>
+                <LocalQueueList
+                  schoolId={session.school.id}
+                  refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
+                  todayOnly
+                  compact
+                />
+              </article>
             </section>
+          )}
+          {extracurricularModalOpen && createPortal(
+            <div className="extracurricular-modal-backdrop" role="presentation">
+              <form className="extracurricular-form-modal" onSubmit={(event) => saveExtracurricular(event)} role="dialog" aria-modal="true" aria-labelledby="extracurricular-form-title">
+                <div className="extracurricular-form-heading">
+                  <div><span>‹</span><h2 id="extracurricular-form-title">{extracurricularForm.id ? 'Edit Ekstrakurikuler' : 'Tambah Ekstrakurikuler'}</h2></div>
+                  <button type="button" aria-label="Tutup form ekstrakurikuler" onClick={closeExtracurricularModals}>×</button>
+                </div>
+                <div className="extracurricular-form-content">
+                  <div className="extracurricular-form-left">
+                    <section className="extracurricular-form-card">
+                      <div className="extracurricular-form-card-title"><span>▣</span><div><h3>Informasi Ekstrakurikuler</h3><p>Nama, kategori, dan deskripsi kegiatan</p></div></div>
+                      <div className="extracurricular-form-fields">
+                        <label>Kategori*<SearchableDropdown required value={extracurricularForm.category} options={extracurricularCategories.map((category) => ({ value: category, label: category }))} placeholder="Pilih kategori" searchPlaceholder="Cari kategori" ariaLabel="Pilih kategori" onChange={(category) => setExtracurricularForm((current) => ({ ...current, category }))} /></label>
+                        <label>Nama Ekstrakurikuler*<input required maxLength={120} value={extracurricularForm.name} onChange={(event) => setExtracurricularForm((current) => ({ ...current, name: event.target.value }))} placeholder="Masukkan nama ekstrakurikuler" /></label>
+                        <label className="full">Deskripsi*<textarea required maxLength={300} value={extracurricularForm.description} onChange={(event) => setExtracurricularForm((current) => ({ ...current, description: event.target.value }))} placeholder="Cth: Latihan rutin dan persiapan lomba" /></label>
+                      </div>
+                    </section>
+                    <section className="extracurricular-form-card">
+                      <div className="extracurricular-form-card-title"><span>▣</span><div><h3>Jadwal & Kuota</h3><p>Hari, jam latihan, dan jumlah anggota</p></div></div>
+                      <div className="extracurricular-form-fields schedule">
+                        <label>Hari*<SearchableDropdown required value={extracurricularForm.day} options={weekDays.slice(1).concat(weekDays[0]).map((day) => ({ value: day, label: day }))} placeholder="Pilih hari" searchPlaceholder="Cari hari" ariaLabel="Pilih hari" onChange={(day) => setExtracurricularForm((current) => ({ ...current, day }))} /></label>
+                        <label>Jam Mulai*<ClockTimePicker required ariaLabel="Jam Mulai" value={extracurricularForm.start_time} onChange={(start_time) => setExtracurricularForm((current) => ({ ...current, start_time }))} /></label>
+                        <label>Jam Selesai*<ClockTimePicker required ariaLabel="Jam Selesai" value={extracurricularForm.end_time} onChange={(end_time) => setExtracurricularForm((current) => ({ ...current, end_time }))} /></label>
+                        <label>Kuota*<input required type="number" min={1} value={extracurricularForm.quota} onChange={(event) => setExtracurricularForm((current) => ({ ...current, quota: event.target.value }))} placeholder="Cth: 30 orang" /></label>
+                      </div>
+                    </section>
+                    <section className="extracurricular-form-card">
+                      <div className="extracurricular-form-card-title"><span>♟</span><div><h3>Pembina</h3><p>Pilih pembina internal atau eksternal</p></div></div>
+                      <div className="extracurricular-instructor-type">
+                        <label className={extracurricularForm.instructor_type === 'internal' ? 'is-active' : ''}><input type="radio" checked={extracurricularForm.instructor_type === 'internal'} onChange={() => setExtracurricularForm((current) => ({ ...current, instructor_type: 'internal', instructor_name: '' }))} /><span>Pembina Internal</span></label>
+                        <label className={extracurricularForm.instructor_type === 'external' ? 'is-active' : ''}><input type="radio" checked={extracurricularForm.instructor_type === 'external'} onChange={() => setExtracurricularForm((current) => ({ ...current, instructor_type: 'external', instructor_name: '' }))} /><span>Pembina Eksternal</span></label>
+                      </div>
+                      <label className="extracurricular-instructor-select">{extracurricularForm.instructor_type === 'internal' ? 'Pilih Pembina*' : 'Nama Pembina Eksternal*'}
+                        {extracurricularForm.instructor_type === 'internal'
+                          ? <SearchableDropdown required value={extracurricularForm.instructor_name} options={employeeOptionsWithCurrentSelection(extracurricularForm.instructor_name)} placeholder="Pilih pembina dari Data Pegawai" searchPlaceholder="Cari nama pegawai" ariaLabel="Pilih pembina dari Data Pegawai" onChange={(instructorName) => setExtracurricularForm((current) => ({ ...current, instructor_name: instructorName }))} />
+                          : <input required value={extracurricularForm.instructor_name} onChange={(event) => setExtracurricularForm((current) => ({ ...current, instructor_name: event.target.value }))} placeholder="Masukkan nama pembina eksternal" />}
+                      </label>
+                    </section>
+                  </div>
+                  <section className="extracurricular-form-members">
+                    <div className="extracurricular-member-summary"><span>♙</span><div><h3>Anggota Ekstrakurikuler</h3><p>{extracurricularForm.member_ids.length ? `${extracurricularForm.member_ids.length} anggota dipilih` : 'Belum ada anggota dipilih'}{Number(extracurricularForm.quota) > 0 ? ` · Sisa kuota ${Math.max(0, Number(extracurricularForm.quota) - extracurricularForm.member_ids.length)}` : ''}</p></div></div>
+                    <label className="extracurricular-member-search"><span>⌕</span><input type="search" value={extracurricularMemberSearch} onChange={(event) => setExtracurricularMemberSearch(event.target.value)} placeholder="Cari nama atau NIS" /></label>
+                    <label className="extracurricular-select-all"><input type="checkbox" checked={participants.length > 0 && extracurricularForm.member_ids.length === participants.length} onChange={(event) => setExtracurricularForm((current) => ({ ...current, member_ids: event.target.checked ? participants.map((participant) => String(participant.id)) : [] }))} /><span>Pilih semua</span><small>{participants.length} peserta didik</small></label>
+                    <div className="extracurricular-member-options">
+                      {participants
+                        .filter((participant) => {
+                          const query = extracurricularMemberSearch.trim().toLocaleLowerCase('id');
+                          return !query || participant.full_name.toLocaleLowerCase('id').includes(query) || participant.participant_code.toLocaleLowerCase('id').includes(query);
+                        })
+                        .map((participant) => {
+                          const selected = extracurricularForm.member_ids.includes(String(participant.id));
+                          return <label className={`extracurricular-member-option${selected ? ' is-selected' : ''}`} key={participant.id}><input type="checkbox" checked={selected} onChange={(event) => setExtracurricularForm((current) => ({ ...current, member_ids: event.target.checked ? [...current.member_ids, String(participant.id)] : current.member_ids.filter((id) => id !== String(participant.id)) }))} /><span className="extracurricular-member-copy"><strong>{formatDisplayName(participant.full_name)}</strong><small>NIS/NISN {participant.participant_code || '-'}</small></span></label>;
+                        })}
+                    </div>
+                  </section>
+                </div>
+                <div className="extracurricular-form-footer"><p><i>*</i> Kolom bertanda * wajib diisi</p><div><button type="button" className="button secondary" onClick={() => setExtracurricularModalOpen(false)}>Batal</button><button type="submit" className="button primary">{extracurricularForm.id ? 'Simpan Perubahan' : 'Simpan Ekstrakurikuler'}</button></div></div>
+              </form>
+            </div>,
+            document.body,
           )}
 
           {page === 'scanner' && (
-            <section className="scanner-page" data-school-theme={schoolBranding?.theme ?? 'current'}>
+            <section className="scanner-page" data-school-theme={schoolBranding?.theme ?? 'current'} data-attendance-mode={scannerAttendanceMode}>
               <header className="scan-screen-header">
                 <div className="scan-header-top">
                   <div className="scan-brand">
@@ -4478,30 +7885,31 @@ export default function App() {
                       aria-expanded={cameraControlsExpanded}
                       onClick={() => setCameraControlsExpanded((expanded) => !expanded)}
                     >{cameraControlsExpanded ? 'Tutup' : 'Kamera'}</button>
-                    <select
-                      className="camera-session-select"
-                      aria-label="Sesi absensi"
+                    {scannerAttendanceMode === 'regular' && <SearchableDropdown
+                      className="camera-session-dropdown"
+                      ariaLabel="Sesi absensi"
                       value={attendanceSessionMode}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setAttendanceSessionMode(
-                          value === 'check_in' ||
-                          value === 'check_out' ||
-                          value === 'permission_check_out' ||
-                          value === 'permission_out' ||
-                          value === 'permission_in'
-                            ? value
-                            : 'auto',
-                        );
-                      }}
-                    >
-                      <option value="auto">Otomatis</option>
-                      <option value="check_in">Masuk</option>
-                      <option value="check_out">Pulang</option>
-                      <option value="permission_check_out">Izin Pulang</option>
-                      <option value="permission_out">Izin Keluar</option>
-                      <option value="permission_in">Masuk Kembali</option>
-                    </select>
+                      options={[
+                        { value: 'auto', label: 'Otomatis' },
+                        { value: 'check_in', label: 'Masuk' },
+                        { value: 'check_out', label: 'Pulang' },
+                        { value: 'permission_check_out', label: 'Izin Pulang' },
+                        { value: 'permission_out', label: 'Izin Keluar' },
+                        { value: 'permission_in', label: 'Masuk Kembali' },
+                      ]}
+                      placeholder="Pilih sesi"
+                      searchPlaceholder="Cari sesi absensi"
+                      showSearch={false}
+                      onChange={(value) => setAttendanceSessionMode(
+                        value === 'check_in' ||
+                        value === 'check_out' ||
+                        value === 'permission_check_out' ||
+                        value === 'permission_out' ||
+                        value === 'permission_in'
+                          ? value
+                          : 'auto',
+                      )}
+                    />}
                     {cameraControlsExpanded && <>
                       <select
                         className="camera-facing-select"
@@ -4576,9 +7984,14 @@ export default function App() {
 
               <section className="scan-history-card">
                 <div className="scan-history-heading">
-                  <div><h2>Log kehadiran terbaru</h2><p>Riwayat scan yang tersimpan di perangkat ini</p></div>
+                  <div><h2>Riwayat absen</h2></div>
                   <div className="scan-history-actions">
                     {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
+                    <button
+                      type="button"
+                      className={`button small attendance-mode-button ${scannerAttendanceMode === 'event' ? 'event-mode' : 'regular-mode'}`}
+                      onClick={requestAttendanceModeChange}
+                    >{scannerAttendanceMode === 'event' ? 'Absensi Reguler' : 'Absensi Event'}</button>
                     <button
                       type="button"
                       className="button secondary small history-export-button"
@@ -4597,6 +8010,8 @@ export default function App() {
                 <LocalQueueList
                   schoolId={session.school.id}
                   refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
+                  eventOnly={scannerAttendanceMode === 'event'}
+                  eventId={attendanceEventId}
                 />
               </section>
               {scanPopup && <div className="scan-feedback-layer" aria-live={scanPopup.success ? 'polite' : 'assertive'}>
@@ -4606,9 +8021,55 @@ export default function App() {
             </section>
           )}
 
-          {(page === 'dashboard' || page === 'reports') && can('attendance.view') && (
+          {page === 'reports' && can('attendance.view') && <ReportDashboardPanel
+            reportRows={reportRows}
+            employeeReportRows={employeeReportRows}
+            permissionRows={permissionReportRows}
+            participants={participants}
+            classrooms={classrooms}
+            employees={allStaffRows.map((staff) => ({
+              id: String(staff.id),
+              display_name: staff.name,
+              position: staff.position,
+              is_active: staff.active,
+            }))}
+            reportRangeFrom={reportRangeFrom}
+            reportRangeTo={reportRangeTo}
+            today={initialDate}
+            timeZone={session?.school.timezone ?? 'Asia/Jakarta'}
+            weeklySchedules={settings.weekly_schedules}
+            holidays={settings.holidays}
+            canExport={can('attendance.export')}
+            canEdit={can('attendance.edit')}
+            onRangeChange={(from, to) => {
+              setReportRangeFrom(from);
+              setReportRangeTo(to);
+              setReportMonth(from.slice(0, 7));
+            }}
+            onDownload={(options) => void downloadAttendanceExcel(options)}
+            onAddAttendance={(target = 'participant') => {
+              setManualAttendanceTarget(target);
+              setManualAttendanceQuery('');
+              setManualParticipantId('');
+              setManualAttendanceOpen(true);
+            }}
+            onClearTargets={(targetIds, personType) => deleteReportEntries(
+              (personType === 'employee' ? employeeReportRows : reportRows)
+                .filter((row) => targetIds.includes(String(row.participant_id)) &&
+                  row.attendance_date >= reportRangeFrom &&
+                  row.attendance_date <= reportRangeTo)
+                .map(({ participant_id, attendance_date }) => ({
+                  participant_id,
+                  attendance_date,
+                  person_type: personType,
+                })),
+            )}
+            onClearAttendanceEntries={(entries, note) => deleteReportEntries(entries, note)}
+            onUpdateAttendance={(payload) => updateReportAttendance(payload)}
+            onApplyBulkAttendance={updateReportAttendanceBulk}
+          />}
+          {page === 'reports' && can('attendance.view') && false && (
             <section className="report-page">
-              <div className="page-heading"><div><p className="eyebrow">LAPORAN</p><h1>{reportView === 'permissions' ? 'Rekap izin keluar' : page === 'dashboard' ? 'Rekap absensi' : 'Ringkasan & Rekap'}</h1><p className="muted">Data dimuat otomatis saat menu dibuka, diperbarui setiap 30 detik, dan mengikuti filter periode serta kelas.</p></div></div>
               <div className="heading-actions no-print" role="tablist" aria-label="Jenis rekap">
                 <button
                   type="button"
@@ -4626,9 +8087,9 @@ export default function App() {
                 >Rekap izin keluar</button>
               </div>
               <form className="filter-form panel no-print" onSubmit={(event) => void loadReport(event)}>
-                <label>Periode rekap<select value={reportPeriod} onChange={(event) => setReportPeriod(event.target.value as 'daily' | 'monthly')}><option value="monthly">Bulanan</option><option value="daily">Harian</option></select></label>
+                <label>Periode rekap<SearchableDropdown value={reportPeriod} options={[{value:'monthly',label:'Bulanan'}, {value:'daily',label:'Harian'}]} placeholder="Pilih periode" searchPlaceholder="Cari periode" ariaLabel="Pilih periode rekap" onChange={(value) => setReportPeriod(value as 'daily' | 'monthly')} /></label>
                 <label>{reportPeriod === 'daily' ? 'Tanggal' : 'Bulan'}<input type={reportPeriod === 'daily' ? 'date' : 'month'} required value={reportPeriod === 'daily' ? reportDate : reportMonth} onChange={(event) => reportPeriod === 'daily' ? setReportDate(event.target.value) : setReportMonth(event.target.value)} /></label>
-                <label>Kelas<select value={reportClassroom} onChange={(event) => setReportClassroom(event.target.value)}><option value="">Semua kelas</option>{classrooms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label>Kelas<SearchableDropdown value={reportClassroom} options={[{value:'',label:'Semua kelas'}, ...classrooms.map((item) => ({value:item.id,label:item.name}))]} placeholder="Pilih kelas" searchPlaceholder="Cari kelas" ariaLabel="Pilih kelas" onChange={setReportClassroom} /></label>
                 <div className="heading-actions">
                   <button className="button primary" disabled={busy}>{busy ? 'Memuat…' : 'Tampilkan'}</button>
                   {reportView === 'attendance' && can('attendance.export') && <button type="button" className="button secondary" onClick={() => downloadReport(monthlyReportRows, reportPeriod, reportPeriod === 'daily' ? reportDate : reportMonth)}>Ekspor CSV {reportPeriod === 'daily' ? 'harian' : 'bulanan'}</button>}
@@ -4638,15 +8099,15 @@ export default function App() {
                 </div>
               </form>
               <div className="panel report-print-area">
-                <div className="print-heading"><h2>{session.school.name} · {reportView === 'permissions' ? 'Rekap Izin Keluar' : 'Rekap Absensi'}</h2><p>{reportPeriod === 'daily' ? reportDate : reportMonth}</p></div>
+                <div className="print-heading"><h2>{session?.school.name ?? ''} · {reportView === 'permissions' ? 'Rekap Izin Keluar' : 'Rekap Absensi'}</h2><p>{reportPeriod === 'daily' ? reportDate : reportMonth}</p></div>
                 {reportView === 'attendance' ? (
                   <div className="table-scroll"><table className="report-table"><thead><tr>{can('attendance.edit') && <th className="no-print"><input type="checkbox" aria-label="Pilih semua riwayat rekap" checked={reportRows.length > 0 && reportRows.every((row) => selectedReportEntries.has(`${row.attendance_date}:${row.participant_id}`))} onChange={(event) => setSelectedReportEntries(event.target.checked ? new Set(reportRows.map((row) => `${row.attendance_date}:${row.participant_id}`)) : new Set())} /></th>}<th>No</th><th>Nama</th><th>Kelas</th><th>Tanggal</th><th>Masuk</th><th>Menit telat</th><th>Keluar</th><th>Selisih menit keluar</th>{reportPeriod === 'monthly' && <><th>Total kehadiran bulanan</th><th>Total menit telat bulanan</th><th>Total selisih menit keluar bulanan</th></>}{can('attendance.edit') && <th className="no-print">Aksi</th>}</tr></thead><tbody>
-                    {monthlyReportRows.map((row, index) => <tr key={`${row.attendance_date}-${row.participant_id}-${index}`}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih rekap ${row.participant_name} tanggal ${row.attendance_date}`} checked={selectedReportEntries.has(`${row.attendance_date}:${row.participant_id}`)} onChange={(event) => setSelectedReportEntries((current) => { const next = new Set(current); const key = `${row.attendance_date}:${row.participant_id}`; if (event.target.checked) next.add(key); else next.delete(key); return next; })} /></td>}<td>{index + 1}</td><td>{row.participant_name}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.check_in_at)}</td><td>{row.late_minutes ?? row.menit_terlambat ?? 0}</td><td>{toLocalTime(row.check_out_at)}</td><td>{formatCheckoutDifference(row.checkout_diff_minutes)}</td>{reportPeriod === 'monthly' && <><td>{row.monthly_attendance_count}</td><td>{row.monthly_late_minutes}</td><td>{formatCheckoutDifference(row.monthly_checkout_diff_minutes)}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deleteReportEntries([{ participant_id: row.participant_id, attendance_date: row.attendance_date }])}>Hapus</button></td>}</tr>)}
+                    {monthlyReportRows.map((row, index) => <tr key={`${row.attendance_date}-${row.participant_id}-${index}`}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih rekap ${formatDisplayName(row.participant_name)} tanggal ${row.attendance_date}`} checked={selectedReportEntries.has(`${row.attendance_date}:${row.participant_id}`)} onChange={(event) => setSelectedReportEntries((current) => { const next = new Set(current); const key = `${row.attendance_date}:${row.participant_id}`; if (event.target.checked) next.add(key); else next.delete(key); return next; })} /></td>}<td>{index + 1}</td><td>{formatDisplayName(row.participant_name)}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.check_in_at)}</td><td>{row.late_minutes ?? row.menit_terlambat ?? 0}</td><td>{toLocalTime(row.check_out_at)}</td><td>{formatCheckoutDifference(row.checkout_diff_minutes)}</td>{reportPeriod === 'monthly' && <><td>{row.monthly_attendance_count}</td><td>{row.monthly_late_minutes}</td><td>{formatCheckoutDifference(row.monthly_checkout_diff_minutes)}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deleteReportEntries([{ participant_id: row.participant_id, attendance_date: row.attendance_date }])}>Hapus</button></td>}</tr>)}
                     {!monthlyReportRows.length && <tr><td colSpan={(reportPeriod === 'daily' ? 8 : 11) + (can('attendance.edit') ? 2 : 0)} className="empty">Belum ada data untuk {reportPeriod === 'daily' ? 'tanggal' : 'bulan'} dan filter ini.</td></tr>}
                   </tbody></table></div>
                 ) : (
                   <div className="table-scroll"><table className="report-table"><thead><tr>{can('attendance.edit') && <th className="no-print"><input type="checkbox" aria-label="Pilih semua riwayat izin keluar" checked={permissionReportRows.length > 0 && permissionReportRows.every((row) => selectedPermissionEntries.has(row.id))} onChange={(event) => setSelectedPermissionEntries(event.target.checked ? new Set(permissionReportRows.map((row) => row.id)) : new Set())} /></th>}<th>No</th><th>Nama</th><th>Kelas</th><th>Tanggal</th><th>Izin keluar</th><th>Masuk kembali</th><th>Durasi keluar</th>{reportPeriod === 'monthly' && <><th>Total durasi keluar bulanan</th><th>Total keluar bulanan</th></>}{can('attendance.edit') && <th className="no-print">Aksi</th>}</tr></thead><tbody>
-                    {monthlyPermissionReportRows.map((row, index) => <tr key={row.id}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih izin keluar ${row.participant_name} tanggal ${row.attendance_date}`} checked={selectedPermissionEntries.has(row.id)} onChange={(event) => setSelectedPermissionEntries((current) => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} /></td>}<td>{index + 1}</td><td>{row.participant_name}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.permission_out_at)}</td><td>{toLocalTime(row.permission_in_at)}</td><td>{formatDurationMinutes(row.duration_minutes)}</td>{reportPeriod === 'monthly' && <><td>{formatDurationMinutes(row.monthly_duration_minutes)}</td><td>{row.monthly_permission_count}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deletePermissionReportEntries([row.id])}>Hapus</button></td>}</tr>)}
+                    {monthlyPermissionReportRows.map((row, index) => <tr key={row.id}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih izin keluar ${formatDisplayName(row.participant_name)} tanggal ${row.attendance_date}`} checked={selectedPermissionEntries.has(row.id)} onChange={(event) => setSelectedPermissionEntries((current) => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} /></td>}<td>{index + 1}</td><td>{formatDisplayName(row.participant_name)}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.permission_out_at)}</td><td>{toLocalTime(row.permission_in_at)}</td><td>{formatDurationMinutes(row.duration_minutes)}</td>{reportPeriod === 'monthly' && <><td>{formatDurationMinutes(row.monthly_duration_minutes)}</td><td>{row.monthly_permission_count}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deletePermissionReportEntries([row.id])}>Hapus</button></td>}</tr>)}
                     {!monthlyPermissionReportRows.length && <tr><td colSpan={(reportPeriod === 'daily' ? 7 : 9) + (can('attendance.edit') ? 2 : 0)} className="empty">Belum ada data izin keluar untuk {reportPeriod === 'daily' ? 'tanggal' : 'bulan'} dan filter ini.</td></tr>}
                   </tbody></table></div>
                 )}
@@ -4654,42 +8115,173 @@ export default function App() {
             </section>
           )}
 
-          {page === 'participants' && (
+          {(page === 'participants' || page === 'classrooms' || page === 'extracurriculars' || page === 'roles') && (
             <section>
-              <div className="page-heading"><div><p className="eyebrow">DATA SEKOLAH</p><h1>Master peserta</h1><p className="muted">Master lokal digunakan untuk validasi scan saat offline.</p></div></div>
-              {can('participants.edit') && <form className="panel form-grid" onSubmit={(event) => void saveParticipant(event)}>
-                <h2 className="wide">{editingParticipantId ? 'Edit peserta' : 'Tambah peserta'}</h2>
-                <label>Nama lengkap<input required value={participantForm.full_name} onChange={(event) => setParticipantForm((current) => ({ ...current, full_name: event.target.value }))} /></label>
-                <label>Kelas<select required value={participantForm.classroom_id} onChange={(event) => setParticipantForm((current) => ({ ...current, classroom_id: event.target.value }))}><option value="">Pilih kelas</option>{classrooms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-                <label>QR / Barcode<input required value={participantForm.qr_code} onChange={(event) => setParticipantForm((current) => ({ ...current, qr_code: event.target.value }))} /></label>
-                <label>No WA peserta<input type="tel" maxLength={32} placeholder="08xxxxxxxxxx" value={participantForm.participant_phone} onChange={(event) => setParticipantForm((current) => ({ ...current, participant_phone: event.target.value }))} /></label>
-                <p className="muted wide">Peserta akan menerima WhatsApp otomatis jika check-in tercatat terlambat. Pastikan gateway WhatsApp sekolah aktif.</p>
-                <div className="heading-actions wide">
-                  <button className="button primary" disabled={busy}>{editingParticipantId ? 'Simpan perubahan' : 'Tambah peserta'}</button>
-                  {editingParticipantId && <button type="button" className="button secondary" onClick={() => { setEditingParticipantId(''); setParticipantForm({ full_name: '', classroom_id: '', qr_code: '', participant_phone: '' }); }}>Batal</button>}
-                </div>
-              </form>}
-              {can('participants.edit') && <div className="panel classroom-manager">
-                <div className="section-title"><div><h2>Nama kelas / unit</h2><p className="muted">Kelola nama kelas yang digunakan pada master peserta.</p></div></div>
-                <form className="classroom-form" onSubmit={(event) => void saveClassroom(event)}>
-                  <label>Nama kelas<input required maxLength={100} value={classroomForm.name} onChange={(event) => setClassroomForm((current) => ({ ...current, name: event.target.value }))} placeholder="Contoh: Kelas 7A" /></label>
-                  <button className="button primary" disabled={busy}>{classroomForm.id ? 'Simpan nama' : 'Tambah kelas'}</button>
-                  {classroomForm.id && <button type="button" className="button secondary" onClick={() => setClassroomForm({ id: '', name: '' })}>Batal</button>}
-                </form>
-                <div className="classroom-list">{classrooms.map((classroom) => <div className="classroom-row" key={classroom.id}><div><strong>{classroom.name}</strong><small>{classroom.unit_name ?? 'Umum'}</small></div><div className="heading-actions"><button type="button" className="button secondary small" onClick={() => setClassroomForm({ id: classroom.id, name: classroom.name })}>Edit</button>{can('participants.delete') && <button type="button" className="button danger small" onClick={() => void deleteClassroom(classroom)}>Hapus</button>}</div></div>)}</div>
-              </div>}
-              {can('participants.edit') && <div className="panel participant-import">
-                <div><h2>Impor dari Excel</h2><p className="muted">Gunakan Nama Kelas dari sheet Referensi Kelas; Anda juga dapat memilih ulang kelas di pratinjau. Kolom No WA Peserta digunakan untuk notifikasi saat terlambat. Maksimal 500 baris.</p></div>
-                <div className="heading-actions">
-                  <button type="button" className="button secondary" onClick={() => void downloadParticipantTemplate()}>Unduh template .xlsx</button>
-                  <label className="button primary import-file-button">Pilih file Excel
-                    <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={(event) => {
-                      const file = event.currentTarget.files?.[0];
-                      event.currentTarget.value = '';
-                      if (file) void importParticipants(file);
-                    }} />
+              {page === 'classrooms' && can('participants.view') && <div className="classroom-page">
+                <div className="classroom-toolbar">
+                  <label className="classroom-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+                    <input type="search" value={classroomSearch} onChange={(event) => setClassroomSearch(event.target.value)} placeholder="Cari nama kelas atau wali kelas" />
                   </label>
+                  <div className="participant-filter-wrap">
+                    <button type="button" className="participant-filter-button" aria-expanded={classroomFilterOpen} onClick={() => setClassroomFilterOpen((open) => !open)}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6"/></svg>
+                      <span>Filter</span>
+                    </button>
+                    {classroomFilterOpen && <div className="participant-filter-popover">
+                      <div className="participant-filter-head"><strong>Filter</strong><button type="button" onClick={() => setClassroomStatusFilter('all')}>Reset</button></div>
+                      <label>Status<SearchableDropdown value={classroomStatusFilter} options={[{value:'all',label:'Semua status'}, {value:'active',label:'Aktif'}, {value:'inactive',label:'Nonaktif'}]} placeholder="Semua status" searchPlaceholder="Cari status" ariaLabel="Filter status kelas" onChange={(value) => setClassroomStatusFilter(value as 'all' | 'active' | 'inactive')} /></label>
+                      <div className="participant-filter-footer"><button type="button" className="button secondary" onClick={() => setClassroomStatusFilter('all')}>Bersihkan</button><button type="button" className="button primary" onClick={() => setClassroomFilterOpen(false)}>Selesai</button></div>
+                    </div>}
+                  </div>
+                  {can('participants.edit') && <button type="button" className="button primary classroom-add" onClick={openNewClassroom}>+ Tambah Kelas</button>}
                 </div>
+                <div className="classroom-table-wrap">
+                  <table className="classroom-data-table">
+                    <thead><tr><th>No</th><th>Nama Kelas</th><th>Tingkat Kelas</th><th>Jurusan / Jenis Kelas</th><th>Wali Kelas</th><th>Status</th>{can('participants.edit') && <th>Aksi</th>}</tr></thead>
+                    <tbody>
+                      {classrooms
+                        .filter((classroom) => {
+                          const metadata = readClassroomMetadata(session ? String(session.school.id) : '');
+                          const extra = metadata[String(classroom.id)];
+                          const teacherName = extra?.teacher_name ?? classroom.teacher_name ?? '';
+                          const query = classroomSearch.trim().toLocaleLowerCase('id');
+                          return !query || classroom.name.toLocaleLowerCase('id').includes(query) || teacherName.toLocaleLowerCase('id').includes(query);
+                        })
+                        .filter((classroom) => {
+                          if (classroomStatusFilter === 'all') return true;
+                          const metadata = readClassroomMetadata(session ? String(session.school.id) : '');
+                          const extra = metadata[String(classroom.id)];
+                          const active = extra?.is_active !== undefined ? Boolean(Number(extra.is_active)) : classroom.is_active !== false;
+                          return classroomStatusFilter === 'active' ? active : !active;
+                        })
+                        .map((classroom, index) => {
+                          const metadata = readClassroomMetadata(session ? String(session.school.id) : '');
+                          const extra = metadata[String(classroom.id)];
+                          const grade = extra?.grade_level ?? classroom.grade_level ?? '-';
+                          const type = extra?.type ?? classroom.type ?? classroom.unit_name ?? '-';
+                          const teacher = extra?.teacher_name ?? classroom.teacher_name ?? '-';
+                          const active = extra?.is_active !== undefined ? Boolean(Number(extra.is_active)) : classroom.is_active !== false;
+                          return <tr key={classroom.id}>
+                            <td>{index + 1}</td>
+                            <td><strong>{classroom.name}</strong></td>
+                            <td>{grade}</td>
+                            <td>{type}</td>
+                            <td>{teacher}</td>
+                            <td><span className={`classroom-status ${active ? 'active' : 'inactive'}`}>{active ? 'Aktif' : 'Nonaktif'}</span></td>
+                            {can('participants.edit') && <td><div className="classroom-actions"><button type="button" className="extracurricular-action edit" aria-label={`Edit ${classroom.name}`} onClick={() => openEditClassroom(classroom)}><TableActionIcon kind="edit" /></button>{can('participants.delete') && <button type="button" className="extracurricular-action delete" aria-label={`Hapus ${classroom.name}`} onClick={() => void deleteClassroom(classroom)}><TableActionIcon kind="delete" /></button>}</div></td>}
+                          </tr>;
+                        })}
+                      {!classrooms.length && <tr><td colSpan={can('participants.edit') ? 7 : 6} className="empty">Belum ada data kelas.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </div>}
+              {page === 'extracurriculars' && can('participants.view') && <div className="extracurricular-page">
+                <div className="extracurricular-toolbar">
+                  <label className="extracurricular-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+                    <input type="search" value={extracurricularSearch} onChange={(event) => setExtracurricularSearch(event.target.value)} placeholder="Cari nama ekskul atau pembina" />
+                  </label>
+                  <div className="extracurricular-filter-wrap">
+                    <button type="button" className="extracurricular-filter" aria-expanded={extracurricularFilterOpen} onClick={() => setExtracurricularFilterOpen((open) => !open)}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6"/></svg>
+                      <span>Filter</span>
+                    </button>
+                    {extracurricularFilterOpen && <div className="extracurricular-filter-popover">
+                      <div className="extracurricular-filter-head"><strong>Filter</strong><button type="button" onClick={() => setExtracurricularFilterCategory([])}>Reset</button></div>
+                      <label>Kategori
+                        <div className="extracurricular-filter-selected">
+                          {extracurricularFilterCategory.length
+                            ? extracurricularFilterCategory.map((category) => <button type="button" key={category} onClick={() => setExtracurricularFilterCategory((current) => current.filter((item) => item !== category))}>{category} ×</button>)
+                            : <span>Semua</span>}
+                        </div>
+                      </label>
+                      <label className="extracurricular-filter-search"><span>⌕</span><input type="search" value={extracurricularFilterSearch} onChange={(event) => setExtracurricularFilterSearch(event.target.value)} placeholder="Cari kategori" /></label>
+                      <label className="extracurricular-filter-all"><input type="checkbox" checked={extracurricularFilterCategory.length === extracurricularCategories.length} onChange={(event) => setExtracurricularFilterCategory(event.target.checked ? [...extracurricularCategories] : [])} /><span>Pilih Semua</span><small>{extracurricularFilterCategory.length} dari {extracurricularCategories.length} dipilih</small></label>
+                      <div className="extracurricular-filter-options">
+                        {extracurricularCategories.filter((category) => category.toLocaleLowerCase('id').includes(extracurricularFilterSearch.trim().toLocaleLowerCase('id'))).map((category) => <label key={category} className={extracurricularFilterCategory.includes(category) ? 'is-selected' : ''}><input type="checkbox" checked={extracurricularFilterCategory.includes(category)} onChange={(event) => setExtracurricularFilterCategory((current) => event.target.checked ? [...current, category] : current.filter((item) => item !== category))} /><span>{category}</span></label>)}
+                      </div>
+                      <div className="extracurricular-filter-footer"><span>{extracurricularFilterCategory.length} dari {extracurricularCategories.length} dipilih</span><div><button type="button" className="button secondary" onClick={() => setExtracurricularFilterCategory([])}>Bersihkan</button><button type="button" className="button primary" onClick={() => setExtracurricularFilterOpen(false)}>Selesai</button></div></div>
+                    </div>}
+                  </div>
+                  {can('participants.edit') && <button type="button" className="button primary extracurricular-add" onClick={openNewExtracurricular}>+ Tambah Ekstrakurikuler</button>}
+                </div>
+                <div className="extracurricular-table-wrap">
+                  <table className="extracurricular-table">
+                    <thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Pembina</th><th>Jadwal</th><th>Kuota</th><th>Deskripsi</th><th>Aksi</th></tr></thead>
+                    <tbody>
+                      {extracurriculars
+                        .filter((item) => (!extracurricularFilterCategory.length || extracurricularFilterCategory.includes(item.category ?? '')))
+                        .filter((item) => {
+                          const query = extracurricularSearch.trim().toLocaleLowerCase('id');
+                          return !query || item.name.toLocaleLowerCase('id').includes(query) || (item.instructor_name ?? '').toLocaleLowerCase('id').includes(query);
+                        })
+                        .map((item, index) => <tr key={item.id}>
+                          <td>{index + 1}</td>
+                          <td><strong>{item.name}</strong><small className="extracurricular-category">{item.category || 'Ekstrakurikuler'}</small></td>
+                          <td><strong>{item.instructor_name || '-'}</strong><small>{item.instructor_type === 'external' ? 'Pembina Eksternal' : 'Pembina Internal'}</small></td>
+                          <td><strong>{item.day || '-'}</strong><small>{item.start_time && item.end_time ? `${item.start_time}–${item.end_time} WIB` : '-'}</small></td>
+                          <td>{item.quota ? `${item.quota} orang` : '-'}</td>
+                          <td><span title={item.description || '-'}>{item.description ? (item.description.length > 24 ? `${item.description.slice(0, 24)}…` : item.description) : '-'}</span></td>
+                          <td><div className="extracurricular-actions"><button type="button" className="extracurricular-action view" aria-label={`Detail ${item.name}`} onClick={() => setExtracurricularDetail(item)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <button type="button" className="extracurricular-action edit" aria-label={`Edit ${item.name}`} onClick={() => openEditExtracurricular(item)}><TableActionIcon kind="edit" /></button>}{can('participants.delete') && <button type="button" className="extracurricular-action delete" aria-label={`Hapus ${item.name}`} onClick={() => void deleteExtracurricular(item)}><TableActionIcon kind="delete" /></button>}</div></td>
+                        </tr>)}
+                      {!extracurriculars.length && <tr><td colSpan={7} className="empty">Belum ada data ekstrakurikuler.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </div>}
+              {classroomModalOpen && createPortal(
+                <div className="extracurricular-modal-backdrop" role="presentation">
+                  <form className="classroom-modal" onSubmit={(event) => void saveClassroom(event)} role="dialog" aria-modal="true" aria-labelledby="classroom-modal-title">
+                    <div className="extracurricular-form-heading">
+                      <div><span>‹</span><h2 id="classroom-modal-title">{classroomForm.id ? 'Edit Kelas' : 'Tambah Kelas'}</h2></div>
+                      <button type="button" aria-label="Tutup form kelas" onClick={closeClassroomModal}>×</button>
+                    </div>
+                    <div className="classroom-modal-grid">
+                      <label>Nama Kelas*<input required maxLength={100} value={classroomForm.name} onChange={(event) => setClassroomForm((current) => ({ ...current, name: event.target.value }))} placeholder="Contoh: Kelas 7A" /></label>
+                      <label>Tingkatan Kelas*<SearchableDropdown required value={classroomForm.grade_level} options={['7', '8', '9', '10', '11', '12'].map((grade) => ({ value: grade, label: `Kelas ${grade}` }))} placeholder="Pilih tingkatan" searchPlaceholder="Cari tingkatan" ariaLabel="Pilih tingkatan kelas" onChange={(grade) => setClassroomForm((current) => ({ ...current, grade_level: grade }))} /></label>
+                      <label>Jurusan / Jenis Kelas*<SearchableDropdown required value={classroomForm.type} options={['Umum', 'IPA', 'IPS', 'Bahasa', 'Keagamaan', 'Teknik', 'SMK'].map((type) => ({ value: type, label: type }))} placeholder="Pilih jurusan atau jenis" searchPlaceholder="Cari jenis kelas" ariaLabel="Pilih jenis kelas" onChange={(type) => setClassroomForm((current) => ({ ...current, type }))} /></label>
+                      <label>Wali Kelas*<SearchableDropdown required value={classroomForm.teacher_name} options={employeeOptionsWithCurrentSelection(classroomForm.teacher_name)} placeholder="Pilih wali kelas" searchPlaceholder="Cari nama pegawai" ariaLabel="Pilih wali kelas dari Data Pegawai" onChange={(teacherName) => setClassroomForm((current) => ({ ...current, teacher_name: teacherName }))} /></label>
+                      <label className="classroom-active-toggle"><input type="checkbox" checked={classroomForm.is_active} onChange={(event) => setClassroomForm((current) => ({ ...current, is_active: event.target.checked }))} /><span>Status kelas aktif</span></label>
+                    </div>
+                    <div className="extracurricular-form-footer"><p><i>*</i> Kolom bertanda * wajib diisi</p><div><button type="button" className="button secondary" onClick={closeClassroomModal}>Batal</button><button className="button primary" disabled={busy}>{busy ? 'Menyimpan…' : classroomForm.id ? 'Simpan Perubahan' : 'Simpan Kelas'}</button></div></div>
+                  </form>
+                </div>,
+                document.body,
+              )}
+              {extracurricularDetail && createPortal(
+                <div className="extracurricular-modal-backdrop" role="presentation">
+                  <section className="extracurricular-detail-modal" role="dialog" aria-modal="true" aria-labelledby="extracurricular-detail-title">
+                    <div className="extracurricular-detail-heading">
+                      <span className="extracurricular-detail-icon" aria-hidden="true">♜</span>
+                      <div><h2 id="extracurricular-detail-title">Detail Ekstrakurikuler</h2><p>{schoolBranding?.application_name || session.school.name}</p></div>
+                      <button type="button" aria-label="Tutup detail ekstrakurikuler" onClick={closeExtracurricularModals}>×</button>
+                    </div>
+                    <h3 className="extracurricular-detail-name">{extracurricularDetail.name}</h3>
+                    <span className="extracurricular-detail-category">{extracurricularDetail.category || 'Ekstrakurikuler'}</span>
+                    <div className="extracurricular-detail-grid">
+                      <article><span className="extracurricular-info-icon">▣</span><div><small>Jadwal</small><strong>{extracurricularDetail.day || '-'}{extracurricularDetail.start_time && extracurricularDetail.end_time ? `, ${extracurricularDetail.start_time}–${extracurricularDetail.end_time} WIB` : ''}</strong></div></article>
+                      <article><span className="extracurricular-info-icon">♙</span><div><small>Kuota</small><strong>{extracurricularDetail.quota ? `${extracurricularDetail.quota} orang (${(extracurricularDetail.member_ids ?? []).length} terisi)` : '-'}</strong></div></article>
+                      <article><span className="extracurricular-info-icon">♟</span><div><small>Pembina</small><strong>{extracurricularDetail.instructor_name || '-'}</strong></div></article>
+                      <article><span className="extracurricular-info-icon">▤</span><div><small>Jenis Pembina</small><strong>{extracurricularDetail.instructor_type === 'external' ? 'Pembina Eksternal' : 'Pembina Internal'}</strong></div></article>
+                    </div>
+                    <div className="extracurricular-description"><span>▣</span><div><small>Deskripsi</small><p>{extracurricularDetail.description || '-'}</p></div></div>
+                    <div className="extracurricular-members-heading"><h3>Anggota Ekstrakurikuler</h3><span>{(extracurricularDetail.member_ids ?? []).length} peserta aktif</span></div>
+                    <div className="extracurricular-member-list">
+                      {(extracurricularDetail.member_ids ?? []).map((memberId) => {
+                        const member = participants.find((participant) => String(participant.id) === memberId);
+                        if (!member) return null;
+                        const initials = member.full_name.split(/\s+/).map((word) => word[0]).join('').slice(0, 2).toUpperCase();
+                        return <article key={member.id}><span className="extracurricular-avatar">{initials}</span><strong>{formatDisplayName(member.full_name)}</strong><small>{member.classroom_name || 'Tanpa kelas'}</small></article>;
+                      })}
+                      {!(extracurricularDetail.member_ids ?? []).length && <p className="extracurricular-empty-members">Belum ada anggota dipilih.</p>}
+                    </div>
+                  </section>
+                </div>,
+                document.body,
+              )}
+              {page === 'participants' && can('participants.edit') && (participantImportPreview.length > 0 || participantImportResult) && <div className="panel participant-import">
                 {participantImportPreview.length > 0 && <div className="import-preview">
                   <div className="section-title">
                     <div><h3>Pratinjau {participantImportPreview.length} baris</h3><p className="muted">Kelas yang dipilih akan memakai ID kelas sekolah yang valid. Baris yang tidak ingin diimpor dapat dihapus dari pratinjau.</p></div>
@@ -4700,13 +8292,13 @@ export default function App() {
                       <button type="button" className="button secondary" disabled={busy} onClick={() => { setParticipantImportPreview([]); setParticipantImportResult(null); }}>Batal</button>
                     </div>
                   </div>
-                  {invalidImportRowCount > 0 && <p className="import-preview-warning">Lengkapi nama dan pilih kelas untuk {invalidImportRowCount} baris sebelum menyimpan.</p>}
-                  <div className="table-scroll"><table className="import-preview-table"><thead><tr><th>Baris</th><th>Kode peserta</th><th>Nama peserta</th><th>Kelas</th><th>QR / Barcode</th><th>No. WA peserta</th><th>Aksi</th></tr></thead><tbody>
+                  {invalidImportRowCount > 0 && <p className="import-preview-warning">Perbaiki {invalidImportRowCount} baris: lengkapi nama/kelas atau hapus NISN/QR/Barcode yang bentrok.</p>}
+                  <div className="table-scroll"><table className="import-preview-table"><thead><tr><th>Baris</th><th>NISN</th><th>Nama peserta</th><th>Kelas</th><th>QR / Barcode</th><th>No. WA peserta</th><th>Aksi</th></tr></thead><tbody>
                     {participantImportPreview.map((row) => <tr key={row.source_row}>
                       <td>{row.source_row}</td>
-                      <td><input aria-label={`Kode peserta baris ${row.source_row}`} maxLength={60} value={row.participant_code} onChange={(event) => {
+                      <td><input type="text" inputMode="numeric" pattern="[0-9]*" aria-label={`NISN baris ${row.source_row}`} maxLength={20} value={row.participant_code} onChange={(event) => {
                         setParticipantImportResult(null);
-                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_code: event.target.value } : item));
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_code: numericDigits(event.target.value) } : item));
                       }} /></td>
                       <td><input aria-label={`Nama peserta baris ${row.source_row}`} maxLength={150} value={row.full_name} onChange={(event) => {
                         setParticipantImportResult(null);
@@ -4723,9 +8315,9 @@ export default function App() {
                         setParticipantImportResult(null);
                         setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, qr_code: event.target.value } : item));
                       }} /></td>
-                      <td><input aria-label={`Nomor WA peserta baris ${row.source_row}`} type="tel" maxLength={32} value={row.participant_phone} onChange={(event) => {
+                      <td><input aria-label={`Nomor WA peserta baris ${row.source_row}`} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={32} value={row.participant_phone} onChange={(event) => {
                         setParticipantImportResult(null);
-                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_phone: event.target.value } : item));
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_phone: numericDigits(event.target.value) } : item));
                       }} /></td>
                       <td><button type="button" className="button danger small" disabled={busy} onClick={() => {
                         setParticipantImportResult(null);
@@ -4744,95 +8336,174 @@ export default function App() {
                   </ul>}
                 </div>}
               </div>}
-              {scheduleParticipantId && <div className="panel participant-schedule-editor">
-                <div className="section-title"><div><h2>Jadwal khusus: {participants.find((item) => item.id === scheduleParticipantId)?.full_name ?? 'Peserta'}</h2><p className="muted">Jam kosong mengikuti jadwal sekolah. Jadwal ini tersedia saat scan offline.</p></div><button type="button" className="button secondary" onClick={() => setScheduleParticipantId('')}>Tutup</button></div>
-                <div className="participant-schedule-grid">{weekDays.flatMap((name, weekday) => [
-                  <label key={`${weekday}-check-in`}>{name} · Masuk
-                    <input type="time" value={scheduleOverrides[weekday] ?? ''} onChange={(event) => setScheduleOverrides((current) => ({ ...current, [weekday]: event.target.value }))} />
-                  </label>,
-                  <label key={`${weekday}-check-out`}>{name} · Pulang
-                    <input type="time" value={scheduleCheckOutOverrides[weekday] ?? ''} onChange={(event) => setScheduleCheckOutOverrides((current) => ({ ...current, [weekday]: event.target.value }))} />
-                  </label>,
-                ])}</div>
-                <div className="heading-actions"><button type="button" className="button primary" disabled={busy} onClick={() => void saveParticipantSchedule()}>{busy ? 'Menyimpan…' : 'Simpan jadwal khusus'}</button></div>
-              </div>}
-              <div className="panel">
-                <div className="section-title"><div><h2>{participants.length} peserta lokal</h2><p className="muted">Data di-cache per sekolah pada perangkat ini.</p></div><div className="heading-actions">{can('participants.qr.print') && <button className="button secondary" onClick={() => void printSelectedQrs()}>Cetak QR terpilih</button>}{can('participants.delete') && selectedParticipantIds.size > 0 && <button className="button danger" disabled={busy} onClick={() => void removeSelectedParticipants()}>Hapus terpilih ({selectedParticipantIds.size})</button>}<button className="button secondary" onClick={() => session && void loadSchoolData(session)}>Sinkronkan master</button></div></div>
-                <div className="table-scroll"><table><thead><tr><th><input type="checkbox" aria-label="Pilih semua peserta" checked={participants.length > 0 && participants.every((item) => selectedParticipantIds.has(item.id))} onChange={(event) => setSelectedParticipantIds(event.target.checked ? new Set(participants.map((item) => item.id)) : new Set())} /></th><th>Nama</th><th>Kelas</th><th>No. WA peserta</th><th>QR / Barcode</th><th className="no-print">Aksi</th></tr></thead><tbody>
-                  {participants.map((participant) => <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${participant.full_name}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{participant.full_name}</td><td>{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</td><td>{participant.participant_phone ?? '—'}</td><td><code>{participant.qr_code}</code></td><td className="no-print"><div className="participant-actions">{can('participants.edit') && <><button className="button secondary small" onClick={() => editParticipant(participant)}>Edit</button><button className="button secondary small" onClick={() => openParticipantSchedule(participant.id)}>Atur jam</button></>}{can('participants.delete') && <button className="button danger small" onClick={() => void removeParticipant(participant)}>Hapus</button>}</div></td></tr>)}
-                  {!participants.length && <tr><td colSpan={6} className="empty">Master peserta belum tersedia. Hubungkan jaringan untuk mengambil data sekolah.</td></tr>}
+              {page === 'participants' && scheduleParticipantId && createPortal(
+                <div className="participant-modal-backdrop" role="presentation" onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setScheduleParticipantId('');
+                }}>
+                  <section className="participant-modal participant-schedule-modal" role="dialog" aria-modal="true" aria-labelledby="participant-schedule-modal-title">
+                    <div className="participant-modal-heading">
+                      <div>
+                        <h2 id="participant-schedule-modal-title">Jadwal khusus: {formatDisplayName(participants.find((item) => item.id === scheduleParticipantId)?.full_name)}</h2>
+                      </div>
+                      <button type="button" className="participant-modal-close" aria-label="Tutup jadwal khusus" onClick={() => setScheduleParticipantId('')}>×</button>
+                    </div>
+                    <div className="participant-schedule-grid">{weekDays.flatMap((name, weekday) => {
+                      const schedule = settings.weekly_schedules.find((item) => Number(item.weekday) === weekday);
+                      const workingDay = schedule
+                        ? Boolean(Number(schedule.is_working_day))
+                        : weekday >= 1 && weekday <= 5;
+                      if (!workingDay) return [];
+                      return [
+                        <label key={`${weekday}-check-in`}>{name} · Masuk
+                          <ClockTimePicker ariaLabel={`${name} masuk`} value={scheduleOverrides[weekday] ?? ''} onChange={(value) => setScheduleOverrides((current) => ({ ...current, [weekday]: value }))} />
+                        </label>,
+                        <label key={`${weekday}-check-out`}>{name} · Pulang
+                          <ClockTimePicker ariaLabel={`${name} pulang`} value={scheduleCheckOutOverrides[weekday] ?? ''} onChange={(value) => setScheduleCheckOutOverrides((current) => ({ ...current, [weekday]: value }))} />
+                        </label>,
+                      ];
+                    })}</div>
+                    <div className="participant-modal-actions">
+                      <button type="button" className="button secondary" onClick={() => setScheduleParticipantId('')}>Batal</button>
+                      <button type="button" className="button primary" disabled={busy} onClick={() => void saveParticipantSchedule()}>{busy ? 'Menyimpan…' : 'Simpan jadwal khusus'}</button>
+                    </div>
+                  </section>
+                </div>,
+                document.body,
+              )}
+              {page === 'roles' && scheduleEmployeeId && createPortal(
+                <div className="participant-modal-backdrop" role="presentation">
+                  <section className="participant-modal participant-schedule-modal" role="dialog" aria-modal="true" aria-labelledby="employee-schedule-modal-title">
+                    <div className="participant-modal-heading">
+                      <div>
+                        <h2 id="employee-schedule-modal-title">Jadwal khusus: {formatDisplayName(employeeRows.find((item) => String(item.id) === scheduleEmployeeId)?.name)}</h2>
+                      </div>
+                      <button type="button" className="participant-modal-close" aria-label="Tutup jadwal khusus pegawai" onClick={closeEmployeeSchedule}>×</button>
+                    </div>
+                    <div className="participant-schedule-grid">{weekDays.flatMap((name, weekday) => {
+                      const schedule = settings.weekly_schedules.find((item) => Number(item.weekday) === weekday);
+                      const workingDay = schedule
+                        ? Boolean(Number(schedule.is_working_day))
+                        : weekday >= 1 && weekday <= 5;
+                      if (!workingDay) return [];
+                      return [
+                        <label key={`${weekday}-employee-check-in`}>{name} · Masuk
+                          <ClockTimePicker ariaLabel={`${name} masuk`} value={scheduleOverrides[weekday] ?? ''} onChange={(value) => setScheduleOverrides((current) => ({ ...current, [weekday]: value }))} />
+                        </label>,
+                        <label key={`${weekday}-employee-check-out`}>{name} · Pulang
+                          <ClockTimePicker ariaLabel={`${name} pulang`} value={scheduleCheckOutOverrides[weekday] ?? ''} onChange={(value) => setScheduleCheckOutOverrides((current) => ({ ...current, [weekday]: value }))} />
+                        </label>,
+                      ];
+                    })}</div>
+                    <div className="participant-modal-actions">
+                      <button type="button" className="button secondary" onClick={closeEmployeeSchedule}>Batal</button>
+                      <button type="button" className="button primary" disabled={busy} onClick={() => void saveEmployeeSchedule()}>{busy ? 'Menyimpan…' : 'Simpan jadwal khusus'}</button>
+                    </div>
+                  </section>
+                </div>,
+                document.body,
+              )}
+              {page === 'participants' && <div className="panel">
+                <div className="participant-toolbar">
+                  <label className="participant-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+                    <input type="search" value={participantSearch} onChange={(event) => { setParticipantSearch(event.target.value); setParticipantTablePage(1); }} placeholder="Cari nama atau NISN" />
+                  </label>
+                  <div className="participant-filter-wrap">
+                    <button type="button" className="participant-filter-button" aria-expanded={participantFilterOpen} onClick={() => setParticipantFilterOpen((open) => !open)}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6"/></svg>
+                      <span>Filter</span>
+                    </button>
+                    {participantFilterOpen && <div className="participant-filter-popover">
+                      <div className="participant-filter-head"><strong>Filter</strong><button type="button" onClick={() => { setParticipantClassFilter(''); setParticipantGenderFilter(''); setParticipantTablePage(1); }}>Reset</button></div>
+                      <label>Kelas<SearchableDropdown value={participantClassFilter} options={[{value:'',label:'Semua kelas'}, ...classrooms.map((item) => ({value:item.id,label:item.name}))]} placeholder="Semua kelas" searchPlaceholder="Cari kelas" ariaLabel="Filter kelas siswa" onChange={(value) => { setParticipantClassFilter(value); setParticipantTablePage(1); }} /></label>
+                      <label>Jenis Kelamin<SearchableDropdown value={participantGenderFilter} options={[{value:'',label:'Semua'}, {value:'Laki-laki',label:'Laki-laki'}, {value:'Perempuan',label:'Perempuan'}]} placeholder="Semua" searchPlaceholder="Cari jenis kelamin" ariaLabel="Filter jenis kelamin" onChange={(value) => { setParticipantGenderFilter(value); setParticipantTablePage(1); }} /></label>
+                      <div className="participant-filter-footer"><button type="button" className="button secondary" onClick={() => { setParticipantClassFilter(''); setParticipantGenderFilter(''); setParticipantTablePage(1); }}>Bersihkan</button><button type="button" className="button primary" onClick={() => setParticipantFilterOpen(false)}>Selesai</button></div>
+                    </div>}
+                  </div>
+                  <div className="heading-actions participant-header-actions">
+                  {can('participants.qr.print') && <button className="button secondary" onClick={() => void printSelectedQrs()}>Cetak QR</button>}
+                  {can('participants.edit') && <button type="button" className="button secondary" onClick={() => setParticipantImportModalOpen(true)}>Import</button>}
+                  {can('participants.edit') && <button type="button" className="button primary" onClick={openParticipantModal}>+ Tambah Siswa</button>}
+                  </div>
+                </div>
+                <div className="table-scroll participant-table-scroll"><table className="participant-table"><thead><tr><th><input type="checkbox" aria-label="Pilih semua peserta" checked={filteredParticipants.length > 0 && filteredParticipants.every((item) => selectedParticipantIds.has(item.id))} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); filteredParticipants.forEach((item) => { if (event.target.checked) next.add(item.id); else next.delete(item.id); }); return next; })} /></th><th>No</th><th>Nama Siswa</th><th>Kelas</th><th>Jenis Kelamin</th><th>NISN</th><th>No HP</th><th className="no-print">Aksi</th></tr></thead><tbody>
+                  {visibleParticipants.map((participant, index) => {
+                    return <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${formatDisplayName(participant.full_name)}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{(currentParticipantPage - 1) * TABLE_PAGE_SIZE + index + 1}</td><td><div className="participant-name-cell"><strong>{formatDisplayName(participant.full_name)}</strong></div></td><td><span className="participant-class-badge">{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</span></td><td>{participant.gender || '—'}</td><td>{numericDigits(participant.nisn ?? '') || '—'}</td><td><PhoneDisplay value={participant.participant_phone} /></td><td className="no-print"><div className="participant-actions"><button type="button" className="button secondary small" aria-label={`Detail ${formatDisplayName(participant.full_name)}`} onClick={() => setParticipantDetail(participant)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <><button className="button secondary small" aria-label={`Edit ${formatDisplayName(participant.full_name)}`} onClick={() => editParticipant(participant)}><TableActionIcon kind="edit" /></button><button type="button" className="participant-time-action" aria-label={`Atur jadwal ${formatDisplayName(participant.full_name)}`} onClick={() => openParticipantSchedule(participant.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button></>}{can('participants.delete') && <button className="button danger small" aria-label={`Hapus ${formatDisplayName(participant.full_name)}`} onClick={() => void removeParticipant(participant)}><TableActionIcon kind="delete" /></button>}</div></td></tr>;
+                  })}
+                  {!filteredParticipants.length && <tr><td colSpan={8} className="empty">{participants.length ? 'Tidak ada siswa yang cocok dengan filter.' : 'Master peserta belum tersedia. Hubungkan jaringan untuk mengambil data sekolah.'}</td></tr>}
                 </tbody></table></div>
-              </div>
+                {filteredParticipants.length > TABLE_PAGE_SIZE && <TablePagination page={currentParticipantPage} pageSize={TABLE_PAGE_SIZE} total={filteredParticipants.length} itemLabel="siswa" onPageChange={setParticipantTablePage} />}
+              </div>}
             </section>
           )}
 
-          {page === 'settings' && (
+          {page.startsWith('settings-') && (
             <section>
-              <div className="page-heading"><div><p className="eyebrow">OPERASIONAL</p><h1>Pengaturan scanner & operasional</h1><p className="muted">Pengaturan perangkat, operasional, dan jadwal tersimpan lokal saat offline lalu disinkronkan otomatis ketika online. Integrasi WhatsApp dan Google Sheets memerlukan koneksi.</p></div></div>
-              {can('settings.operational.edit') && <section className="panel scanner-preference-panel">
-                <div><h2>Pengaturan scanner</h2><p className="muted">Preferensi kamera disimpan lokal pada perangkat ini, tidak mengubah perangkat scanner lainnya.</p></div>
+              {page === 'settings-attendance' && <AttendanceSettingsPanel
+                schoolId={String(session.school.id)}
+                classes={classrooms.map((item) => ({ id: item.id, name: item.name, detail: item.unit_name || '' }))}
+                students={participants.map((item) => ({ id: item.id, name: formatDisplayName(item.full_name), detail: [item.classroom_name, item.participant_code].filter(Boolean).join(' · ') }))}
+                teachers={allStaffRows
+                  .filter((staff) => staff.active)
+                  .map((staff) => ({
+                    id: String(staff.id),
+                    name: formatDisplayName(staff.name),
+                    detail: [staff.position, staff.phone].filter(Boolean).join(' · '),
+                  }))}
+                onOpenDefaultSchedule={() => setPage('settings-schedule')}
+                onOpenCustomSchedule={() => setPage('settings-custom-schedule')}
+              />}
+              {page === 'settings-activity-log' && can('settings.operational.view') && <ActivityLogPanel
+                schoolId={String(session.school.id)}
+                onNotice={setNotice}
+                requestConfirmation={requestConfirmation}
+              />}
+              {page === 'settings-custom-schedule' && <CustomSchedulePanel
+                schoolId={String(session.school.id)}
+                classes={classrooms.map((item) => ({ id: item.id, name: item.name, detail: item.unit_name || '' }))}
+                extracurriculars={extracurriculars.map((item) => ({ id: item.id, name: item.name, detail: item.description }))}
+                onBack={() => setPage('settings-attendance')}
+              />}
+              {page === 'settings-schedule' && <div className="heading-actions"><button type="button" className="button secondary" onClick={() => setPage('settings-attendance')}>Kembali ke Pengaturan Absensi</button></div>}
+              {page === 'settings-scanner' && can('settings.operational.edit') && <section className="panel scanner-preference-panel">
                 <div className="form-grid">
                   <label>Kamera default
-                    <select value={scannerPreferences.cameraFacing} onChange={(event) => void updateScannerPreferences({ ...scannerPreferences, cameraFacing: event.target.value === 'environment' ? 'environment' : 'user' })}>
-                      <option value="user">Kamera depan</option>
-                      <option value="environment">Kamera belakang</option>
-                    </select>
+                    <SearchableDropdown value={scannerPreferences.cameraFacing} options={[{value:'user',label:'Kamera depan'}, {value:'environment',label:'Kamera belakang'}]} placeholder="Pilih kamera" searchPlaceholder="Cari kamera" ariaLabel="Pilih kamera default" onChange={(value) => void updateScannerPreferences({ ...scannerPreferences, cameraFacing: value === 'environment' ? 'environment' : 'user' })} />
                   </label>
                   <label>Kecepatan pemindaian
-                    <select value={scannerPreferences.scanSpeed} onChange={(event) => void updateScannerPreferences({ ...scannerPreferences, scanSpeed: event.target.value === 'balanced' ? 'balanced' : 'fast' })}>
-                      <option value="fast">Cepat — lebih responsif</option>
-                      <option value="balanced">Seimbang — lebih hemat baterai</option>
-                    </select>
+                    <SearchableDropdown value={scannerPreferences.scanSpeed} options={[{value:'fast',label:'Cepat — lebih responsif'}, {value:'balanced',label:'Seimbang — lebih hemat baterai'}]} placeholder="Pilih kecepatan" searchPlaceholder="Cari kecepatan" ariaLabel="Pilih kecepatan pemindaian" onChange={(value) => void updateScannerPreferences({ ...scannerPreferences, scanSpeed: value === 'balanced' ? 'balanced' : 'fast' })} />
                   </label>
                   <label>Waktu layar aktif saat tidak digunakan
-                    <select
-                      value={scannerPreferences.screenSleepMinutes}
-                      onChange={(event) => void updateScannerPreferences({
-                        ...scannerPreferences,
-                        screenSleepMinutes: Number(event.target.value),
-                      })}
-                    >
-                      {Array.from({ length: 60 }, (_value, index) => index + 1).map((minutes) => (
-                        <option key={minutes} value={minutes}>
-                          {minutes === 60 ? '1 jam' : `${minutes} menit`}
-                        </option>
-                      ))}
-                    </select>
+                    <SearchableDropdown value={String(scannerPreferences.screenSleepMinutes)} options={Array.from({ length: 60 }, (_value, index) => index + 1).map((minutes) => ({value:String(minutes),label:minutes === 60 ? '1 jam' : `${minutes} menit`}))} placeholder="Pilih waktu" searchPlaceholder="Cari waktu" ariaLabel="Pilih waktu layar aktif" onChange={(value) => void updateScannerPreferences({ ...scannerPreferences, screenSleepMinutes: Number(value) })} />
+                  </label>
+                  <label>Tema warna scanner
+                    <SearchableDropdown value={schoolBranding?.theme ?? 'current'} disabled={schoolBrandingBusy} options={[{value:'current',label:'Hijau dasar'}, {value:'orange',label:'Warna dasar oranye'}, {value:'white',label:'Warna dasar putih'}, {value:'white_blue',label:'Putih dan biru gradasi'}]} placeholder="Pilih tema" searchPlaceholder="Cari tema" ariaLabel="Pilih tema warna scanner" onChange={(value) => { const theme = schoolThemeFromValue(value); if (theme) void updateSchoolTheme(theme); }} />
                   </label>
                 </div>
-                <p className="muted">Layar tetap aktif selama pilihan waktu sejak interaksi atau scan terakhir. Setelah itu kamera dijeda agar layar dapat tidur mengikuti pengaturan Android. Sentuh layar untuk melanjutkan scan.</p>
                 <label className="scanner-usb-toggle">
                   <input type="checkbox" checked={scannerPreferences.usbScannerEnabled} onChange={(event) => void updateScannerPreferences({ ...scannerPreferences, usbScannerEnabled: event.target.checked })} />
                   <span>Aktifkan field scanner barcode USB / Bluetooth</span>
                 </label>
-                <p className="muted">Mode cepat mengurangi jeda decode menjadi 100 ms (250 ms setelah berhasil); mode seimbang memakai 350 ms (500 ms setelah berhasil). Pemindaian aktual tetap bergantung pada kamera, fokus, pencahayaan, dan kualitas kode.</p>
               </section>}
-              {can('settings.operational.view') && <section className="panel school-branding-panel">
-                <div>
-                  <h2>Identitas aplikasi sekolah</h2>
-                  <p className="muted">Atur nama dan logo yang tampil pada scanner serta portal sekolah ini. Nama awal mengikuti nama sekolah dan dapat disesuaikan.</p>
-                </div>
+              {page === 'settings-identity' && can('settings.operational.view') && <section className="panel school-branding-panel">
                 {can('settings.operational.edit') ? <form className="school-branding-form" onSubmit={(event) => void saveSchoolBranding(event)}>
-                  <label>Nama aplikasi sekolah
+                  <label>Nama Sekolah
                     <input required maxLength={120} value={schoolBrandingName} onChange={(event) => setSchoolBrandingName(event.target.value)} />
                   </label>
-                  <label>Tema warna scanner
-                    <select value={schoolBranding?.theme ?? 'current'} disabled={schoolBrandingBusy} onChange={(event) => {
-                      const theme = schoolThemeFromValue(event.currentTarget.value);
-                      if (!theme) {
-                        setMessage('Tema warna tidak valid.', true);
-                        return;
-                      }
-                      setSchoolBranding((current) => current
-                        ? { ...current, theme }
-                        : { application_name: schoolBrandingName, logo_data_url: null, theme });
-                    }}>
-                      <option value="current">Hijau dasar</option>
-                      <option value="orange">Warna dasar oranye</option>
-                      <option value="white">Warna dasar putih</option>
-                      <option value="white_blue">Putih dan biru gradasi</option>
-                    </select>
-                  </label>
+                  <div className="form-grid">
+                    <label>NPSN
+                      <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={20} value={schoolIdentityExtra.npsn} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, npsn: numericDigits(event.target.value) }))} placeholder="Nomor Pokok Sekolah Nasional" />
+                    </label>
+                    <label>Kontak
+                      <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={30} value={schoolIdentityExtra.contact} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, contact: numericDigits(event.target.value) }))} placeholder="Nomor kontak sekolah" />
+                    </label>
+                    <label>Email
+                      <input type="email" inputMode="email" autoComplete="email" pattern="[^ @]+@[^ @]+[.][^ @]+" title="Masukkan email dengan format nama@domain.tld" maxLength={254} value={schoolIdentityExtra.email} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, email: event.target.value }))} placeholder="Email sekolah" />
+                    </label>
+                    <label>Alamat
+                      <input maxLength={255} value={schoolIdentityExtra.address} onChange={(event) => setSchoolIdentityExtra((current) => ({ ...current, address: event.target.value }))} placeholder="Alamat sekolah" />
+                    </label>
+                  </div>
                   <div className="school-branding-logo-row">
                     <div className="school-branding-preview">
                       {(schoolLogoUpload || schoolBranding?.logo_data_url)
@@ -4853,24 +8524,28 @@ export default function App() {
                   </div>
                   <div className="heading-actions">
                     <button className="button primary" disabled={schoolBrandingBusy}>{schoolBrandingBusy ? 'Menyimpan…' : 'Simpan identitas'}</button>
-                    <button type="button" className="button secondary" disabled={schoolBrandingBusy || !session} onClick={() => setSchoolBrandingName(session.school.name)}>Gunakan nama sekolah</button>
                   </div>
                 </form> : <div className="school-branding-readonly">
                   <strong>{schoolBranding?.application_name || session.school.name}</strong>
                   {schoolBranding?.logo_data_url && <img src={schoolBranding.logo_data_url} alt="Logo sekolah" />}
                 </div>}
               </section>}
-              {can('settings.operational.edit') && <form className="panel settings-form" onSubmit={(event) => void saveSettings(event)}>
+              {(page === 'settings-scanner' || page === 'settings-schedule') && can('settings.operational.edit') && <form className="panel settings-form" onSubmit={(event) => void saveSettings(event)}>
                 <div className="form-grid">
-                  <label>Zona waktu<input value={operationalForm.timezone} onChange={(event) => setOperationalForm((current) => ({ ...current, timezone: event.target.value }))} /></label>
-                  <label>Batas masuk default<input type="time" required value={operationalForm.check_in_deadline.slice(0, 5)} onChange={(event) => setOperationalForm((current) => ({ ...current, check_in_deadline: `${event.target.value}:00` }))} /></label>
-                  <label>Toleransi telat default (menit)<input type="number" min={0} max={180} value={operationalForm.lateness_tolerance_minutes} onChange={(event) => setOperationalForm((current) => ({ ...current, lateness_tolerance_minutes: Number(event.target.value) }))} /></label>
-                  <label>Jeda scan per peserta (menit)<input type="number" min={1} max={60} required value={operationalForm.scan_cooldown_minutes} onChange={(event) => setOperationalForm((current) => ({ ...current, scan_cooldown_minutes: Number(event.target.value) }))} /></label>
-                  <label>Mulai pulang default (referensi)<input type="time" required value={operationalForm.check_out_start.slice(0, 5)} onChange={(event) => setOperationalForm((current) => ({ ...current, check_out_start: `${event.target.value}:00` }))} /></label>
-                  <label>PIN scanner (4–6 angka)
-                    <input type="password" inputMode="numeric" pattern="\d{4,6}" minLength={4} maxLength={6} value={scannerPinForm} onChange={(event) => setScannerPinForm(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder={operationalForm.scanner_pin_configured ? 'PIN tersimpan — kosongkan untuk tidak mengubah' : 'Belum ada PIN khusus; awal 1234'} />
-                  </label>
+                  {page === 'settings-schedule' && <>
+                    <label>Zona waktu<SearchableDropdown value={operationalForm.timezone} options={TIME_ZONE_OPTIONS.some((option) => option.value === operationalForm.timezone) ? TIME_ZONE_OPTIONS : [...TIME_ZONE_OPTIONS, { value: operationalForm.timezone, label: operationalForm.timezone }]} placeholder="Pilih zona waktu" searchPlaceholder="Cari zona waktu IANA" ariaLabel="Pilih zona waktu" onChange={(timezone) => setOperationalForm((current) => ({ ...current, timezone }))} /></label>
+                    <label>Batas masuk default<ClockTimePicker required ariaLabel="Batas masuk default" value={operationalForm.check_in_deadline.slice(0, 5)} onChange={(value) => setOperationalForm((current) => ({ ...current, check_in_deadline: `${value}:00` }))} /></label>
+                    <label>Toleransi telat default (menit)<input type="number" min={0} max={180} value={operationalForm.lateness_tolerance_minutes} onChange={(event) => setOperationalForm((current) => ({ ...current, lateness_tolerance_minutes: Number(event.target.value) }))} /></label>
+                    <label>Mulai pulang default<ClockTimePicker required ariaLabel="Mulai pulang default" value={operationalForm.check_out_start.slice(0, 5)} onChange={(value) => setOperationalForm((current) => ({ ...current, check_out_start: `${value}:00` }))} /></label>
+                  </>}
+                  {page === 'settings-scanner' && <>
+                    <label>Jeda scan per peserta (menit)<input type="number" min={1} max={60} required value={operationalForm.scan_cooldown_minutes} onChange={(event) => setOperationalForm((current) => ({ ...current, scan_cooldown_minutes: Number(event.target.value) }))} /></label>
+                    <label>PIN scanner (4–6 angka)
+                      <input type="password" inputMode="numeric" pattern="\d{4,6}" minLength={4} maxLength={6} value={scannerPinForm} onChange={(event) => setScannerPinForm(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder={operationalForm.scanner_pin_configured ? 'PIN tersimpan — kosongkan untuk tidak mengubah' : 'Belum ada PIN khusus; awal 1234'} />
+                    </label>
+                  </>}
                 </div>
+                {page === 'settings-schedule' && <>
                 <div>
                   <h2>Jadwal mingguan</h2>
                   <p className="muted">Scan pertama dicatat masuk; scan berikutnya setelah jeda dicatat pulang dan memperbarui jam pulang sebelumnya. Jeda berlaku per peserta pada hari yang sama dan dapat diatur 1–60 menit. Jam mulai pulang tidak membatasi scan.</p>
@@ -4886,7 +8561,7 @@ export default function App() {
                     check_out_start: operationalForm.check_out_start,
                   };
                   const workingDay = Boolean(Number(schedule.is_working_day));
-                  return <div className="schedule-row" key={weekday}>
+                  return <div className={`schedule-row${workingDay ? '' : ' is-non-working-day'}`} key={weekday}>
                     <strong>{name}</strong>
                     <label className="schedule-working-toggle">
                       <input
@@ -4899,13 +8574,13 @@ export default function App() {
                       Hari kerja
                     </label>
                     <label>Batas masuk
-                      <input
-                        type="time"
+                      <ClockTimePicker
                         required={workingDay}
                         disabled={!workingDay}
+                        ariaLabel={`${name} batas masuk`}
                         value={schedule.check_in_deadline.slice(0, 5)}
-                        onChange={(event) => updateWeeklySchedule(weekday, {
-                          check_in_deadline: `${event.target.value}:00`,
+                        onChange={(value) => updateWeeklySchedule(weekday, {
+                          check_in_deadline: `${value}:00`,
                         })}
                       />
                     </label>
@@ -4922,24 +8597,22 @@ export default function App() {
                         })}
                       />
                     </label>
-                    <label>Mulai pulang (referensi)
-                      <input
-                        type="time"
+                    <label>Mulai pulang
+                      <ClockTimePicker
                         required={workingDay}
                         disabled={!workingDay}
+                        ariaLabel={`${name} mulai pulang`}
                         value={schedule.check_out_start.slice(0, 5)}
-                        onChange={(event) => updateWeeklySchedule(weekday, {
-                          check_out_start: `${event.target.value}:00`,
+                        onChange={(value) => updateWeeklySchedule(weekday, {
+                          check_out_start: `${value}:00`,
                         })}
                       />
                     </label>
                   </div>;
                 })}</div>
-                <section className="attendance-speech-settings">
-                  <div>
-                    <h2>Pesan scanner & suara absensi</h2>
-                    <p className="muted">Teks yang diatur akan tampil pada pop-up dan dibacakan setelah suara WAV. Variabel: <code>{'{name}'}</code>, <code>{'{status}'}</code>, <code>{'{reason}'}</code>.</p>
-                  </div>
+                </>}
+                {page === 'settings-scanner' && <section className="attendance-speech-settings">
+                  <h2>Pesan scanner & suara absensi</h2>
                   <div className="attendance-speech-tests">
                     <button className="button secondary small" type="button" onClick={() => void playAttendanceTone(true).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Suara berhasil gagal diputar.'))}>Tes berhasil.wav</button>
                     <button className="button secondary small" type="button" onClick={() => void playAttendanceTone(false).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Suara gagal.wav gagal diputar.'))}>Tes gagal.wav</button>
@@ -4954,42 +8627,35 @@ export default function App() {
                   <label>Ucapan saat absensi gagal
                     <textarea maxLength={255} required rows={2} value={operationalForm.scan_failure_message} onChange={(event) => setOperationalForm((current) => ({ ...current, scan_failure_message: event.target.value }))} />
                   </label>
-                </section>
+                </section>}
                 <div className="heading-actions"><button className="button primary">Simpan pengaturan</button></div>
               </form>}
-              {can('settings.operational.edit') && <form className="panel holiday-form" onSubmit={(event) => void addHoliday(event)}>
+              {page === 'settings-schedule' && can('settings.operational.edit') && <form className="panel holiday-form" onSubmit={(event) => void addHoliday(event)}>
                 <div><h2>Hari libur khusus</h2><p className="muted">Tanggal libur sekolah di luar jadwal mingguan.</p></div>
                 <div className="form-grid"><label>Tanggal<input type="date" required value={holidayForm.date} onChange={(event) => setHolidayForm((current) => ({ ...current, date: event.target.value }))} /></label><label>Nama libur<input required value={holidayForm.name} onChange={(event) => setHolidayForm((current) => ({ ...current, name: event.target.value }))} /></label><button className="button secondary">Tambah libur</button></div>
                 <ul className="holiday-list">{operationalForm.holidays.map((holiday) => <li key={`${holiday.date}-${holiday.name}`}><span>{holiday.date} · {holiday.name}</span><button type="button" className="text-button" onClick={() => setOperationalForm((current) => ({ ...current, holidays: current.holidays.filter((item) => item !== holiday) }))}>Hapus</button></li>)}</ul>
               </form>}
-              {can('participants.edit') && <section className="panel participant-schedule-settings">
+              {page === 'settings-schedule' && can('participants.edit') && <section className="panel participant-schedule-settings">
                 <div><h2>Jadwal khusus peserta</h2><p className="muted">Pilih peserta untuk mengatur jam masuk dan pulang per hari. Jam kosong memakai jadwal sekolah.</p></div>
                 <label>Pilih peserta
                   <select value={scheduleParticipantId} onChange={(event) => openParticipantSchedule(event.target.value)}>
                     <option value="">Pilih peserta</option>
-                    {participants.map((participant) => <option key={participant.id} value={participant.id}>{participant.full_name}</option>)}
+                    {participants.map((participant) => <option key={participant.id} value={participant.id}>{formatDisplayName(participant.full_name)}</option>)}
                   </select>
                 </label>
                 {scheduleParticipantId && <>
                   <div className="participant-schedule-grid">{weekDays.flatMap((name, weekday) => [
                     <label key={`${weekday}-check-in`}>{name} · Masuk
-                      <input type="time" value={scheduleOverrides[weekday] ?? ''} onChange={(event) => setScheduleOverrides((current) => ({ ...current, [weekday]: event.target.value }))} />
+                      <ClockTimePicker ariaLabel={`${name} masuk`} value={scheduleOverrides[weekday] ?? ''} onChange={(value) => setScheduleOverrides((current) => ({ ...current, [weekday]: value }))} />
                     </label>,
                     <label key={`${weekday}-check-out`}>{name} · Pulang
-                      <input type="time" value={scheduleCheckOutOverrides[weekday] ?? ''} onChange={(event) => setScheduleCheckOutOverrides((current) => ({ ...current, [weekday]: event.target.value }))} />
+                      <ClockTimePicker ariaLabel={`${name} pulang`} value={scheduleCheckOutOverrides[weekday] ?? ''} onChange={(value) => setScheduleCheckOutOverrides((current) => ({ ...current, [weekday]: value }))} />
                     </label>,
                   ])}</div>
                   <div className="heading-actions"><button type="button" className="button primary" disabled={busy} onClick={() => void saveParticipantSchedule()}>{busy ? 'Menyimpan…' : 'Simpan jadwal peserta'}</button><button type="button" className="button secondary" onClick={() => { setScheduleParticipantId(''); setScheduleOverrides({}); setScheduleCheckOutOverrides({}); }}>Batal</button></div>
                 </>}
               </section>}
-              {can('settings.operational.view') && <section className="panel school-whatsapp-panel">
-                <div>
-                  <h2>Gateway WhatsApp sekolah</h2>
-                  <p className="muted">Konfigurasi ini khusus untuk notifikasi sekolah, seperti keterlambatan; OTP pendaftaran dan reset kata sandi menggunakan gateway platform di Super Admin. Token dienkripsi di database dan tidak ditampilkan kembali. Simpan perubahan sebelum menguji gateway.</p>
-                  <span className={`gateway-status ${whatsappSettings.is_enabled && whatsappSettings.is_configured ? 'ready' : ''}`}>
-                    {whatsappSettings.is_enabled && whatsappSettings.is_configured ? '● Aktif' : '○ Belum aktif'}
-                  </span>
-                </div>
+              {page === 'settings-gateway' && can('settings.operational.view') && <section className="panel school-whatsapp-panel">
                 {can('settings.operational.edit') ? <form className="school-whatsapp-form" onSubmit={(event) => void saveSchoolWhatsappSettings(event)}>
                   <label>URL HTTPS gateway<input type="url" required placeholder="https://gateway-production-a1168195.up.railway.app/api/send-message" value={whatsappSettings.endpoint_url} onChange={(event) => setWhatsappSettings((current) => ({ ...current, endpoint_url: event.target.value }))} /></label>
                   <label>Bearer token
@@ -5005,9 +8671,12 @@ export default function App() {
                   <label className="school-whatsapp-toggle"><input type="checkbox" checked={whatsappSettings.is_enabled} onChange={(event) => setWhatsappSettings((current) => ({ ...current, is_enabled: event.target.checked }))} /> Aktifkan konfigurasi gateway</label>
                   <div className="heading-actions">
                     <button className="button primary" disabled={whatsappBusy}>{whatsappBusy ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
-                    <button className="button secondary" type="button" disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured || !/^8[0-9]{6,12}$/.test(whatsappTestPhone)} onClick={() => void testSchoolWhatsappGateway()}>{whatsappTestBusy ? 'Mengirim tes…' : 'Tes WA gateway'}</button>
-                    <button className="button secondary" type="button" disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured} onClick={() => void clearSchoolWhatsappSettings()}>Hapus konfigurasi</button>
+                    <button className="button secondary" type="button" title={!whatsappSettings.is_configured ? 'Simpan konfigurasi gateway terlebih dahulu.' : !/^8[0-9]{6,12}$/.test(whatsappTestPhone) ? 'Masukkan nomor WhatsApp tes yang valid.' : undefined} disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured || !/^8[0-9]{6,12}$/.test(whatsappTestPhone)} onClick={() => void testSchoolWhatsappGateway()}>{whatsappTestBusy ? 'Mengirim tes…' : 'Tes WA gateway'}</button>
+                    <button className="button secondary" type="button" title={!whatsappSettings.is_configured ? 'Belum ada konfigurasi gateway untuk dihapus.' : undefined} disabled={whatsappBusy || whatsappTestBusy || !whatsappSettings.is_configured} onClick={() => void clearSchoolWhatsappSettings()}>Hapus konfigurasi</button>
                   </div>
+                  <span className={`gateway-status ${whatsappSettings.is_enabled && whatsappSettings.is_configured ? 'ready' : ''}`}>
+                    {whatsappSettings.is_enabled && whatsappSettings.is_configured ? '● Aktif' : '○ Belum aktif'}
+                  </span>
                   {whatsappSettings.last_test_status && <div className={`gateway-test-log ${whatsappSettings.last_test_status}`}>
                     <strong>Log tes terakhir · {whatsappSettings.last_test_status === 'success' ? 'Terkirim' : whatsappSettings.last_test_status === 'accepted' ? 'Masuk antrean gateway' : 'Gagal'}</strong>
                     {whatsappSettings.last_test_at && <time>{whatsappSettings.last_test_at} UTC</time>}
@@ -5028,16 +8697,31 @@ export default function App() {
                       onClick={() => void retryFailedLateAttendanceNotifications()}
                     >Coba ulang notifikasi gagal</button>}
                   </div>}
-                </form> : <p className="muted">Konfigurasi tersedia untuk dilihat oleh akun ini.</p>}
+                </form> : <div>
+                  <span className={`gateway-status ${whatsappSettings.is_enabled && whatsappSettings.is_configured ? 'ready' : ''}`}>
+                    {whatsappSettings.is_enabled && whatsappSettings.is_configured ? '● Aktif' : '○ Belum aktif'}
+                  </span>
+                  <p className="muted">Konfigurasi tersedia untuk dilihat oleh akun ini.</p>
+                </div>}
               </section>}
-              {can('settings.operational.view') && <section className="panel google-sheets-panel">
-                <div>
+              {page === 'settings-backup' && can('settings.operational.view') && <section className="panel google-sheets-panel">
                   <h2>Sinkronisasi Google Sheets</h2>
-                  <p className="muted">Riwayat lama dan absensi baru dikirim otomatis di latar belakang. Status scan di scanner hanya berarti data sudah diterima server; status pengiriman ke Google Sheets dipantau terpisah di sini.</p>
+                {can('settings.operational.edit') ? <form className="school-whatsapp-form" onSubmit={(event) => void saveGoogleSheetsSettings(event)}>
+                  <label>URL Web App Apps Script<input type="url" required placeholder="https://script.google.com/macros/s/.../exec" value={googleSheetsSettings.web_app_url} onChange={(event) => setGoogleSheetsSettings((current) => ({ ...current, web_app_url: event.target.value }))} /></label>
+                    <label>Secret sinkronisasi<input type="password" autoComplete="new-password" placeholder={googleSheetsSettings.is_configured ? 'Tersimpan — kosongkan untuk mempertahankan' : 'Masukkan secret yang sama dengan Script Properties'} value={googleSheetsSecret} onChange={(event) => setGoogleSheetsSecret(event.target.value)} />{googleSheetsSettings.secret_hint && <small className="gateway-hint">Secret: {googleSheetsSettings.secret_hint}</small>}</label>
+                  <label className="school-whatsapp-toggle"><input type="checkbox" checked={googleSheetsSettings.is_enabled} onChange={(event) => setGoogleSheetsSettings((current) => ({ ...current, is_enabled: event.target.checked }))} /> Aktifkan sinkronisasi</label>
+                  <button className="button primary" disabled={googleSheetsBusy}>{googleSheetsBusy ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
                   <span className={`gateway-status ${googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured ? 'ready' : ''}`}>
                     {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured ? '● Aktif' : '○ Belum aktif'}
                   </span>
-                  {googleSheetsSettings.secret_hint && <small className="gateway-hint">Secret: {googleSheetsSettings.secret_hint}</small>}
+                  {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured &&
+                    <button className="button" type="button" disabled={googleSheetsBusy} onClick={() => void resyncGoogleSheetsHistory()}>
+                      {googleSheetsBusy ? 'Memproses…' : 'Kirim ulang riwayat'}
+                    </button>}
+                  {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured &&
+                    <button className="button secondary" type="button" disabled={googleSheetsBusy} onClick={() => void resyncGoogleSheetsPermissions()}>
+                      {googleSheetsBusy ? 'Memproses…' : 'Kirim ulang izin keluar'}
+                    </button>}
                   {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured && googleSheetsSettings.sync_error &&
                     <div className="gateway-test-log failed">
                       <strong>Sinkronisasi gagal; akan dicoba ulang otomatis</strong>
@@ -5049,34 +8733,22 @@ export default function App() {
                         ? `Sinkronisasi terakhir berhasil: ${googleSheetsSettings.last_sync_at} UTC`
                         : 'Riwayat absensi sedang menunggu sinkronisasi otomatis.'}
                     </small>}
-                </div>
-                {can('settings.operational.edit') ? <form className="school-whatsapp-form" onSubmit={(event) => void saveGoogleSheetsSettings(event)}>
-                  <label>URL Web App Apps Script<input type="url" required placeholder="https://script.google.com/macros/s/.../exec" value={googleSheetsSettings.web_app_url} onChange={(event) => setGoogleSheetsSettings((current) => ({ ...current, web_app_url: event.target.value }))} /></label>
-                  <label>Secret sinkronisasi<input type="password" autoComplete="new-password" placeholder={googleSheetsSettings.is_configured ? 'Tersimpan — kosongkan untuk mempertahankan' : 'Masukkan secret yang sama dengan Script Properties'} value={googleSheetsSecret} onChange={(event) => setGoogleSheetsSecret(event.target.value)} /></label>
-                  <label className="school-whatsapp-toggle"><input type="checkbox" checked={googleSheetsSettings.is_enabled} onChange={(event) => setGoogleSheetsSettings((current) => ({ ...current, is_enabled: event.target.checked }))} /> Aktifkan sinkronisasi</label>
-                  <button className="button primary" disabled={googleSheetsBusy}>{googleSheetsBusy ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
-                  {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured &&
-                    <button className="button" type="button" disabled={googleSheetsBusy} onClick={() => void resyncGoogleSheetsHistory()}>
-                      {googleSheetsBusy ? 'Memproses…' : 'Kirim ulang riwayat'}
-                    </button>}
-                  {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured &&
-                    <button className="button secondary" type="button" disabled={googleSheetsBusy} onClick={() => void resyncGoogleSheetsPermissions()}>
-                      {googleSheetsBusy ? 'Memproses…' : 'Kirim ulang izin keluar'}
-                    </button>}
-                </form> : <p className="muted">URL: {googleSheetsSettings.web_app_url || 'Belum dikonfigurasi'}</p>}
+                </form> : <div>
+                  <p className="muted">URL: {googleSheetsSettings.web_app_url || 'Belum dikonfigurasi'}</p>
+                  <span className={`gateway-status ${googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured ? 'ready' : ''}`}>
+                    {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured ? '● Aktif' : '○ Belum aktif'}
+                  </span>
+                </div>}
               </section>}
-              {session.user.role_key === 'admin-sekolah' && <section className="panel school-backup-panel">
+              {page === 'settings-backup' && session.user.role_key === 'admin-sekolah' && <section className="panel school-backup-panel">
                 <div>
                   <h2>Backup &amp; restore sekolah</h2>
-                  <p className="muted">Unduh JSON berisi data operasional sekolah. Restore mengganti data operasional dari file, tetapi mempertahankan akun, akses, perangkat scanner, dan langganan.</p>
-                  <p className="muted">File backup dapat berisi data peserta dan kehadiran. Simpan dengan aman. File tidak dikirim ke Telegram.</p>
                   <button type="button" className="button secondary" disabled={schoolBackupBusy} onClick={() => void downloadSchoolBackup()}>
                     {schoolBackupBusy ? 'Memproses…' : 'Unduh backup JSON'}
                   </button>
                 </div>
                 <form className="school-backup-form" onSubmit={(event) => void restoreSchoolBackup(event)}>
                   <h3>Pulihkan backup sekolah</h3>
-                  <p className="alert warning">Data operasional sekolah saat ini akan diganti. Akun, akses, perangkat scanner, dan masa langganan tidak diubah.</p>
                   <label>File backup JSON
                     <input type="file" accept=".json,application/json" required disabled={schoolBackupBusy} onChange={(event) => {
                       setSchoolRestoreFile(event.currentTarget.files?.[0] ?? null);
@@ -5091,17 +8763,443 @@ export default function App() {
                   </button>
                 </form>
               </section>}
+              {page === 'settings-trash' && can('settings.operational.view') && session && <TrashPanel
+                token={session.token}
+                request={request}
+                requestConfirmation={requestConfirmation}
+                onNotice={setNotice}
+                localItems={localTrashItems}
+                onRestoreLocal={async (id) => restoreLocalEmployee(id)}
+                onDeleteLocal={async (id) => permanentlyDeleteLocalEmployee(id)}
+                onRestored={async (itemType) => {
+                  if (['employee', 'employee_master'].includes(itemType) && session) await loadSchoolData(session);
+                }}
+              />}
             </section>
           )}
 
-          {page === 'roles' && (
+          {(page === 'roles' || page === 'accounts') && (
             <section>
-              <div className="page-heading"><div><p className="eyebrow">AKSES SEKOLAH</p><h1>Akun & role</h1><p className="muted">Atur izin melihat, mengubah, dan menghapus untuk setiap modul.</p></div></div>
-              {can('school.roles.edit') && <form className="panel form-grid" onSubmit={(event) => void saveRole(event)}>
-                <h2 className="wide">Buat role</h2>
-                <label>Kunci role<input required pattern="[a-z0-9-]+" value={roleForm.role_key} onChange={(event) => setRoleForm((current) => ({ ...current, role_key: event.target.value.toLowerCase() }))} placeholder="wakasek-kurikulum" /></label>
-                <label>Nama role<input required value={roleForm.role_name} onChange={(event) => setRoleForm((current) => ({ ...current, role_name: event.target.value }))} placeholder="Wakasek Kurikulum" /></label>
-                <div className="wide role-permission-matrix">
+              {page === 'accounts' && <div className="account-users-page">
+                <div className="account-users-toolbar">
+                  <label className="account-users-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+                    <input type="search" value={accountSearch} onChange={(event) => { setAccountSearch(event.target.value); setAccountTablePage(1); }} placeholder="Cari nama, username, atau no WA" />
+                  </label>
+                  <div className="account-users-actions">
+                    {can('school.roles.view') && <button type="button" className="button secondary" onClick={() => setRoleManagementModalOpen(true)}>Pengaturan role</button>}
+                    {can('school.users.edit') && <button type="button" className="button primary" disabled={!connected} title={!connected ? 'Tambah pengguna memerlukan koneksi internet' : undefined} onClick={openNewAccountUser}>Tambah pengguna</button>}
+                  </div>
+                </div>
+                <div className="account-users-table-wrap">
+                  <table className="account-users-table">
+                    <thead><tr>
+                      <th><input
+                        type="checkbox"
+                        aria-label="Pilih semua pengguna"
+                        checked={filteredAccountUsers.length > 0 && filteredAccountUsers.every((user) => selectedAccountUserIds.has(String(user.id)))}
+                        onChange={(event) => setSelectedAccountUserIds((current) => {
+                          const next = new Set(current);
+                          filteredAccountUsers.forEach((user) => {
+                            const id = String(user.id);
+                            if (event.target.checked) next.add(id);
+                            else next.delete(id);
+                          });
+                          return next;
+                        })}
+                      /></th>
+                      <th>No</th><th>Nama</th><th>Username</th><th>No WA</th><th>Status</th><th>Aksi</th>
+                    </tr></thead>
+                    <tbody>
+                      {visibleAccountUsers.map((user, index) => {
+                        const id = String(user.id ?? '');
+                        const isCurrentUser = id === String(session.user.id);
+                        const isActive = Number(user.is_active) === 1;
+                        return <tr key={id}>
+                          <td><input
+                            type="checkbox"
+                            aria-label={`Pilih ${String(user.display_name ?? user.username ?? 'pengguna')}`}
+                            checked={selectedAccountUserIds.has(id)}
+                            onChange={(event) => setSelectedAccountUserIds((current) => {
+                              const next = new Set(current);
+                              if (event.target.checked) next.add(id);
+                              else next.delete(id);
+                              return next;
+                            })}
+                          /></td>
+                          <td>{(currentAccountPage - 1) * TABLE_PAGE_SIZE + index + 1}</td>
+                          <td className="account-user-name-cell">{formatDisplayName(user.display_name)}</td>
+                          <td>{String(user.username ?? '—')}</td>
+                          <td><PhoneDisplay value={user.whatsapp_phone} /></td>
+                          <td><div className="account-user-status-cell"><span className={`account-user-status ${isActive ? 'is-active' : 'is-inactive'}`}>{isActive ? 'Aktif' : 'Nonaktif'}</span>{pendingAccountUserIds.has(id) && <small>Menunggu sinkronisasi</small>}</div></td>
+                          <td><div className="account-user-row-actions">
+                            {can('school.users.edit') && <button type="button" className="account-user-action edit" aria-label={`Edit ${formatDisplayName(user.display_name)}`} title="Edit pengguna" onClick={() => void openEditAccountUser(user)}><TableActionIcon kind="edit" /></button>}
+                            {can('school.users.delete') && <button type="button" className="account-user-action delete" disabled={isCurrentUser} aria-label={`Pindahkan ${formatDisplayName(user.display_name)} ke Kotak Sampah`} title={isCurrentUser ? 'Akun yang sedang digunakan tidak dapat dihapus' : 'Pindahkan ke Kotak Sampah'} onClick={() => void moveEmployeeToTrash(user)}><TableActionIcon kind="delete" /></button>}
+                          </div></td>
+                        </tr>;
+                      })}
+                      {!filteredAccountUsers.length && <tr><td colSpan={7} className="empty">{users.length ? 'Tidak ada pengguna yang cocok dengan pencarian.' : 'Belum ada data pengguna.'}</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+                {selectedAccountUserIds.size > 0 && <div className="account-selection-bar" role="status">
+                  <span>{selectedAccountUserIds.size} pengguna terpilih</span>
+                  <button type="button" onClick={() => setSelectedAccountUserIds(new Set())}>Kosongkan terpilih</button>
+                </div>}
+                {filteredAccountUsers.length > TABLE_PAGE_SIZE && <TablePagination page={currentAccountPage} pageSize={TABLE_PAGE_SIZE} total={filteredAccountUsers.length} itemLabel="pengguna" onPageChange={setAccountTablePage} />}
+              </div>}
+              {page === 'roles' && can('school.users.view') && <div className="staff-page">
+                <div className="staff-toolbar">
+                  <label className="staff-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input type="search" value={staffSearch} onChange={(event) => { setStaffSearch(event.target.value); setStaffTablePage(1); }} placeholder="Cari nama, jabatan, atau nomor HP" /></label>
+                  <div className="participant-filter-wrap">
+                    <button type="button" className="participant-filter-button" aria-expanded={staffFilterOpen} onClick={() => setStaffFilterOpen((open) => !open)}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6"/></svg>
+                      <span>Filter</span>
+                    </button>
+                    {staffFilterOpen && <div className="participant-filter-popover">
+                      <div className="participant-filter-head"><strong>Filter</strong><button type="button" onClick={() => { setStaffPositionFilter(''); setStaffTablePage(1); }}>Reset</button></div>
+                      <label>Jabatan<SearchableDropdown value={staffPositionFilter} options={[{value:'',label:'Semua jabatan'}, {value:'Kepala Sekolah',label:'Kepala Sekolah'}, {value:'Guru',label:'Guru'}, {value:'TU',label:'TU'}]} placeholder="Semua jabatan" searchPlaceholder="Cari jabatan" ariaLabel="Filter jabatan pegawai" onChange={(value) => { setStaffPositionFilter(value); setStaffTablePage(1); }} /></label>
+                      <div className="participant-filter-footer"><button type="button" className="button secondary" onClick={() => { setStaffPositionFilter(''); setStaffTablePage(1); }}>Bersihkan</button><button type="button" className="button primary" onClick={() => setStaffFilterOpen(false)}>Selesai</button></div>
+                    </div>}
+                  </div>
+                  <div className="staff-toolbar-actions">
+                    {can('school.users.view') && <button type="button" className="button secondary" onClick={() => void printSelectedStaffQrs()}>Cetak QR</button>}
+                    {can('school.users.edit') && <button type="button" className="button secondary" onClick={() => setStaffImportModalOpen(true)}>Import</button>}
+                    {can('school.users.edit') && <button type="button" className="button primary" onClick={openNewStaff}>+ Tambah Pegawai</button>}
+                  </div>
+                </div>
+                <div className="staff-table-wrap">
+                  <table className="staff-table">
+                    <thead><tr><th><input
+                      type="checkbox"
+                      aria-label="Pilih semua pegawai"
+                      disabled={!selectableStaffRows.length}
+                      checked={selectableStaffRows.length > 0 && selectableStaffRows.every((staff) => selectedStaffIds.has(String(staff.id)))}
+                      onChange={(event) => setSelectedStaffIds((current) => {
+                        const next = new Set(current);
+                        selectableStaffRows.forEach((staff) => {
+                          const id = String(staff.id);
+                          if (event.target.checked) next.add(id);
+                          else next.delete(id);
+                        });
+                        return next;
+                      })}
+                    /></th><th>No</th><th>Nama</th><th>Jabatan</th><th>Nomor HP</th><th>Aksi</th></tr></thead>
+                    <tbody>
+                      {visibleStaffRows.map((staff, index) => {
+                          return <tr key={staff.id}>
+                            <td><input
+                              type="checkbox"
+                              aria-label={`Pilih ${formatDisplayName(staff.name)}`}
+                              checked={selectedStaffIds.has(String(staff.id))}
+                              onChange={(event) => setSelectedStaffIds((current) => {
+                                const next = new Set(current);
+                                const id = String(staff.id);
+                                if (event.target.checked) next.add(id);
+                                else next.delete(id);
+                                return next;
+                              })}
+                            /></td>
+                            <td>{(currentStaffPage - 1) * TABLE_PAGE_SIZE + index + 1}</td>
+                            <td><div className="staff-name-cell"><strong>{formatDisplayName(staff.name)}</strong></div></td>
+                            <td>{staff.position || '—'}</td>
+                            <td><PhoneDisplay value={staff.phone} showWarning={false} /></td>
+                            <td><div className="staff-actions">
+                              <button type="button" className="staff-action view" aria-label={`Detail ${formatDisplayName(staff.name)}`} onClick={() => setStaffDetail(staff)}><TableActionIcon kind="view" /></button>
+                              {can('school.users.edit') && <button type="button" className="staff-action edit" aria-label={`Edit ${formatDisplayName(staff.name)}`} onClick={() => {
+                                if (staff.is_local) {
+                                  setStaffForm({
+                                    id: staff.id,
+                                    name: staff.name,
+                                    position: staff.position,
+                                    phone: staff.phone,
+                                    qr_code: staff.qr_code,
+                                    gender: staff.gender === 'Perempuan' ? 'Perempuan' : staff.gender === 'Laki-laki' ? 'Laki-laki' : '',
+                                    is_local: true,
+                                  });
+                                  setStaffQrWasEdited(true);
+                                  setStaffModalOpen(true);
+                                } else {
+                                  openEditStaff(staff);
+                                }
+                              }}><TableActionIcon kind="edit" /></button>}
+                              {can('school.users.edit') && !staff.is_local && <button type="button" className="participant-time-action" data-schedule-action="employee" aria-label={`Atur jadwal ${formatDisplayName(staff.name)}`} onPointerDown={(event) => {
+                                event.stopPropagation();
+                                openEmployeeSchedule(staff.id);
+                              }}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button>}
+                              {can('school.users.delete') && <button type="button" className="staff-action delete" aria-label={`Hapus ${staff.name}`} disabled={busy} onClick={() => {
+                                if (!staff.is_local) {
+                                  void moveStaffToTrash(staff);
+                                  return;
+                                }
+                                void (async () => {
+                                  if (!await requestConfirmation({
+                                    title: 'Hapus pegawai',
+                                    message: `Data ${formatDisplayName(staff.name)} akan dipindahkan ke Kotak Sampah dan dapat dipulihkan selama 30 hari.`,
+                                    confirmLabel: 'Pindahkan ke Kotak Sampah',
+                                  })) return;
+                                  try {
+                                    deleteLocalStaff(staff.id);
+                                    setMessage('Pegawai berhasil dipindahkan ke Kotak Sampah.');
+                                  } catch (reason) {
+                                    setMessage(reason instanceof Error ? reason.message : 'Pegawai gagal dipindahkan ke Kotak Sampah.', true);
+                                  }
+                                })();
+                              }}><TableActionIcon kind="delete" /></button>}
+                            </div></td>
+                          </tr>;
+                        })}
+                      {!filteredStaffRows.length && <tr><td colSpan={6} className="empty">{allStaffRows.length ? 'Tidak ada pegawai yang cocok dengan filter.' : 'Belum ada data pegawai.'}</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+                {filteredStaffRows.length > TABLE_PAGE_SIZE && <TablePagination page={currentStaffPage} pageSize={TABLE_PAGE_SIZE} total={filteredStaffRows.length} itemLabel="pegawai" onPageChange={setStaffTablePage} />}
+              </div>}
+            </section>
+          )}
+
+          {page === 'downloads' && (
+            <section>
+              <div className="panel apk-download-panel">
+                {apkDriveUrl
+                  ? <><div className="apk-download-icon" aria-hidden="true">↓</div><h2>Versi Android tersedia</h2><p className="muted">Pastikan nama dan versi file sesuai instruksi Admin sekolah sebelum memasang.</p><a className="button primary" href={apkDriveUrl} target="_blank" rel="noopener noreferrer">Buka link download Google Drive</a></>
+                  : <h2>APK belum tersedia</h2>}
+              </div>
+              {session.user.role_key === 'admin-sekolah' && billingContent}
+            </section>
+          )}
+
+          {page === 'billing' && (
+            <section>
+              {billingContent}
+            </section>
+          )}
+        </main>
+      </div>
+      {(error || notice) && <div className="toast-layer" aria-live={error ? 'assertive' : 'polite'}>
+        <div className={`toast-popup ${error ? 'error' : 'success'}`} role={error ? 'alert' : 'status'}>
+          <span>{error || notice}</span>
+        </div>
+      </div>}
+      {profileDialog && createPortal(
+        <div className="profile-modal-backdrop" role="presentation">
+          {profileDialog === 'profile' ? (
+            <form className="profile-modal-card" onSubmit={(event) => void saveProfile(event)} role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+              <div className="profile-modal-heading">
+                <h2 id="profile-modal-title">Edit profil</h2>
+                <button type="button" aria-label="Tutup edit profil" onClick={closeProfileDialog}>×</button>
+              </div>
+              <div className="profile-modal-body">
+                {error && <p className="profile-modal-error" role="alert">{error}</p>}
+                <div className="profile-modal-fields">
+                  <label>Nama
+                    <input autoFocus required maxLength={150} value={profileForm.display_name} onChange={(event) => setProfileForm((current) => ({ ...current, display_name: event.target.value }))} />
+                  </label>
+                  <label>Username
+                    <input autoComplete="username" required maxLength={80} pattern="[A-Za-z0-9._\\-]+" value={profileForm.username} onChange={(event) => setProfileForm((current) => ({ ...current, username: event.target.value }))} />
+                  </label>
+                  <label>No WA
+                    <input type="tel" autoComplete="tel" maxLength={32} value={profileForm.whatsapp_phone} onChange={(event) => setProfileForm((current) => ({ ...current, whatsapp_phone: event.target.value }))} placeholder="+628xxxxxxxxxx" />
+                  </label>
+                  <label>Role
+                    <SearchableDropdown
+                      disabled
+                      value={session.user.role_name}
+                      options={[{ value: session.user.role_name, label: session.user.role_name }]}
+                      placeholder="Role saat ini"
+                      searchPlaceholder="Cari role"
+                      ariaLabel="Role akun saat ini"
+                      onChange={() => {}}
+                    />
+                  </label>
+                  <label>Status
+                    <SearchableDropdown
+                      disabled
+                      value="active"
+                      options={[{ value: 'active', label: 'Aktif' }, { value: 'inactive', label: 'Nonaktif' }]}
+                      placeholder="Pilih status"
+                      searchPlaceholder="Cari status"
+                      ariaLabel="Status akun saat ini"
+                      onChange={() => {}}
+                    />
+                  </label>
+                  <ProfilePhotoInput
+                    value={profileForm.profile_photo_data}
+                    disabled={profileBusy || !connected}
+                    onChange={(profile_photo_data) => setProfileForm((current) => ({
+                      ...current,
+                      profile_photo_data,
+                      profile_photo_changed: true,
+                    }))}
+                  />
+                </div>
+                <p className="profile-modal-hint">Role dan status akun yang sedang digunakan tidak dapat diubah dari sesi ini.</p>
+              </div>
+              <footer className="profile-modal-footer">
+                <button type="button" className="profile-change-password" disabled={profileBusy} onClick={() => {
+                  setProfilePasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+                  setShowProfilePasswords({ current: false, next: false, confirm: false });
+                  setError('');
+                  setProfileDialog('password');
+                }}>Ganti password</button>
+                <span />
+                <button type="button" className="button secondary" disabled={profileBusy} onClick={closeProfileDialog}>Batal</button>
+                <button type="submit" className="button primary" disabled={profileBusy || !connected}>
+                  {profileBusy ? 'Menyimpan…' : 'Simpan'}
+                </button>
+              </footer>
+            </form>
+          ) : (
+            <form className="profile-modal-card" onSubmit={(event) => void changeProfilePassword(event)} role="dialog" aria-modal="true" aria-labelledby="profile-password-title">
+              <div className="profile-modal-heading">
+                <h2 id="profile-password-title">Ganti password</h2>
+                <button type="button" aria-label="Tutup ganti password" onClick={closeProfileDialog}>×</button>
+              </div>
+              <div className="profile-modal-body">
+                {error && <p className="profile-modal-error" role="alert">{error}</p>}
+                <div className="profile-modal-fields">
+                  <label>Password lama
+                    <span className="password-input-wrap">
+                      <input type={showProfilePasswords.current ? 'text' : 'password'} autoComplete="current-password" required value={profilePasswordForm.current_password} onChange={(event) => setProfilePasswordForm((current) => ({ ...current, current_password: event.target.value }))} />
+                      <button className="password-eye" type="button" onClick={() => setShowProfilePasswords((current) => ({ ...current, current: !current.current }))} aria-label={showProfilePasswords.current ? 'Sembunyikan password lama' : 'Tampilkan password lama'}><PasswordEye visible={showProfilePasswords.current} /></button>
+                    </span>
+                  </label>
+                  <label>Password baru
+                    <span className="password-input-wrap">
+                      <input type={showProfilePasswords.next ? 'text' : 'password'} autoComplete="new-password" required maxLength={72} value={profilePasswordForm.new_password} onChange={(event) => setProfilePasswordForm((current) => ({ ...current, new_password: event.target.value }))} />
+                      <button className="password-eye" type="button" onClick={() => setShowProfilePasswords((current) => ({ ...current, next: !current.next }))} aria-label={showProfilePasswords.next ? 'Sembunyikan password baru' : 'Tampilkan password baru'}><PasswordEye visible={showProfilePasswords.next} /></button>
+                    </span>
+                  </label>
+                  <label>Konfirmasi password baru
+                    <span className="password-input-wrap">
+                      <input type={showProfilePasswords.confirm ? 'text' : 'password'} autoComplete="new-password" required maxLength={72} value={profilePasswordForm.confirm_password} onChange={(event) => setProfilePasswordForm((current) => ({ ...current, confirm_password: event.target.value }))} />
+                      <button className="password-eye" type="button" onClick={() => setShowProfilePasswords((current) => ({ ...current, confirm: !current.confirm }))} aria-label={showProfilePasswords.confirm ? 'Sembunyikan konfirmasi password' : 'Tampilkan konfirmasi password'}><PasswordEye visible={showProfilePasswords.confirm} /></button>
+                    </span>
+                  </label>
+                </div>
+                <p className="profile-modal-hint">Gunakan minimal 8 karakter dengan huruf besar, angka, dan simbol.</p>
+              </div>
+              <footer className="profile-modal-footer">
+                <button type="button" className="button secondary" disabled={profileBusy} onClick={() => {
+                  setError('');
+                  setProfilePasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+                  setShowProfilePasswords({ current: false, next: false, confirm: false });
+                  setProfileDialog('profile');
+                }}>Batal</button>
+                <button type="submit" className="button primary" disabled={profileBusy || !connected}>
+                  {profileBusy ? 'Menyimpan…' : 'Simpan password'}
+                </button>
+              </footer>
+            </form>
+          )}
+        </div>,
+        document.body,
+      )}
+      {logoutConfirmationOpen && createPortal(
+        <div className="profile-modal-backdrop" role="presentation">
+          <section className="profile-modal-card logout-confirmation-card" role="dialog" aria-modal="true" aria-labelledby="logout-confirmation-title">
+            <div className="profile-modal-heading">
+              <h2 id="logout-confirmation-title">Keluar dari akun?</h2>
+              <button type="button" aria-label="Tutup konfirmasi keluar" onClick={() => setLogoutConfirmationOpen(false)}>×</button>
+            </div>
+            <div className="profile-modal-body">
+              <p>Anda yakin ingin keluar dari akun sekolah ini?</p>
+            </div>
+            <footer className="profile-modal-footer">
+              <span />
+              <button type="button" className="button secondary" onClick={() => setLogoutConfirmationOpen(false)}>Batal</button>
+              <button type="button" className="button danger" onClick={() => {
+                setLogoutConfirmationOpen(false);
+                void signOut();
+              }}>Keluar</button>
+            </footer>
+          </section>
+        </div>,
+        document.body,
+      )}
+      {accountUserModalOpen && createPortal(
+        <div className="account-modal-backdrop" role="presentation">
+          <form className="account-modal-card account-user-modal" onSubmit={(event) => void saveAccountUser(event)} role="dialog" aria-modal="true" aria-labelledby="account-user-modal-title">
+            <div className="account-modal-heading">
+              <h2 id="account-user-modal-title">{accountUserForm.id ? 'Edit pengguna' : 'Tambah pengguna'}</h2>
+              <button type="button" aria-label="Tutup form pengguna" onClick={closeAccountUserModal}>×</button>
+            </div>
+            <div className="account-modal-body">
+              <div className="account-user-form-grid">
+                <label>Nama<input required autoFocus maxLength={150} value={accountUserForm.display_name} onChange={(event) => setAccountUserForm((current) => ({ ...current, display_name: event.target.value }))} placeholder="Nama lengkap" /></label>
+                <label>Username<input required maxLength={80} pattern="[A-Za-z0-9._\\-]+" value={accountUserForm.username} onChange={(event) => setAccountUserForm((current) => ({ ...current, username: event.target.value }))} placeholder="nama.pengguna" /></label>
+                <label>No WA<input type="tel" maxLength={32} value={accountUserForm.whatsapp_phone} onChange={(event) => setAccountUserForm((current) => ({ ...current, whatsapp_phone: event.target.value }))} placeholder="+628xxxxxxxxxx" /></label>
+                <label>Role<SearchableDropdown
+                  required
+                  disabled={Boolean(accountUserForm.id && accountUserForm.id === String(session.user.id))}
+                  value={accountUserForm.role_id}
+                  options={roles.map((role) => ({ value: String(role.id), label: String(role.role_name ?? role.name ?? role.role_key ?? 'Role') }))}
+                  placeholder="Pilih role"
+                  searchPlaceholder="Cari role"
+                  ariaLabel="Pilih role pengguna"
+                  onChange={(role_id) => setAccountUserForm((current) => ({ ...current, role_id }))}
+                /></label>
+                <label>Status<SearchableDropdown
+                  disabled={Boolean(accountUserForm.id && accountUserForm.id === String(session.user.id))}
+                  value={accountUserForm.is_active ? 'active' : 'inactive'}
+                  options={[{ value: 'active', label: 'Aktif' }, { value: 'inactive', label: 'Nonaktif' }]}
+                  placeholder="Pilih status"
+                  searchPlaceholder="Cari status"
+                  ariaLabel="Pilih status pengguna"
+                  onChange={(value) => setAccountUserForm((current) => ({ ...current, is_active: value === 'active' }))}
+                /></label>
+                {!accountUserForm.id && <label className="account-user-form-wide">Password
+                  <span className="password-input-wrap">
+                    <input required type={showAccountPassword ? 'text' : 'password'} minLength={12} maxLength={1024} autoComplete="new-password" value={accountUserForm.password} onChange={(event) => setAccountUserForm((current) => ({ ...current, password: event.target.value }))} placeholder="Minimal 12 karakter" />
+                    <button className="password-eye" type="button" onClick={() => setShowAccountPassword((visible) => !visible)} aria-label={showAccountPassword ? 'Sembunyikan password' : 'Tampilkan password'}><PasswordEye visible={showAccountPassword} /></button>
+                  </span>
+                </label>}
+                <ProfilePhotoInput
+                  value={accountUserForm.profile_photo_data}
+                  disabled={busy || accountPhotoLoading}
+                  onChange={(profile_photo_data) => setAccountUserForm((current) => ({
+                    ...current,
+                    profile_photo_data,
+                    profile_photo_changed: true,
+                  }))}
+                />
+                {accountUserForm.id && accountUserForm.id !== String(session.user.id) && can('school.users.edit') && <div className="account-user-form-wide account-reset-password">
+                  <button type="button" className="button secondary" disabled={busy || !connected} onClick={() => void resetAccountUserPassword()}>Reset password acak</button>
+                  {!connected && <small>Reset password memerlukan koneksi internet.</small>}
+                  {generatedResetPassword && <div className="account-generated-password" role="status">
+                    <span>Password baru (salin sekarang)</span>
+                    <code>{generatedResetPassword}</code>
+                    <small>Password ini hanya ditampilkan sekali. Sampaikan melalui saluran yang aman.</small>
+                  </div>}
+                </div>}
+              </div>
+              {accountUserForm.id && accountUserForm.id === String(session.user.id) && <p className="account-user-form-note">Role dan status akun yang sedang digunakan tidak dapat diubah dari sesi ini.</p>}
+              {!accountUserForm.id && session.user.classroom_id && <p className="account-user-form-note">Pengguna baru akan dibatasi pada kelas yang sama dengan akun Anda.</p>}
+              {!connected && !accountUserForm.id && <p className="account-user-form-note">Tambah pengguna hanya tersedia saat online agar password tidak disimpan lokal.</p>}
+            </div>
+            <div className="account-modal-footer">
+              <button type="button" className="button secondary" onClick={closeAccountUserModal}>Batal</button>
+              <button type="submit" className="button primary" disabled={busy || (!accountUserForm.id && (!roles.length || !connected))}>{busy ? 'Menyimpan…' : accountUserForm.id ? 'Simpan perubahan' : 'Tambah pengguna'}</button>
+            </div>
+          </form>
+        </div>,
+        document.body,
+      )}
+      {roleManagementModalOpen && createPortal(
+        <div className="account-modal-backdrop" role="presentation">
+          <section className="account-modal-card account-role-dialog" role="dialog" aria-modal="true" aria-labelledby="role-management-title">
+            <div className="account-modal-heading">
+              <h2 id="role-management-title">Pengaturan role</h2>
+              <button type="button" aria-label="Tutup pengaturan role" onClick={() => setRoleManagementModalOpen(false)}>×</button>
+            </div>
+            <div className="account-modal-body account-role-dialog-body">
+              {can('school.roles.edit') && <form className="account-role-create" onSubmit={(event) => void saveRole(event)}>
+                <h3>Buat role</h3>
+                <div className="account-user-form-grid">
+                  <label>Kunci role<input required pattern="[a-z0-9\\-]+" maxLength={80} value={roleForm.role_key} onChange={(event) => setRoleForm((current) => ({ ...current, role_key: event.target.value.toLowerCase() }))} placeholder="wakasek-kurikulum" /></label>
+                  <label>Nama role<input required maxLength={100} value={roleForm.role_name} onChange={(event) => setRoleForm((current) => ({ ...current, role_name: event.target.value }))} placeholder="Wakasek Kurikulum" /></label>
+                </div>
+                <div className="role-permission-matrix">
                   {ROLE_PERMISSION_GROUPS.map((group) => <div className="role-permission-row" key={group.key}>
                     <strong>{group.label}</strong>
                     {(['view', 'edit', 'delete'] as const).map((action) => {
@@ -5113,14 +9211,15 @@ export default function App() {
                 </div>
                 <button className="button primary" disabled={!roleForm.permissions.length}>Tambah role</button>
               </form>}
-              {can('school.roles.view') && <div className="panel role-list-panel"><h2>Daftar role</h2>
+              {can('school.roles.view') && <div className="role-list-panel">
+                <h3>Daftar role</h3>
                 {roles.map((role, index) => {
                   const roleId = String(role.id ?? index);
                   const rolePermissions = normalizeRolePermissions(role.permissions);
                   return <article className="role-card" key={roleId}>
                     <div className="role-card-heading"><div><strong>{String(role.role_name ?? role.name ?? '—')}</strong><code>{String(role.role_key ?? '')}</code></div>
-                      {can('school.roles.edit') && <button className="button primary small" disabled={roleSavingId === roleId} onClick={() => void saveExistingRole(role)}>{roleSavingId === roleId ? 'Menyimpan…' : 'Simpan izin'}</button>}
-                      {can('school.roles.delete') && String(role.role_key) !== 'admin-sekolah' && <button className="button danger small" onClick={() => void deleteRole(role)}>Hapus role</button>}
+                      {can('school.roles.edit') && <button type="button" className="button primary small" disabled={roleSavingId === roleId} onClick={() => void saveExistingRole(role)}>{roleSavingId === roleId ? 'Menyimpan…' : 'Simpan izin'}</button>}
+                      {can('school.roles.delete') && String(role.role_key) !== 'admin-sekolah' && <button type="button" className="button danger small" onClick={() => void deleteRole(role)}>Hapus role</button>}
                     </div>
                     <div className="role-permission-matrix">{ROLE_PERMISSION_GROUPS.map((group) => <div className="role-permission-row" key={group.key}>
                       <strong>{group.label}</strong>
@@ -5134,100 +9233,167 @@ export default function App() {
                 })}
                 {!roles.length && <p className="empty">Belum ada role yang dimuat.</p>}
               </div>}
-              {can('school.users.edit') && <form className="panel form-grid" onSubmit={(event) => void saveUser(event)}>
-                <h2 className="wide">Buat akun sekolah</h2>
-                <label>Nama tampilan<input required value={userForm.display_name} onChange={(event) => setUserForm((current) => ({ ...current, display_name: event.target.value }))} /></label>
-                <label>Username<input required value={userForm.username} onChange={(event) => setUserForm((current) => ({ ...current, username: event.target.value }))} /></label>
-                <label>Password sementara<input type="password" minLength={12} required value={userForm.password} onChange={(event) => setUserForm((current) => ({ ...current, password: event.target.value }))} /></label>
-                <label>Role<select required value={userForm.role_id} onChange={(event) => setUserForm((current) => ({ ...current, role_id: event.target.value }))}><option value="">Pilih role</option>{roles.map((role, index) => <option key={String(role.id ?? index)} value={String(role.id)}>{String(role.role_name ?? role.name)}</option>)}</select></label>
-                <button className="button primary">Buat akun</button>
-              </form>}
-              {can('school.users.view') && <div className="panel"><h2>Daftar akun</h2><div className="table-scroll"><table><thead><tr><th>Username</th><th>Nama</th><th>Role</th><th>Status</th>{can('school.users.delete') && <th>Aksi</th>}</tr></thead><tbody>{users.map((user, index) => <tr key={String(user.id ?? index)}><td>{String(user.username ?? '')}</td><td>{String(user.display_name ?? '')}</td><td>{String(user.role_name ?? '')}</td><td>{Number(user.is_active) ? 'Aktif' : 'Nonaktif'}</td>{can('school.users.delete') && <td>{Number(user.is_active) ? <button className="button danger small" onClick={() => void deactivateUser(user)}>Nonaktifkan</button> : '—'}</td>}</tr>)}</tbody></table></div></div>}
-            </section>
-          )}
-
-          {page === 'downloads' && (
-            <section>
-              <div className="page-heading"><div><p className="eyebrow">APLIKASI ANDROID</p><h1>Unduh aplikasi absensi</h1><p className="muted">APK disediakan melalui Google Drive dan belum dipublikasikan di Play Store.</p></div></div>
-              <div className="panel apk-download-panel">
-                {apkDriveUrl
-                  ? <><div className="apk-download-icon" aria-hidden="true">↓</div><h2>Versi Android tersedia</h2><p className="muted">Pastikan nama dan versi file sesuai instruksi Admin sekolah sebelum memasang.</p><a className="button primary" href={apkDriveUrl} target="_blank" rel="noopener noreferrer">Buka link download Google Drive</a></>
-                  : <><h2>APK belum tersedia</h2><p className="muted">Link unduhan akan muncul di sini setelah Super Admin mengaturnya.</p></>}
-              </div>
-            </section>
-          )}
-
-          {page === 'billing' && (
-            <section>
-              <div className="page-heading"><div><p className="eyebrow">AKUN SEKOLAH</p><h1>Langganan &amp; pembayaran</h1><p className="muted">Kelola akses dan perpanjang layanan sekolah.</p></div></div>
-              {session.school.subscription_expired && <div className="alert warning"><strong>Masa aktif sekolah telah berakhir.</strong> Scan dan fitur operasional dihentikan sampai langganan diperpanjang. Silakan lanjutkan pembayaran di halaman ini.</div>}
-              {session.school.subscription_expired && session.user.role_key !== 'admin-sekolah' && <div className="panel"><p className="muted">Hubungi Admin Sekolah untuk melakukan pembayaran perpanjangan langganan.</p></div>}
-              {billingData && (
-                <>
-                  <div className="panel billing-status-panel">
-                    <div><small>Status langganan</small><strong>{billingData.subscription.status === 'lifetime' ? 'Lifetime' : billingData.subscription.expired ? 'Kedaluwarsa' : billingData.subscription.status === 'trial' ? 'Uji coba' : 'Aktif'}</strong></div>
-                    <div><small>Masa berlaku</small><strong>{billingData.subscription.status === 'lifetime' ? 'Selamanya' : billingData.subscription.expires_at ? new Date(billingData.subscription.expires_at).toLocaleDateString('id-ID') : billingData.subscription.trial_ends_at ? new Date(billingData.subscription.trial_ends_at).toLocaleDateString('id-ID') : 'Belum ditentukan'}</strong></div>
-                  </div>
-                  {billingData.subscription.status !== 'lifetime' && (
-                    <form className="panel billing-form" onSubmit={(event) => void saveBillingEmail(event)}>
-                      <h2>Profil tagihan Kasera</h2>
-                      <p className="muted">Email ini hanya diteruskan ke Kasera sebagai data pelanggan invoice. Aplikasi tidak mengirim notifikasi email; invoice dan tautan pembayaran otomatis H-3 dikirim ke WhatsApp Admin Sekolah. Pastikan Kasera dan WhatsApp Gateway platform aktif.</p>
-                      <div className="form-grid">
-                        <label>Email tagihan
-                          <input type="email" autoComplete="email" maxLength={254} required value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} />
-                        </label>
-                        <button className="button primary" disabled={billingEmailBusy}>{billingEmailBusy ? 'Menyimpan…' : 'Simpan email tagihan'}</button>
-                      </div>
-                    </form>
-                  )}
-                  {billingData.subscription.status !== 'lifetime' && (
-                    <form className="panel billing-form" onSubmit={(event) => void startBillingPayment(event)}>
-                      <h2>Pilih paket</h2>
-                      <div className="form-grid">
-                        <label>Paket
-                          <select value={billingPlan} onChange={(event) => setBillingPlan(event.target.value as 'monthly' | 'lifetime')}>
-                            <option value="monthly">Bulanan · {rupiah(billingData.prices.monthly)}</option>
-                            <option value="lifetime">Lifetime · {rupiah(billingData.prices.lifetime)}</option>
-                          </select>
-                        </label>
-                        <label>Payment gateway
-                          <select value={billingProvider} onChange={(event) => setBillingProvider(event.target.value as 'xendit' | 'duitku' | 'kasera')}>
-                            {billingData.providers.xendit && <option value="xendit">Xendit</option>}
-                            {billingData.providers.duitku && <option value="duitku">Duitku</option>}
-                            {billingData.providers.kasera && <option value="kasera">Kasera</option>}
-                          </select>
-                        </label>
-                        <label>Email bukti pembayaran<input type="email" autoComplete="email" required maxLength={255} value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} /></label>
-                        {billingProvider === 'duitku' && <label>Metode pembayaran
-                          <select required value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
-                            {paymentMethods.map((method) => <option key={method.code} value={method.code}>{method.name}{method.fee ? ` · biaya ${rupiah(method.fee)}` : ''}</option>)}
-                          </select>
-                        </label>}
-                        <div className="billing-total"><span>Total</span><strong>{rupiah(billingPlan === 'lifetime' ? billingData.prices.lifetime : billingData.prices.monthly)}</strong></div>
-                        <button className="button primary" disabled={billingBusy || (!billingData.providers.xendit && !billingData.providers.duitku && !billingData.providers.kasera) || (billingProvider === 'duitku' && !paymentMethod)}>
-                          {billingBusy ? 'Membuat tagihan…' : 'Lanjutkan pembayaran'}
-                        </button>
-                      </div>
-                      {!billingData.providers.xendit && !billingData.providers.duitku && !billingData.providers.kasera && <p className="alert warning">Payment gateway belum dikonfigurasi oleh Super Admin.</p>}
-                    </form>
-                  )}
-                  <div className="panel">
-                    <div className="section-title"><div><h2>Riwayat tagihan</h2><p className="muted">Status diperbarui otomatis setelah callback payment gateway terverifikasi.</p></div><button className="button secondary" onClick={() => void loadBillingData()}>Muat ulang</button></div>
-                    <div className="table-scroll"><table><thead><tr><th>Order</th><th>Paket</th><th>Provider</th><th>Jumlah</th><th>Status</th><th>Tanggal</th><th>Link</th></tr></thead><tbody>
-                      {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}</td><td>{new Date(order.created_at).toLocaleString('id-ID')}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td></tr>)}
-                      {!billingData.orders.length && <tr><td colSpan={7} className="empty">Belum ada tagihan.</td></tr>}
-                    </tbody></table></div>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
-        </main>
-      </div>
-      {(error || notice) && <div className="toast-layer" aria-live={error ? 'assertive' : 'polite'}>
-        <div className={`toast-popup ${error ? 'error' : 'success'}`} role={error ? 'alert' : 'status'}>
-          <span>{error || notice}</span>
-        </div>
+            </div>
+          </section>
+        </div>,
+        document.body,
+      )}
+      {participantImportModalOpen && createPortal(
+        <div className="participant-modal-backdrop" role="presentation">
+          <section className="participant-import-modal" role="dialog" aria-modal="true" aria-labelledby="participant-import-title">
+            <div className="participant-modal-heading">
+              <h2 id="participant-import-title">Import Siswa</h2>
+              <button type="button" className="participant-modal-close" aria-label="Tutup Import Siswa" onClick={() => setParticipantImportModalOpen(false)}>×</button>
+            </div>
+            <div className="participant-import-actions">
+              <button type="button" className="button secondary" onClick={() => void downloadParticipantTemplate()}>Unduh Template Excel</button>
+              <label className="participant-import-upload">
+                <input type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" disabled={busy} onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (file) void importParticipants(file);
+                }} />
+                <span>Upload file Excel atau CSV</span>
+                <small>.xlsx, .xls, atau .csv</small>
+              </label>
+            </div>
+            {participantImportPreview.length > 0 && <div className="participant-import-modal-preview"><strong>{participantImportPreview.length} baris siap divalidasi</strong><button type="button" className="button primary" disabled={busy || invalidImportRowCount > 0} onClick={() => void submitParticipantImport()}>Simpan siswa</button></div>}
+            {participantImportResult && <p className="participant-import-modal-result">{participantImportResult.imported} siswa berhasil ditambahkan; {participantImportResult.skipped} baris dilewati.</p>}
+          </section>
+        </div>,
+        document.body,
+      )}
+      {page === 'participants' && selectedParticipantIds.size > 0 && (can('participants.qr.print') || can('participants.delete')) && createPortal(
+        <div className="selection-float no-print" role="region" aria-label="Peserta didik terpilih">
+          <div className="selection-float-count"><span>{selectedParticipantIds.size}</span><strong>peserta didik terpilih</strong></div>
+          {can('participants.qr.print') && <button type="button" className="selection-float-print" disabled={busy} onClick={() => void printSelectedQrs()}>Cetak QR terpilih</button>}
+          {can('participants.delete') && <button type="button" className="selection-float-delete" disabled={busy} onClick={() => void removeSelectedParticipants()}>
+            <TableActionIcon kind="delete" />{busy ? 'Menghapus…' : 'Hapus terpilih'}
+          </button>}
+          <button type="button" className="selection-float-cancel" aria-label="Batalkan pilihan peserta didik" disabled={busy} onClick={() => setSelectedParticipantIds(new Set())}>×</button>
+        </div>,
+        document.body,
+      )}
+      {page === 'roles' && selectedStaffIds.size > 0 && (can('school.users.view') || can('school.users.delete')) && createPortal(
+        <div className="selection-float no-print" role="region" aria-label="Pegawai terpilih">
+          <div className="selection-float-count"><span>{selectedStaffIds.size}</span><strong>pegawai terpilih</strong></div>
+          {can('school.users.view') && <button type="button" className="selection-float-print" disabled={busy} onClick={() => void printSelectedStaffQrs()}>Cetak QR terpilih</button>}
+          {can('school.users.delete') && <button type="button" className="selection-float-delete" disabled={busy} onClick={() => void removeSelectedStaff()}>
+            <TableActionIcon kind="delete" />{busy ? 'Menghapus…' : 'Hapus terpilih'}
+          </button>}
+          <button type="button" className="selection-float-cancel" aria-label="Batalkan pilihan pegawai" disabled={busy} onClick={() => setSelectedStaffIds(new Set())}>×</button>
+        </div>,
+        document.body,
+      )}
+      {staffImportModalOpen && createPortal(
+        <div className="staff-modal-backdrop" role="presentation">
+          <section className="staff-modal" role="dialog" aria-modal="true" aria-labelledby="staff-import-title">
+            <div className="staff-modal-heading"><h2 id="staff-import-title">Import Pegawai</h2><button type="button" aria-label="Tutup Import Pegawai" onClick={() => setStaffImportModalOpen(false)}>×</button></div>
+            <div className="staff-import-actions">
+              <button type="button" className="button secondary" onClick={() => void downloadStaffTemplate()}>Unduh Template Excel</button>
+              <label className="staff-import-upload"><input type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" disabled={busy} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importStaffFile(file); }} /><span>Upload file Excel atau CSV</span><small>.xlsx, .xls, atau .csv</small></label>
+            </div>
+            {staffImportRows.length > 0 && <p className="staff-import-result">{staffImportRows.length} pegawai siap ditampilkan.</p>}
+          </section>
+        </div>,
+        document.body,
+      )}
+      {staffModalOpen && createPortal(
+        <div className="staff-modal-backdrop" role="presentation">
+          <form className="staff-modal" onSubmit={(event) => void saveStaff(event)} role="dialog" aria-modal="true" aria-labelledby="staff-modal-title">
+            <div className="staff-modal-heading"><h2 id="staff-modal-title">{staffForm.id ? 'Edit Pegawai' : 'Tambah Pegawai'}</h2><button type="button" aria-label="Tutup form pegawai" onClick={closeStaffModal}>×</button></div>
+            <div className="staff-modal-grid">
+              <label>Nama*<input required autoFocus value={staffForm.name} onChange={(event) => {
+                const name = event.target.value;
+                setStaffForm((current) => ({
+                  ...current,
+                  name,
+                  qr_code: staffQrWasEdited ? current.qr_code : name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase(),
+                }));
+              }} placeholder="Nama lengkap pegawai" /></label>
+              <label>Jabatan*<SearchableDropdown required value={staffForm.position} options={[{value:'Kepala Sekolah',label:'Kepala Sekolah'}, {value:'Guru',label:'Guru'}, {value:'TU',label:'TU'}]} placeholder="Pilih jabatan" searchPlaceholder="Cari jabatan" ariaLabel="Pilih jabatan pegawai" onChange={(position) => setStaffForm((current) => ({ ...current, position }))} /></label>
+              <label>Nomor HP<input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={32} value={staffForm.phone} onChange={(event) => setStaffForm((current) => ({ ...current, phone: numericDigits(event.target.value) }))} placeholder="08xxxxxxxxxxx" /></label>
+              <label>Jenis Kelamin<SearchableDropdown required value={staffForm.gender} options={[{value:'Laki-laki',label:'Laki-laki'}, {value:'Perempuan',label:'Perempuan'}]} placeholder="Pilih jenis kelamin" searchPlaceholder="Cari jenis kelamin" ariaLabel="Pilih jenis kelamin pegawai" onChange={(gender) => setStaffForm((current) => ({ ...current, gender: gender as '' | 'Laki-laki' | 'Perempuan' }))} /></label>
+              <label className="staff-modal-wide">QR / Barcode<input value={staffForm.qr_code} onChange={(event) => {
+                setStaffQrWasEdited(true);
+                setStaffForm((current) => ({ ...current, qr_code: event.target.value }));
+              }} placeholder="Kode QR atau barcode pegawai" /></label>
+            </div>
+            <div className="staff-modal-footer"><p><i>*</i> Kolom bertanda * wajib diisi</p><div><button type="button" className="button secondary" onClick={closeStaffModal}>Batal</button><button className="button primary" disabled={busy}>{busy ? 'Menyimpan…' : staffForm.id ? 'Simpan Perubahan' : 'Tambah Pegawai'}</button></div></div>
+          </form>
+        </div>,
+        document.body,
+      )}
+      {staffDetail && createPortal(
+        <div className="staff-modal-backdrop" role="presentation">
+          <section className="staff-modal staff-detail-modal" role="dialog" aria-modal="true" aria-labelledby="staff-detail-title">
+            <div className="staff-modal-heading"><h2 id="staff-detail-title">Detail Pegawai</h2><button type="button" aria-label="Tutup detail pegawai" onClick={() => setStaffDetail(null)}>×</button></div>
+            {(() => {
+              const record = staffDetail as Record<string, unknown>;
+              const id = String(record.id ?? '');
+              const metadata = readStaffMetadata(session ? String(session.school.id) : '')[id];
+              const name = formatDisplayName(record.name ?? record.display_name);
+              const position = String(record.position ?? metadata?.position ?? record.role_name ?? '');
+              const phone = String(record.phone ?? metadata?.phone ?? '');
+              const qrCode = String(record.qr_code ?? metadata?.qr_code ?? '');
+              const gender = String(record.gender ?? metadata?.gender ?? '');
+              const initials = name.split(/\s+/).map((word) => word[0]).join('').slice(0, 2).toUpperCase();
+              return <><div className="staff-detail-person"><span>{initials}</span><div><strong>{name}</strong><small>{position || 'Pegawai'}</small></div></div><div className="staff-detail-grid"><article><small>Jabatan</small><strong>{position || '-'}</strong></article><article><small>Nomor HP</small><strong><PhoneDisplay value={phone} /></strong></article><article><small>Jenis Kelamin</small><strong>{gender || '-'}</strong></article><article><small>QR / Barcode</small><strong>{qrCode || '-'}</strong></article><article><small>Status</small><strong>{Number(record.is_active) === 0 ? 'Nonaktif' : 'Aktif'}</strong></article></div></>;
+            })()}
+          </section>
+        </div>,
+        document.body,
+      )}
+      {participantDetail && createPortal(
+        <div className="participant-modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setParticipantDetail(null);
+        }}>
+          <section className="participant-modal participant-detail-modal" role="dialog" aria-modal="true" aria-labelledby="participant-detail-title">
+            <div className="participant-modal-heading">
+              <h2 id="participant-detail-title">Detail Siswa</h2>
+              <button type="button" className="participant-modal-close" aria-label="Tutup detail siswa" onClick={() => setParticipantDetail(null)}>×</button>
+            </div>
+            <div className="participant-detail-grid">
+              <div className="participant-detail-item"><span>Nama</span><strong>{formatDisplayName(participantDetail.full_name)}</strong></div>
+              <div className="participant-detail-item"><span>Kelas</span><strong>{participantDetail.classroom_name ?? classrooms.find((item) => item.id === participantDetail.classroom_id)?.name ?? '—'}</strong></div>
+              <div className="participant-detail-item"><span>Jenis Kelamin</span><strong>{participantDetail.gender || '—'}</strong></div>
+              <div className="participant-detail-item"><span>NISN</span><strong>{numericDigits(participantDetail.nisn ?? '') || '—'}</strong></div>
+              <div className="participant-detail-item"><span>QR / Barcode</span><strong>{participantDetail.qr_code || '—'}</strong></div>
+              <div className="participant-detail-item"><span>Nomor HP</span><strong><PhoneDisplay value={participantDetail.participant_phone} /></strong></div>
+            </div>
+          </section>
+        </div>,
+        document.body,
+      )}
+      {participantModalOpen && can('participants.edit') && <div className="participant-modal-backdrop" role="presentation">
+        <form className="participant-modal" onSubmit={(event) => void saveParticipant(event)} role="dialog" aria-modal="true" aria-labelledby="participant-modal-title">
+          <div className="participant-modal-heading">
+            <h2 id="participant-modal-title">{editingParticipantId ? 'Edit Siswa' : 'Tambah Siswa'}</h2>
+            <button type="button" className="participant-modal-close" aria-label="Tutup pop-up tambah siswa" onClick={closeParticipantModal}>×</button>
+          </div>
+          <div className="participant-modal-grid">
+            <label>Nama<input required autoFocus value={participantForm.full_name} onChange={(event) => {
+              const name = event.target.value;
+              setParticipantForm((current) => ({
+                ...current,
+                full_name: name,
+                qr_code: qrWasEdited ? current.qr_code : name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase(),
+              }));
+            }} /></label>
+            <label>NISN<input type="text" maxLength={20} inputMode="numeric" pattern="[0-9]*" value={participantForm.nisn} onChange={(event) => setParticipantForm((current) => ({ ...current, nisn: numericDigits(event.target.value) }))} placeholder="Nomor Induk Siswa Nasional" /></label>
+            <label>Kelas<SearchableDropdown required value={participantForm.classroom_id} options={classrooms.map((item) => ({ value: item.id, label: item.name }))} placeholder="Pilih kelas" searchPlaceholder="Cari kelas" ariaLabel="Pilih kelas" onChange={(classroomId) => setParticipantForm((current) => ({ ...current, classroom_id: classroomId }))} /></label>
+            <label>Jenis Kelamin<SearchableDropdown required value={participantForm.gender} options={[{value:'Laki-laki',label:'Laki-laki'}, {value:'Perempuan',label:'Perempuan'}]} placeholder="Pilih jenis kelamin" searchPlaceholder="Cari jenis kelamin" ariaLabel="Pilih jenis kelamin" onChange={(gender) => setParticipantForm((current) => ({ ...current, gender: gender as '' | 'Laki-laki' | 'Perempuan' }))} /></label>
+            <label>QR / Barcode<input required value={participantForm.qr_code} onChange={(event) => {
+              setQrWasEdited(true);
+              setParticipantForm((current) => ({ ...current, qr_code: event.target.value }));
+            }} /></label>
+            <label>No HP<input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={32} placeholder="08xxxxxxxxxxx" value={participantForm.participant_phone} onChange={(event) => setParticipantForm((current) => ({ ...current, participant_phone: numericDigits(event.target.value) }))} /></label>
+          </div>
+          <div className="participant-modal-actions">
+            <button type="button" className="button secondary" onClick={closeParticipantModal}>Batal</button>
+            <button className="button primary" disabled={busy}>{busy ? 'Menyimpan…' : editingParticipantId ? 'Simpan Perubahan' : 'Tambah Siswa'}</button>
+          </div>
+        </form>
       </div>}
       {confirmationPrompt}
       {scannerMenuOpen && <div className="pin-modal-backdrop" role="presentation">
@@ -5237,39 +9403,91 @@ export default function App() {
             ? 'Konfirmasi absensi manual'
             : scannerMenuTarget === 'reset-history'
               ? 'Konfirmasi reset riwayat'
+               : scannerMenuTarget === 'attendance-mode'
+                 ? `Konfirmasi ${attendanceModeTarget === 'event' ? 'Absensi Event' : 'Absensi Reguler'}`
               : 'Masuk ke menu sekolah'}</h2>
-          <p>Masukkan PIN scanner untuk melanjutkan.</p>
+          <p>{scannerMenuTarget === 'attendance-mode'
+             ? 'Masukkan PIN scanner untuk mengganti mode absensi.'
+             : 'Masukkan PIN scanner untuk melanjutkan.'}</p>
+          {scannerMenuTarget === 'attendance-mode' && attendanceModeTarget === 'event' && (
+             <label className="pin-modal-event-select">Event hari ini
+               <SearchableDropdown
+                 value={attendanceEventSelection}
+                 options={availableCustomAttendanceEvents().map((item) => ({
+                   value: item.id,
+                   label: item.name,
+                 }))}
+                 placeholder="Pilih event hari ini"
+                 searchPlaceholder="Cari event"
+                 disabled={!availableCustomAttendanceEvents().length}
+                 ariaLabel="Pilih event hari ini"
+                 onChange={setAttendanceEventSelection}
+               />
+               {!availableCustomAttendanceEvents().length && (
+                 <small>Tidak ada event aktif pada jadwal hari ini.</small>
+               )}
+             </label>
+          )}
           <input className="pin-modal-input" type="password" inputMode="numeric" pattern="\d{4,6}" minLength={4} maxLength={6} autoComplete="off" required autoFocus value={scannerMenuPin} onChange={(event) => setScannerMenuPin(event.target.value.replace(/\D/g, '').slice(0, 6))} />
           {error && <div className="pin-modal-error">{error}</div>}
           <div className="pin-modal-actions">
             <button type="button" className="button secondary" onClick={() => { setScannerMenuOpen(false); setScannerMenuPin(''); setError(''); }}>Batal</button>
-            <button className="button primary" disabled={scannerUnlockBusy}>{scannerUnlockBusy ? 'Memeriksa…' : scannerMenuTarget === 'reset-history' ? 'Lanjutkan' : 'Buka menu'}</button>
+             <button
+               className="button primary"
+               disabled={scannerUnlockBusy || (
+                 scannerMenuTarget === 'attendance-mode' &&
+                 attendanceModeTarget === 'event' &&
+                 (!attendanceEventSelection || !availableCustomAttendanceEvents().length)
+               )}
+             >{scannerUnlockBusy
+               ? 'Memeriksa…'
+               : scannerMenuTarget === 'attendance-mode'
+                 ? attendanceModeTarget === 'event' ? 'Buka Absensi Event' : 'Buka Absensi Reguler'
+                 : scannerMenuTarget === 'reset-history' ? 'Lanjutkan' : 'Buka menu'}</button>
           </div>
         </form>
       </div>}
       {manualAttendanceOpen && <div className="pin-modal-backdrop" role="presentation">
         <section className="pin-modal manual-attendance-modal" role="dialog" aria-modal="true" aria-labelledby="manual-attendance-title">
-          <h2 id="manual-attendance-title">Pilih peserta</h2>
-          <p>Status Masuk atau Pulang ditentukan otomatis mengikuti catatan hari ini.</p>
-          <label>Cari nama, kode, atau kelas
-            <input autoFocus value={manualAttendanceQuery} onChange={(event) => setManualAttendanceQuery(event.target.value)} />
+         <h2 id="manual-attendance-title">{manualAttendanceTarget === 'employee'
+           ? 'Pilih pegawai'
+           : scannerAttendanceMode === 'event'
+             ? 'Pilih peserta event'
+             : 'Pilih peserta'}</h2>
+         <p>{scannerAttendanceMode === 'event'
+           ? `Absensi akan dicatat pada event ${customAttendanceEvents.find((item) => item.id === attendanceEventId)?.name ?? 'yang dipilih'} dan terpisah dari absensi reguler.`
+           : 'Status Masuk atau Pulang ditentukan otomatis mengikuti catatan hari ini.'}</p>
+          <label>{manualAttendanceTarget === 'employee' ? 'Cari nama atau jabatan pegawai' : 'Cari nama, kode, atau kelas'}
+            <span className="manual-attendance-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+              <input type="search" autoFocus value={manualAttendanceQuery} onChange={(event) => setManualAttendanceQuery(event.target.value)} placeholder="Cari nama, kode, atau kelas" />
+            </span>
           </label>
-          <label>Peserta
-            <select value={manualParticipantId} onChange={(event) => setManualParticipantId(event.target.value)}>
-              <option value="">Pilih peserta</option>
-              {participants.filter((participant) => {
-                const search = manualAttendanceQuery.trim().toLocaleLowerCase();
-                return !search || [participant.full_name, participant.classroom_name]
-                  .some((value) => String(value ?? '').toLocaleLowerCase().includes(search));
-              }).map((participant) => (
-                <option key={participant.id} value={String(participant.id)}>
-                  {participant.full_name} · {participant.classroom_name}
-                </option>
-              ))}
-            </select>
+          <label>{manualAttendanceTarget === 'employee' ? 'Pegawai' : 'Peserta'}
+            <SearchableDropdown
+              value={manualParticipantId}
+              options={manualAttendanceTarget === 'employee'
+                ? staffRecords
+                  .filter((staff) => {
+                    const query = manualAttendanceQuery.trim().toLocaleLowerCase('id');
+                    return !query || [staff.name, staff.position, staff.phone ?? '']
+                      .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query));
+                  })
+                  .map((staff) => ({ value: String(staff.id), label: formatDisplayName(staff.name), detail: staff.position }))
+                : participants.map((participant) => ({ value: String(participant.id), label: formatDisplayName(participant.full_name), detail: participant.classroom_name }))}
+              placeholder={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta'}
+              searchPlaceholder={manualAttendanceTarget === 'employee' ? 'Cari nama pegawai' : 'Cari nama peserta'}
+              ariaLabel={manualAttendanceTarget === 'employee' ? 'Pilih pegawai' : 'Pilih peserta'}
+              onChange={setManualParticipantId}
+            />
           </label>
           <div className="pin-modal-actions">
-            <button type="button" className="button secondary" disabled={manualAttendanceBusy} onClick={() => setManualAttendanceOpen(false)}>Batal</button>
+            <button type="button" className="button secondary" disabled={manualAttendanceBusy} onClick={() => {
+              setManualAttendanceOpen(false);
+              setManualAttendanceQuery('');
+              setManualParticipantId('');
+              setManualAttendanceTarget('participant');
+            }}>Batal</button>
             <button type="button" className="button primary" disabled={!manualParticipantId || manualAttendanceBusy} onClick={() => void submitManualAttendance()}>{manualAttendanceBusy ? 'Mencatat…' : 'Catat absensi'}</button>
           </div>
         </section>
@@ -5283,7 +9501,7 @@ function formatAttendanceDate(value: string) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : '—';
 }
 
-function LocalQueueList({ schoolId, refreshKey }: { schoolId: string | number; refreshKey: string }) {
+function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '' }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string }) {
   const [items, setItems] = useState<QueuedScan[]>([]);
   const [participantNames, setParticipantNames] = useState<Map<string, string>>(new Map());
   useEffect(() => {
@@ -5294,7 +9512,13 @@ function LocalQueueList({ schoolId, refreshKey }: { schoolId: string | number; r
         db.getAll('participants'),
       ]);
       if (active) {
-        setItems(scans.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp)).slice(0, 8));
+        const filtered = scans.filter((scan) =>
+          (eventOnly
+            ? scan.jenis_absen === 'custom_event' && scan.custom_event_id === eventId
+            : scan.jenis_absen !== 'custom_event') &&
+          (!todayOnly || scan.attendance_date === initialDate),
+        );
+        setItems(filtered.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp)).slice(0, 8));
         setParticipantNames(new Map(participants.map((participant) => [
           String(participant.id),
           participant.full_name,
@@ -5302,13 +9526,15 @@ function LocalQueueList({ schoolId, refreshKey }: { schoolId: string | number; r
       }
     }).catch((error: unknown) => console.error('Riwayat lokal gagal dimuat.', error));
     return () => { active = false; };
-  }, [schoolId, refreshKey]);
-  return <div className="table-scroll"><table><thead><tr><th>Nama</th><th>Tanggal</th><th>Waktu</th><th>Jenis</th><th>Status server</th></tr></thead><tbody>
+  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId]);
+  return <div className="table-scroll"><table><thead><tr><th>Nama</th>{!compact && <th>Tanggal</th>}<th>Waktu</th><th>Status</th><th>Status server</th></tr></thead><tbody>
     {items.map((item) => <tr key={item.id_unik}>
-      <td>{item.participant_name ?? participantNames.get(item.id_peserta) ?? 'Nama tidak tersedia'}</td>
-      <td>{formatAttendanceDate(item.attendance_date)}</td>
+      <td>{formatDisplayName(item.participant_name ?? participantNames.get(item.id_peserta) ?? 'Nama tidak tersedia')}</td>
+      {!compact && <td>{formatAttendanceDate(item.attendance_date)}</td>}
       <td>{toLocalTime(item.client_timestamp)}</td>
-      <td>{item.jenis_absen === 'check_in'
+      <td>{item.jenis_absen === 'custom_event'
+        ? `Event · ${item.custom_event_name ?? 'Absensi Event'}`
+        : item.jenis_absen === 'check_in'
         ? 'Masuk'
         : item.jenis_absen === 'check_out'
           ? 'Pulang'
@@ -5319,6 +9545,6 @@ function LocalQueueList({ schoolId, refreshKey }: { schoolId: string | number; r
             : 'Masuk Kembali'}</td>
       <td><span className={`tag ${item.status_sync}`}>{item.status_sync === 'synced' ? 'Tersimpan di server' : 'Belum ke server'}</span></td>
     </tr>)}
-    {!items.length && <tr><td colSpan={5} className="empty">Belum ada scan tersimpan di perangkat.</td></tr>}
+    {!items.length && <tr><td colSpan={compact ? 4 : 5} className="empty">{eventOnly ? 'Belum ada absensi event tersimpan di perangkat ini.' : 'Belum ada scan hari ini.'}</td></tr>}
   </tbody></table></div>;
 }

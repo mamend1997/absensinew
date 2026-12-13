@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import ClockTimePicker from '../../school-portal/src/components/ClockTimePicker';
 
 const TOKEN_KEY = 'saas_super_admin_token';
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
@@ -1573,7 +1574,7 @@ export default function App() {
               <input type="checkbox" checked={backupSettings.enabled} onChange={(event) => setBackupSettings((current) => ({ ...current, enabled: event.target.checked }))} />
               Aktifkan backup harian
             </label>
-            <label>Waktu backup<input type="time" required value={backupSettings.backup_time} onChange={(event) => setBackupSettings((current) => ({ ...current, backup_time: event.target.value }))} /></label>
+            <label>Waktu backup<ClockTimePicker ariaLabel="Waktu backup platform" required value={backupSettings.backup_time} onChange={(backup_time) => setBackupSettings((current) => ({ ...current, backup_time }))} /></label>
             <label>Token Telegram Bot<input type="password" autoComplete="new-password" value={backupBotToken} onChange={(event) => setBackupBotToken(event.target.value)} placeholder={backupSettings.bot_configured ? 'Tersimpan terenkripsi; kosongkan untuk mempertahankan' : 'Token dari BotFather'} /></label>
             <label>Chat ID / channel<input value={backupChatId} onChange={(event) => setBackupChatId(event.target.value)} placeholder={backupSettings.chat_id_hint || 'Chat ID tujuan notifikasi'} /></label>
             <p className="muted">Waktu mengikuti zona waktu BACKUP_TIMEZONE pada backend. Backup manual berjalan langsung di luar jadwal; file terenkripsi disimpan pada volume privat dan Telegram hanya menerima notifikasi.</p>

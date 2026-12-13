@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, apiUrl, getToken } from '../lib/api';
+import ClockTimePicker from '../../../saas-foundation/web/school-portal/src/components/ClockTimePicker';
 
 interface ActivityLog {
   id: string | number;
@@ -295,7 +296,7 @@ export default function AdminToolsPanel({ showToast, onRestored }: AdminToolsPan
             <input type="checkbox" checked={backupEnabled} onChange={(event) => setBackupEnabled(event.target.checked)} />
             Aktifkan backup harian
           </label>
-          <label>Waktu backup<input type="time" required value={backupTime} onChange={(event) => setBackupTime(event.target.value)} /></label>
+          <label>Waktu backup<ClockTimePicker ariaLabel="Waktu backup" required value={backupTime} onChange={setBackupTime} /></label>
           <label>Token Telegram Bot<input type="password" autoComplete="new-password" value={botToken} onChange={(event) => setBotToken(event.target.value)} placeholder={backupSchedule?.bot_configured ? 'Tersimpan terenkripsi; kosongkan untuk mempertahankan' : 'Token dari BotFather'} /></label>
           <label>Chat ID / channel<input value={chatId} onChange={(event) => setChatId(event.target.value)} placeholder={backupSchedule?.chat_id_hint || 'Chat ID tujuan notifikasi'} /></label>
           {backupSchedule && <p className="muted backup-status">

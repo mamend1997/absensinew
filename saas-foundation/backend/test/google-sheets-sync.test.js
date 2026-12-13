@@ -100,6 +100,66 @@ test('Google Sheets sync backfills and sends the effective checkout schedule', a
   assert.deepEqual(payload.records.map((record) => record.id_unik), ['scan-1']);
 });
 
+test('Google Sheets sync sends separate employee attendance records', async () => {
+  const token = encryptGatewayToken('test-sync-secret');
+  const queries = [];
+  const connection = {
+    async execute(sql) {
+      queries.push(sql);
+      if (sql.includes('FROM school_google_sheets_config')) {
+        return [[{
+          web_app_url: 'https://script.google.com/macros/s/test-deployment/exec',
+          token_ciphertext: token.ciphertext,
+          token_iv: token.iv,
+          token_auth_tag: token.authTag,
+        }]];
+      }
+      return [[{
+        id_unik: 'employee-scan-1',
+        participant_id: '0eb6bb88-3c88-4ee9-9bdb-f83c21924377',
+        server_received_at_ms: 1795408245000,
+        participant_code: 'EMP-01',
+        participant_name: 'Agung',
+        classroom_name: 'Guru',
+        attendance_date: '2026-11-23',
+        event_type: 'check_in',
+        client_timestamp_utc: '2026-11-23 01:15:00.000',
+        scheduled_check_out: null,
+        attendance_status: 'hadir',
+        late_minutes: 0,
+        scan_method: 'MANUAL_INPUT',
+      }]];
+    },
+  };
+  const previousFetch = globalThis.fetch;
+  let payload;
+  globalThis.fetch = async (_url, options) => {
+    payload = JSON.parse(options.body);
+    return {
+      ok: true,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({ ok: true, accepted_ids: ['employee-scan-1'] }),
+    };
+  };
+
+  try {
+    await sendAttendanceToGoogleSheets({
+      schoolId: '4',
+      ids: ['employee-scan-1'],
+      personType: 'employee',
+      connection,
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+
+  assert.match(queries[1], /FROM employee_attendance_records/);
+  assert.match(queries[1], /FROM employee_attendance_logs/);
+  assert.equal(payload.person_type, 'employee');
+  assert.equal(payload.records[0].participant_id, '0eb6bb88-3c88-4ee9-9bdb-f83c21924377');
+  assert.equal(payload.records[0].attendance_date, '2026-11-23');
+});
+
 test('Google Sheets sync backfills schedules with SQLite queries', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'absensi-google-sheets-sqlite-'));
   const pool = createSqlitePool(join(directory, 'test.sqlite'));

@@ -4,12 +4,14 @@ import { pool } from './db.js';
 import { ensureRuntimeMigrations } from './config/runtime-migrations.js';
 import { startPlatformBackupWorker } from './core/platform-backup.js';
 import { startLateAttendanceNotificationWorker } from './core/late-attendance-notifications.js';
+import { startTrashPurgeWorker } from './core/trash-purge.js';
 import { startGoogleSheetsSyncWorker } from './core/google-sheets-sync.js';
 import { startSubscriptionExpiryReminderWorker } from './core/subscription-expiry-reminders.js';
 
 await ensureRuntimeMigrations(pool);
 startPlatformBackupWorker();
 startLateAttendanceNotificationWorker();
+startTrashPurgeWorker();
 startGoogleSheetsSyncWorker();
 startSubscriptionExpiryReminderWorker();
 

@@ -32,7 +32,11 @@ function localDateTimeParts(timestamp, timeZone) {
   };
 }
 
-export function calculateAttendance({ eventType, clientTimestamp, participantId, settings }) {
+/**
+ * @param {{eventType: string, clientTimestamp: string, participantId?: string | number | null,
+ *   employeeId?: string | number | null, settings: any}} options
+ */
+export function calculateAttendance({ eventType, clientTimestamp, participantId, employeeId, settings }) {
   if (!settings || typeof settings !== 'object') {
     throw new TypeError('Pengaturan operasional sekolah wajib tersedia.');
   }
@@ -55,8 +59,12 @@ export function calculateAttendance({ eventType, clientTimestamp, participantId,
   if (eventType === 'permission_out') return { date, status: 'izin_keluar', lateMinutes: 0 };
   if (eventType === 'permission_in') return { date, status: 'izin_masuk', lateMinutes: 0 };
   if (!working || holiday) return { date, status: null, lateMinutes: 0, reason: 'non_working_day' };
-  const override = settings.participant_overrides?.find((item) =>
-    String(item.participant_id) === String(participantId) &&
+  const overrides = employeeId == null
+    ? settings.participant_overrides
+    : settings.staff_overrides;
+  const override = overrides?.find((item) =>
+    String(employeeId == null ? item.participant_id : item.user_id) ===
+    String(employeeId == null ? participantId : employeeId) &&
     Number(item.weekday) === weekday);
   if (eventType === 'check_out' || eventType === 'permission_check_out') {
     const scheduledCheckOut = override?.check_out_start ??
@@ -127,10 +135,11 @@ export function shouldApplyAttendanceCooldown(eventType) {
   return ['check_in', 'check_out', 'permission_check_out'].includes(eventType);
 }
 
-export function hasPermissionOutBeforeReturn(records, participantId, attendanceDate) {
+export function hasPermissionOutBeforeReturn(records, participantId, attendanceDate, personType = 'participant') {
   if (!Array.isArray(records)) return false;
   return records.some((record) =>
     record.jenis_absen === 'permission_out' &&
+    (record.person_type ?? 'participant') === personType &&
     String(record.id_peserta) === String(participantId) &&
     record.attendance_date === attendanceDate,
   );
@@ -145,7 +154,7 @@ export function mergeDailyAttendanceState(current, scan) {
   }
   const isLatest = previousTime === null || scanTime >= previousTime;
   return {
-    key: `${scan.id_peserta}:${scan.attendance_date}`,
+    key: `${scan.person_type === 'employee' ? 'employee:' : ''}${scan.id_peserta}:${scan.attendance_date}`,
     participant_id: String(scan.id_peserta),
     attendance_date: scan.attendance_date,
     check_in: Boolean(current?.check_in || scan.jenis_absen === 'check_in'),

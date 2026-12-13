@@ -17,7 +17,10 @@ export default defineConfig(({ mode }) => {
     preview: {
       host: '0.0.0.0',
       port: Number(env.PORT || 4173),
-      allowedHosts: (env.VITE_ALLOWED_HOSTS || '').split(',').filter(Boolean),
+      allowedHosts: [
+        'saas-school-portal-production.up.railway.app',
+        ...(env.VITE_ALLOWED_HOSTS || '').split(',').map((host) => host.trim()).filter(Boolean),
+      ],
       strictPort: true,
     },
   };

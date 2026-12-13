@@ -1,0 +1,144 @@
+.activity-log-panel {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.activity-log-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #65758a;
+  font-size: 12px;
+}
+
+.activity-log-list {
+  display: grid;
+  gap: 10px;
+}
+
+.activity-log-card {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  border: 1px solid #e1e7f2;
+  border-radius: 14px;
+  background: #fff;
+  padding: 14px;
+  box-shadow: 0 4px 14px rgba(28, 45, 74, .04);
+  animation: stagger-enter 300ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.activity-log-card-content {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.activity-log-card-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.activity-log-card-heading strong {
+  color: #1e2d48;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.activity-log-card-heading time,
+.activity-log-actor,
+.activity-log-card small {
+  color: #65758a;
+  font-size: 11px;
+}
+
+.activity-log-card p {
+  margin: 0;
+  color: #34435c;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.activity-log-card small {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.activity-log-actor {
+  color: #8995a8;
+}
+
+.activity-log-delete {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid #f1c8cc;
+  border-radius: 10px;
+  background: #fff7f7;
+  color: #c33f4b;
+  cursor: pointer;
+  transition: transform 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.activity-log-delete:hover:not(:disabled) {
+  transform: scale(1.06);
+  background: #c33f4b;
+  color: #fff;
+}
+
+.activity-log-delete:disabled {
+  cursor: wait;
+  opacity: .6;
+}
+
+.activity-log-delete svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.activity-log-error,
+.activity-log-empty {
+  margin: 0;
+  border: 1px solid #e1e7f2;
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 14px;
+  color: #65758a;
+  font-size: 12px;
+}
+
+.activity-log-error {
+  border-color: #fecaca;
+  background: #fff1f2;
+  color: #a32637;
+}
+
+@media (max-width: 620px) {
+  .activity-log-toolbar,
+  .activity-log-card-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .activity-log-card-heading {
+    gap: 4px;
+  }
+
+  .activity-log-toolbar .button {
+    width: 100%;
+  }
+}

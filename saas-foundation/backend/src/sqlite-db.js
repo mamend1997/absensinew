@@ -366,6 +366,19 @@ export function createSqlitePool(sqlitePath) {
       const schema = readFileSync(schemaPath, 'utf8');
       database.exec(schema);
 
+      const userColumns = database.prepare(
+        "SELECT name FROM pragma_table_info('users')",
+      ).all();
+      if (userColumns.length && !userColumns.some((column) => column.name === 'qr_code')) {
+        database.exec('ALTER TABLE users ADD COLUMN qr_code TEXT DEFAULT NULL');
+        database.exec(
+          'CREATE UNIQUE INDEX IF NOT EXISTS uq_users_school_qr_code ON users(sekolah_id, qr_code)',
+        );
+      }
+      if (userColumns.length && !userColumns.some((column) => column.name === 'profile_photo_data')) {
+        database.exec('ALTER TABLE users ADD COLUMN profile_photo_data TEXT DEFAULT NULL');
+      }
+
       const reference = new DatabaseSync(':memory:');
       try {
         reference.exec(schema);
