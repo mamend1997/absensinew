@@ -1168,6 +1168,25 @@ function toLocalTime(value?: string | null) {
     : date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
+function formatSyncDateTime(value: string, timeZone: string) {
+  const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+    ? value
+    : `${value.replace(' ', 'T')}Z`;
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  }).format(date);
+}
+
 function reportLateMinutes(row: ReportRow) {
   if (row.attendance_status && row.attendance_status !== 'terlambat') return 0;
   const value = Number(row.late_minutes ?? row.menit_terlambat ?? 0);
@@ -7752,7 +7771,7 @@ export default function App() {
                   <div className="dashboard-status-list">
                     <div><span>Status koneksi</span><strong className={connected ? 'text-green' : 'text-red'}>{connected ? 'Online' : 'Offline'}</strong></div>
                     <div><span>Antrean belum terkirim</span><strong>{pendingCount} pending</strong></div>
-                    <div><span>Sinkronisasi terakhir</span><strong>{googleSheetsSettings.last_sync_at ? `Berhasil ${googleSheetsSettings.last_sync_at} UTC` : 'Belum ada sinkronisasi tercatat'}</strong></div>
+                    <div><span>Sinkronisasi terakhir</span><strong>{googleSheetsSettings.last_sync_at ? `Berhasil ${formatSyncDateTime(googleSheetsSettings.last_sync_at, settings.timezone)}` : 'Belum ada sinkronisasi tercatat'}</strong></div>
                   </div>
                 </article>
 
@@ -8743,7 +8762,7 @@ export default function App() {
                   {googleSheetsSettings.is_enabled && googleSheetsSettings.is_configured && !googleSheetsSettings.sync_error &&
                     <small className="gateway-hint">
                       {googleSheetsSettings.last_sync_at
-                        ? `Sinkronisasi terakhir berhasil: ${googleSheetsSettings.last_sync_at} UTC`
+                        ? `Sinkronisasi terakhir berhasil: ${formatSyncDateTime(googleSheetsSettings.last_sync_at, settings.timezone)}`
                         : 'Riwayat absensi sedang menunggu sinkronisasi otomatis.'}
                     </small>}
                 </form> : <div>
