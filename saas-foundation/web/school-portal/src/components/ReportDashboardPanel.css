@@ -1212,6 +1212,31 @@
 }
 .report-recap-name { text-align: left !important; }
 .report-recap-position-left { text-align: left !important; }
+.report-recap-date-sort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.report-recap-date-sort:hover,
+.report-recap-date-sort:focus-visible { color: #315cf4; }
+.report-recap-date-sort svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
 .report-recap-table tbody tr:last-child td { border-bottom: 0; }
 .report-recap-table th:first-child,
 .report-recap-table td:first-child { width: 38px; }

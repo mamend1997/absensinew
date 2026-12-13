@@ -523,6 +523,7 @@ export default function ReportDashboardPanel({
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [recapPage, setRecapPage] = useState(1);
+  const [recapDateSort, setRecapDateSort] = useState<'desc' | 'asc'>('desc');
   const pageSize = TABLE_PAGE_SIZE;
   const [selectedTargets, setSelectedTargets] = useState<Set<string>>(new Set());
   const [selectedAttendanceRows, setSelectedAttendanceRows] = useState<Set<string>>(new Set());
@@ -665,10 +666,12 @@ export default function ReportDashboardPanel({
         .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query)))
       .filter((row) => attendanceStatusFilter === 'all' ||
         statusFromRow(row) === attendanceStatusFilter)
-      .sort((left, right) =>
-        left.attendance_date.localeCompare(right.attendance_date) ||
-        (tab === 'participants' ? left.classroom_name.localeCompare(right.classroom_name, 'id') : 0) ||
-        left.participant_name.localeCompare(right.participant_name, 'id'))
+      .sort((left, right) => {
+        const dateOrder = left.attendance_date.localeCompare(right.attendance_date);
+        if (dateOrder) return recapDateSort === 'desc' ? -dateOrder : dateOrder;
+        return (tab === 'participants' ? left.classroom_name.localeCompare(right.classroom_name, 'id') : 0) ||
+          left.participant_name.localeCompare(right.participant_name, 'id');
+      })
       .map((row) => ({
         ...row,
         monthlyTotals: monthlyTotals.get(`${row.attendance_date.slice(0, 7)}:${row.participant_id}`) ?? {
@@ -677,7 +680,7 @@ export default function ReportDashboardPanel({
           checkoutDiffMinutes: 0,
         },
       }));
-  }, [periodRows, search, tab, attendanceStatusFilter]);
+  }, [periodRows, search, tab, attendanceStatusFilter, recapDateSort]);
   const recapPageCount = Math.max(1, Math.ceil(recapRows.length / pageSize));
   const currentRecapPage = Math.min(recapPage, recapPageCount);
   const visibleRecapRows = recapRows.slice(
@@ -1700,7 +1703,25 @@ export default function ReportDashboardPanel({
                 });
               }}
             /></th>}
-            <th>No</th><th className="report-recap-name">Nama</th><th className={tab === 'teachers' ? 'report-recap-position-left' : ''}>{tab === 'teachers' ? 'Jabatan' : 'Kelas'}</th><th>Tanggal</th><th>Masuk</th>
+            <th>No</th><th className="report-recap-name">Nama</th><th className={tab === 'teachers' ? 'report-recap-position-left' : ''}>{tab === 'teachers' ? 'Jabatan' : 'Kelas'}</th>
+            <th aria-sort={recapDateSort === 'desc' ? 'descending' : 'ascending'}>
+              <button
+                type="button"
+                className="report-recap-date-sort"
+                aria-label={`Urutan tanggal ${recapDateSort === 'desc' ? 'terbaru ke terlama' : 'terlama ke terbaru'}. Klik untuk mengubah.`}
+                title={`Urutan ${recapDateSort === 'desc' ? 'terbaru ke terlama' : 'terlama ke terbaru'}`}
+                onClick={() => {
+                  setRecapDateSort((current) => current === 'desc' ? 'asc' : 'desc');
+                  setRecapPage(1);
+                }}
+              >
+                <span>Tanggal</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 6h7M4 11h5M4 16h3M17 3v18m0-18-3 3m3-3 3 3m-3 15-3-3m3 3 3-3" />
+                </svg>
+              </button>
+            </th>
+            <th>Masuk</th>
             <th>Menit Telat</th><th>Keluar</th><th>Selisih Menit Keluar</th>
             <th>Total Kehadiran Bulanan</th><th>Total Menit Telat Bulanan</th>
             <th>Total Selisih Menit Keluar Bulanan</th><th>Aksi</th>
