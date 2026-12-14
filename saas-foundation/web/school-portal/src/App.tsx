@@ -8325,9 +8325,8 @@ export default function App() {
               <button className="password-eye" type="button" onClick={() => setShowLoginPassword((visible) => !visible)} aria-label={showLoginPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}><PasswordEye visible={showLoginPassword} /></button>
             </span>
           </label>
-          <button className="button primary" disabled={busy}>{busy ? 'Memeriksa…' : 'Masuk ke sekolah'}</button>
           <button
-            className="button secondary forgot-password-button"
+            className="text-button forgot-password-button"
             type="button"
             onClick={() => {
               setPasswordResetForm({
@@ -8340,15 +8339,15 @@ export default function App() {
               setLoginView('forgot-password');
             }}
           >
-            Lupa kata sandi?
+            Lupa password
           </button>
+          <button className="button primary" disabled={busy}>{busy ? 'Memeriksa…' : 'Masuk ke sekolah'}</button>
           <button className="button secondary register-school-button" type="button" onClick={() => { setLoginView('register'); setError(''); setNotice(''); }}>Daftarkan sekolah Anda</button>
         </form>}
         {loginView === 'register' && <form className="login-card registration-card" onSubmit={(event) => void startRegistration(event)}>
           <button className="text-button back-link" type="button" onClick={() => { setLoginView('login'); setError(''); setNotice(''); }}>← Kembali ke login</button>
           <div className={`brand-mark${platformLogoUrl ? ' has-logo' : ''}`}>{platformLogoUrl ? <img src={platformLogoUrl} alt={applicationName} /> : 'RH'}</div>
           <h1>Daftarkan sekolah</h1>
-          <p className="muted">Kode sekolah 4 digit dibuat otomatis setelah verifikasi dan digunakan saat login.</p>
           <label>Nama sekolah<input autoComplete="organization" maxLength={180} required value={registrationForm.school_name} onChange={(event) => setRegistrationForm((current) => ({ ...current, school_name: event.target.value }))} /></label>
           <label>Username<input autoComplete="username" maxLength={80} pattern="[A-Za-z0-9._-]{3,80}" required value={registrationForm.username} onChange={(event) => setRegistrationForm((current) => ({ ...current, username: event.target.value }))} /></label>
           <label>Nomor WhatsApp admin

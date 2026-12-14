@@ -58,7 +58,7 @@
 .academic-year-copy-options input { width: 16px; height: 16px; accent-color: #2563eb; }
 .academic-year-modal > footer { justify-content: flex-end; border-top: 1px solid #e5eaf2; }
 
-.topbar-year-wrap { position: relative; }
+.topbar-year-wrap { position: relative; order: -1; }
 .topbar-year-button {
   display: flex;
   min-height: 40px;

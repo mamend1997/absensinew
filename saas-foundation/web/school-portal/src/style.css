@@ -53,7 +53,18 @@ h3 { margin: 0; font-size: 13px; }
 .login-card .muted { margin: -7px 0 0; }
 .registration-card { max-height: calc(100dvh - 28px); overflow-y: auto; }
 .register-link, .back-link { justify-self: center; padding: 5px 0; color: #176f4c; font-size: 11px; }
-.forgot-password-button { width: 100%; }
+.login-card .forgot-password-button {
+  justify-self: end;
+  margin-top: -8px;
+  padding: 0;
+  color: #2563eb;
+  font-size: 13px;
+  text-decoration: none;
+}
+.login-card .forgot-password-button:hover:not(:disabled) {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
 .back-link { justify-self: start; }
 .register-school-button { width: 100%; white-space: normal; }
 .password-input-wrap { position: relative; display: block; }
@@ -2213,6 +2224,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .home-hero-banner h2 { margin: 5px 0 7px; color: #fff; font-size: 34px; }
 .home-hero-banner p { margin: 0; color: rgba(255,255,255,.82); font-size: 12px; }
 .banner-button { min-height: 52px; flex: 0 0 auto; gap: 10px; border: 0; background: #fff; color: #2563eb; padding: 0 22px; font-size: 15px; }
+.home-hero-banner .banner-button > span { font-size: 20px; font-weight: 600; letter-spacing: .2px; }
 .banner-button svg { width: 20px; height: 20px; }
 .modern-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; min-width: 0; }
 .modern-kpi-card { min-width: 0; min-height: 178px; border: 1px solid var(--modern-line); border-radius: 12px; background: #fff; padding: 18px; box-shadow: 0 8px 24px rgba(35,55,90,.055); }
@@ -2416,6 +2428,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .home-hero-banner { min-height: 150px; align-items: flex-start; flex-direction: column; padding: 22px; }
   .home-hero-banner h2 { font-size: 27px; }
   .banner-button { min-height: 48px; }
+  .home-hero-banner .banner-button > span { font-size: 18px; }
   .modern-kpi-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
   .modern-kpi-card { min-height: 156px; padding: 13px; }
   .modern-kpi-card > strong { font-size: 22px; }
@@ -2698,9 +2711,11 @@ code,
 
 .portal-shell .home-hero-banner h2 { font-size: 34px; }
 .portal-shell .banner-button { min-height: 52px; padding: 0 22px; font-size: 15px; }
+.portal-shell .home-hero-banner .banner-button > span { font-size: 20px; }
 @media (max-width: 900px) {
   .portal-shell .home-hero-banner h2 { font-size: 27px; }
   .portal-shell .banner-button { min-height: 48px; }
+  .portal-shell .home-hero-banner .banner-button > span { font-size: 18px; }
 }
 
 @keyframes page-enter {
