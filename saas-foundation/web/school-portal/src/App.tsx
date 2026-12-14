@@ -601,7 +601,10 @@ interface ScannerCache extends DBSchema {
   queue: {
     key: string;
     value: QueuedScan;
-    indexes: { 'by-status': QueuedScan['status_sync'] };
+    indexes: {
+      'by-status': QueuedScan['status_sync'];
+      'by-client-timestamp': QueuedScan['client_timestamp'];
+    };
   };
   attendanceState: { key: string; value: DailyAttendanceState };
   accountUsers: { key: string; value: Record<string, unknown>[] };
@@ -1245,8 +1248,8 @@ function PasswordEye({ visible }: { visible: boolean }) {
 
 function database(schoolId: string | number): Promise<IDBPDatabase<ScannerCache>> {
   if (!('indexedDB' in window)) throw new Error('Penyimpanan lokal tidak tersedia pada browser ini.');
-  return openDB<ScannerCache>(`saas-school-${schoolId}`, 10, {
-    upgrade(db, oldVersion) {
+  return openDB<ScannerCache>(`saas-school-${schoolId}`, 11, {
+    upgrade(db, oldVersion, _newVersion, transaction) {
       if (oldVersion < 1) {
         db.createObjectStore('participants', { keyPath: 'id' });
         const queue = db.createObjectStore('queue', { keyPath: 'id_unik' });
@@ -1270,6 +1273,9 @@ function database(schoolId: string | number): Promise<IDBPDatabase<ScannerCache>
       if (oldVersion < 10) {
         db.createObjectStore('pendingParticipantChanges', { keyPath: 'id' });
         db.createObjectStore('pendingAttendanceUpdates', { keyPath: 'id' });
+      }
+      if (oldVersion < 11) {
+        transaction.objectStore('queue').createIndex('by-client-timestamp', 'client_timestamp');
       }
     },
   }).then((db) => {
@@ -1919,6 +1925,7 @@ export default function App() {
   const cameraFrameRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
   const cameraStartGenerationRef = useRef(0);
+  const cameraStartingRef = useRef(false);
   const cameraRotationRef = useRef(initialScannerPreferences.cameraManualRotation);
   const autoCameraRotationRef = useRef(0);
   const cameraScreenAngleRef = useRef(0);
@@ -2471,6 +2478,7 @@ export default function App() {
     const screenOrientation = window.screen.orientation;
     const stopCamera = () => {
       cameraStartGenerationRef.current += 1;
+      cameraStartingRef.current = false;
       controlsRef.current?.stop();
       controlsRef.current = null;
       const video = videoRef.current;
@@ -4745,7 +4753,8 @@ export default function App() {
 
   async function startCamera(preferences = scannerPreferences) {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || cameraStartingRef.current) return;
+    cameraStartingRef.current = true;
     const generation = ++cameraStartGenerationRef.current;
     setCameraStarting(true);
     let controls: { stop: () => void } | null = null;
@@ -4762,8 +4771,9 @@ export default function App() {
           audio: false,
           video: {
             facingMode: { ideal: preferences.cameraFacing },
-            width: { ideal: isLandscape ? 1280 : 720 },
-            height: { ideal: isLandscape ? 720 : 1280 },
+            width: { ideal: isLandscape ? 640 : 480, max: isLandscape ? 800 : 640 },
+            height: { ideal: isLandscape ? 480 : 640, max: isLandscape ? 640 : 800 },
+            frameRate: { ideal: 15, max: 20 },
           },
         },
         video,
@@ -4801,7 +4811,10 @@ export default function App() {
       setCameraActive(false);
       setMessage(reason instanceof Error ? reason.message : 'Kamera tidak dapat dibuka. Periksa izin kamera.', true);
     } finally {
-      if (cameraStartGenerationRef.current === generation) setCameraStarting(false);
+      if (cameraStartGenerationRef.current === generation) {
+        cameraStartingRef.current = false;
+        setCameraStarting(false);
+      }
     }
   }
 
@@ -9127,8 +9140,9 @@ export default function App() {
                       <button
                         type="button"
                         className="scan-camera-reopen"
+                        disabled={cameraStarting}
                         onClick={() => void startCamera(scannerPreferencesRef.current)}
-                      >{cameraStarting ? 'Buka lebih cepat' : 'Buka kamera'}</button>
+                      >{cameraStarting ? 'Menyiapkan kamera…' : 'Buka kamera'}</button>
                     </div>
                   )}
                   <div className="scan-history-actions scan-history-toolbar" aria-label="Aksi riwayat absensi">
@@ -9170,7 +9184,6 @@ export default function App() {
                   eventOnly={scannerAttendanceMode === 'event'}
                   eventId={attendanceEventId}
                   headerless
-                  showAll
                 />
               </section>
               {scanPopup && <div className="scan-feedback-layer" aria-live={scanPopup.success ? 'polite' : 'assertive'}>
@@ -10834,38 +10847,45 @@ function RecentServerScanList({ token, schoolId, timeZone, refreshKey }: { token
   </div>;
 }
 
-function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '', headerless = false, showAll = false }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string; headerless?: boolean; showAll?: boolean }) {
+function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '', headerless = false }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string; headerless?: boolean }) {
   const [items, setItems] = useState<QueuedScan[]>([]);
   const [participantNames, setParticipantNames] = useState<Map<string, string>>(new Map());
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let active = true;
     void database(schoolId).then(async (db) => {
-      const [scans, participants] = await Promise.all([
-        db.getAll('queue'),
-        db.getAll('participants'),
-      ]);
+      const queue = db.transaction('queue').store.index('by-client-timestamp');
+      const recentScans: QueuedScan[] = [];
+      let cursor = await queue.openCursor(null, 'prev');
+      while (cursor && recentScans.length < 20) {
+        const scan = cursor.value;
+        const matchesMode = eventOnly
+          ? scan.jenis_absen === 'custom_event' && scan.custom_event_id === eventId
+          : scan.jenis_absen !== 'custom_event';
+        if (matchesMode && (!todayOnly || scan.attendance_date === initialDate)) {
+          recentScans.push(scan);
+        }
+        cursor = await cursor.continue();
+      }
+      const missingParticipantIds = [...new Set(
+        recentScans
+          .filter((scan) => !scan.participant_name)
+          .map((scan) => scan.id_peserta),
+      )];
+      const cachedParticipants = await Promise.all(
+        missingParticipantIds.map((id) => db.get('participants', id)),
+      );
+      const names = new Map<string, string>();
+      cachedParticipants.forEach((participant, index) => {
+        if (participant) names.set(missingParticipantIds[index], participant.full_name);
+      });
       if (active) {
-        const filtered = scans.filter((scan) =>
-          (eventOnly
-            ? scan.jenis_absen === 'custom_event' && scan.custom_event_id === eventId
-            : scan.jenis_absen !== 'custom_event') &&
-          (!todayOnly || scan.attendance_date === initialDate),
-        );
-        const ordered = filtered.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp));
-        setItems(showAll ? ordered : ordered.slice(0, 20));
-        setParticipantNames(new Map(participants.map((participant) => [
-          String(participant.id),
-          participant.full_name,
-        ])));
+        setItems(recentScans);
+        setParticipantNames(names);
       }
     }).catch((error: unknown) => console.error('Riwayat lokal gagal dimuat.', error));
     return () => { active = false; };
-  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId, showAll]);
-  useEffect(() => {
-    if (headerless && scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
-  }, [items, headerless]);
-  return <div ref={scrollContainerRef} className={`table-scroll${headerless ? ' is-headerless' : ''}`}><table aria-label={headerless ? 'Riwayat scan absensi' : undefined}>
+  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId]);
+  return <div className={`table-scroll${headerless ? ' is-headerless' : ''}`}><table aria-label={headerless ? 'Riwayat scan absensi' : undefined}>
     {!headerless && <thead><tr><th>Nama</th>{!compact && <th>Tanggal</th>}<th>Waktu</th><th>Status</th><th>Status server</th></tr></thead>}
     <tbody>
     {items.map((item) => <tr key={item.id_unik}>
