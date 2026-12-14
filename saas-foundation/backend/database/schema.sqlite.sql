@@ -458,10 +458,41 @@ CREATE TABLE IF NOT EXISTS "school_academic_years" (
   "sekolah_id" INTEGER NOT NULL,
   "year_label" TEXT NOT NULL,
   "is_active" INTEGER NOT NULL DEFAULT 0,
+  "start_date" TEXT DEFAULT NULL,
+  "end_date" TEXT DEFAULT NULL,
   "created_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY ("id"),
   UNIQUE ("sekolah_id", "year_label"),
   CONSTRAINT "fk_school_academic_year_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "school_academic_year_data_state" (
+  "sekolah_id" INTEGER NOT NULL,
+  "academic_year_id" INTEGER NOT NULL,
+  "category" TEXT NOT NULL,
+  "is_initialized" INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY ("academic_year_id", "category"),
+  CONSTRAINT "fk_year_data_state_year" FOREIGN KEY ("academic_year_id") REFERENCES "school_academic_years" ("id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "school_academic_year_roster" (
+  "sekolah_id" INTEGER NOT NULL,
+  "academic_year_id" INTEGER NOT NULL,
+  "person_type" TEXT NOT NULL,
+  "person_id" TEXT NOT NULL,
+  "classroom_id" INTEGER DEFAULT NULL,
+  "is_active" INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY ("academic_year_id", "person_type", "person_id"),
+  CONSTRAINT "fk_year_roster_year" FOREIGN KEY ("academic_year_id") REFERENCES "school_academic_years" ("id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "school_academic_year_settings" (
+  "sekolah_id" INTEGER NOT NULL,
+  "academic_year_id" INTEGER NOT NULL,
+  "settings_json" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("academic_year_id"),
+  CONSTRAINT "fk_year_settings_year" FOREIGN KEY ("academic_year_id") REFERENCES "school_academic_years" ("id") ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS "subscription_payment_orders" (

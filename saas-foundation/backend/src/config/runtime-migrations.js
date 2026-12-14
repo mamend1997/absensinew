@@ -3,6 +3,13 @@ export async function ensureRuntimeMigrations(pool) {
     await pool.initializeSchema();
     const tables = await pool.listTables();
     if (!tables.length) throw new Error('Skema SQLite tidak berhasil diinisialisasi.');
+    const academicYearColumns = await pool.getTableColumns('school_academic_years');
+    if (!academicYearColumns.some((column) => column.column_name === 'start_date')) {
+      await pool.execute('ALTER TABLE school_academic_years ADD COLUMN start_date TEXT DEFAULT NULL');
+    }
+    if (!academicYearColumns.some((column) => column.column_name === 'end_date')) {
+      await pool.execute('ALTER TABLE school_academic_years ADD COLUMN end_date TEXT DEFAULT NULL');
+    }
     return;
   }
 
@@ -29,6 +36,8 @@ export async function ensureRuntimeMigrations(pool) {
       sekolah_id BIGINT UNSIGNED NOT NULL,
       year_label CHAR(9) NOT NULL,
       is_active TINYINT(1) NOT NULL DEFAULT 0,
+      start_date DATE NULL,
+      end_date DATE NULL,
       created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
       PRIMARY KEY (id),
       UNIQUE KEY uq_school_academic_year_label (sekolah_id, year_label),
@@ -37,6 +46,54 @@ export async function ensureRuntimeMigrations(pool) {
         REFERENCES schools (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS school_academic_year_data_state (
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      academic_year_id BIGINT UNSIGNED NOT NULL,
+      category VARCHAR(40) NOT NULL,
+      is_initialized TINYINT(1) NOT NULL DEFAULT 1,
+      PRIMARY KEY (academic_year_id, category),
+      CONSTRAINT fk_year_data_state_year FOREIGN KEY (academic_year_id)
+        REFERENCES school_academic_years (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS school_academic_year_roster (
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      academic_year_id BIGINT UNSIGNED NOT NULL,
+      person_type VARCHAR(20) NOT NULL,
+      person_id VARCHAR(36) NOT NULL,
+      classroom_id BIGINT UNSIGNED NULL,
+      is_active TINYINT(1) NOT NULL DEFAULT 1,
+      PRIMARY KEY (academic_year_id, person_type, person_id),
+      KEY idx_year_roster_school_person (sekolah_id, person_type, person_id),
+      CONSTRAINT fk_year_roster_year FOREIGN KEY (academic_year_id)
+        REFERENCES school_academic_years (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS school_academic_year_settings (
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      academic_year_id BIGINT UNSIGNED NOT NULL,
+      settings_json JSON NOT NULL,
+      updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+        ON UPDATE CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (academic_year_id),
+      CONSTRAINT fk_year_settings_year FOREIGN KEY (academic_year_id)
+        REFERENCES school_academic_years (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  const [academicYearColumns] = await pool.execute(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'school_academic_years'`,
+  );
+  if (!academicYearColumns.some((column) => column.COLUMN_NAME === 'start_date')) {
+    await pool.execute('ALTER TABLE school_academic_years ADD COLUMN start_date DATE NULL AFTER is_active');
+  }
+  if (!academicYearColumns.some((column) => column.COLUMN_NAME === 'end_date')) {
+    await pool.execute('ALTER TABLE school_academic_years ADD COLUMN end_date DATE NULL AFTER start_date');
+  }
 
   const [attendanceColumns] = await pool.execute(
     `SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS

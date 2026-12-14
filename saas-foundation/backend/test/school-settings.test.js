@@ -48,6 +48,7 @@ test('operational settings bind weekly schedule booleans as SQLite-compatible in
     async beginTransaction() {},
     async execute(sql, parameters = []) {
       statements.push({ sql, parameters });
+      if (sql.includes('SELECT id FROM school_academic_years')) return [[]];
       return [{ affectedRows: 1 }];
     },
     async commit() {},

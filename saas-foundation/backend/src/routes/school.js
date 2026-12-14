@@ -107,6 +107,19 @@ function validAcademicYearLabel(value) {
   return Number(endYear) === Number(startYear) + 1;
 }
 
+function academicYearDefaultRange(yearLabel) {
+  const [startYear, endYear] = yearLabel.split('/');
+  return { startDate: `${startYear}-07-01`, endDate: `${endYear}-06-30` };
+}
+
+function academicYearDateRange(startDate, endDate, yearLabel) {
+  if (startDate == null && endDate == null) return academicYearDefaultRange(yearLabel);
+  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) {
+    throw fail(400, 'Rentang tanggal tahun pelajaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  return { startDate, endDate };
+}
+
 function currentAcademicYearLabel(timeZone) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
     timeZone,
@@ -307,9 +320,24 @@ function requireSchoolAdmin(req) {
 }
 
 async function loadAttendanceSettings(schoolId) {
+  const [[yearSettings]] = await pool.execute(
+    `SELECT ys.settings_json
+       FROM school_academic_year_settings ys
+       JOIN school_academic_years ay
+         ON ay.id = ys.academic_year_id AND ay.sekolah_id = ys.sekolah_id
+      WHERE ys.sekolah_id = ? AND ay.is_active = 1
+      LIMIT 1`,
+    [schoolId],
+  );
+  if (yearSettings?.settings_json) {
+    return typeof yearSettings.settings_json === 'string'
+      ? JSON.parse(yearSettings.settings_json)
+      : yearSettings.settings_json;
+  }
   const [[base]] = await pool.execute(
     `SELECT timezone, check_in_deadline, lateness_tolerance_minutes, check_out_start,
-            scan_cooldown_minutes
+            scan_cooldown_minutes, scan_welcome_message, scan_success_message,
+            scan_failure_message
        FROM operational_settings WHERE sekolah_id = ?`,
     [schoolId],
   );
@@ -341,11 +369,139 @@ async function loadAttendanceSettings(schoolId) {
   );
   return {
     ...base,
+    scan_welcome_message: base.scan_welcome_message ||
+      'Pindai kartu atau barcode peserta saat melaksanakan absensi',
+    scan_success_message: base.scan_success_message ||
+      'Terima kasih, {name}. Absensi {status} sudah dicatat.',
+    scan_failure_message: base.scan_failure_message ||
+      'Maaf, absensi {name} gagal. {reason}.',
     weekly_schedules: weekly,
     holidays,
     participant_overrides: participantOverrides,
     staff_overrides: [...staffOverrides, ...employeeOverrides],
   };
+}
+
+function validateAcademicYearSettingsSnapshot(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw fail(400, 'Pengaturan awal tahun pelajaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+  const timezone = value.timezone;
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }); } catch {
+    throw fail(400, 'Timezone pengaturan awal tidak valid.', 'VALIDATION_ERROR');
+  }
+  if (!timePattern.test(value.check_in_deadline) || !timePattern.test(value.check_out_start) ||
+      !Number.isInteger(value.lateness_tolerance_minutes) ||
+      value.lateness_tolerance_minutes < 0 || value.lateness_tolerance_minutes > 180 ||
+      !Number.isInteger(value.scan_cooldown_minutes) ||
+      value.scan_cooldown_minutes < 1 || value.scan_cooldown_minutes > 60) {
+    throw fail(400, 'Jadwal pengaturan awal tahun pelajaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  for (const field of ['weekly_schedules', 'holidays', 'participant_overrides', 'staff_overrides']) {
+    if (!Array.isArray(value[field])) {
+      throw fail(400, `Data ${field} pada pengaturan awal tidak valid.`, 'VALIDATION_ERROR');
+    }
+  }
+  const schedules = value.weekly_schedules;
+  if (schedules.some((item) =>
+    !item || typeof item !== 'object' || Array.isArray(item) ||
+    !Number.isInteger(item.weekday) || item.weekday < 0 || item.weekday > 6 ||
+    ![true, false, 0, 1].includes(item.is_working_day) ||
+    (item.lateness_tolerance_minutes !== undefined &&
+      (!Number.isInteger(item.lateness_tolerance_minutes) ||
+       item.lateness_tolerance_minutes < 0 || item.lateness_tolerance_minutes > 180)) ||
+    (item.check_in_deadline !== undefined && !timePattern.test(item.check_in_deadline)) ||
+    (item.check_out_start !== undefined && !timePattern.test(item.check_out_start))) ||
+    new Set(schedules.map((item) => item.weekday)).size !== schedules.length) {
+    throw fail(400, 'Jadwal mingguan pengaturan awal tidak valid.', 'VALIDATION_ERROR');
+  }
+  const holidays = value.holidays;
+  if (holidays.some((item) =>
+    !item || typeof item !== 'object' || Array.isArray(item) ||
+    !validDate(item.date) || typeof item.name !== 'string' ||
+    !item.name.trim() || item.name.length > 150) ||
+    new Set(holidays.map((item) => item.date)).size !== holidays.length) {
+    throw fail(400, 'Hari libur pengaturan awal tidak valid.', 'VALIDATION_ERROR');
+  }
+  for (const [field, idField] of [
+    ['participant_overrides', 'participant_id'],
+    ['staff_overrides', 'user_id'],
+  ]) {
+    if (value[field].some((item) =>
+      !item || typeof item !== 'object' || Array.isArray(item) ||
+      (typeof item[idField] !== 'string' && typeof item[idField] !== 'number') ||
+      !Number.isInteger(item.weekday) || item.weekday < 0 || item.weekday > 6 ||
+      (item.check_in_deadline != null && !timePattern.test(item.check_in_deadline)) ||
+      (item.check_out_start != null && !timePattern.test(item.check_out_start)) ||
+      (item.check_in_deadline == null && item.check_out_start == null))) {
+      throw fail(400, `Jadwal khusus ${field} pengaturan awal tidak valid.`, 'VALIDATION_ERROR');
+    }
+  }
+  const messages = ['scan_welcome_message', 'scan_success_message', 'scan_failure_message'];
+  if (messages.some((field) => typeof value[field] !== 'string' || !value[field].trim() ||
+      value[field].length > 255)) {
+    throw fail(400, 'Pesan scanner pengaturan awal tidak valid.', 'VALIDATION_ERROR');
+  }
+  return {
+    timezone,
+    check_in_deadline: value.check_in_deadline,
+    lateness_tolerance_minutes: value.lateness_tolerance_minutes,
+    check_out_start: value.check_out_start,
+    scan_cooldown_minutes: value.scan_cooldown_minutes,
+    scan_welcome_message: value.scan_welcome_message.trim(),
+    scan_success_message: value.scan_success_message.trim(),
+    scan_failure_message: value.scan_failure_message.trim(),
+    weekly_schedules: value.weekly_schedules,
+    holidays: value.holidays,
+    participant_overrides: value.participant_overrides,
+    staff_overrides: value.staff_overrides,
+  };
+}
+
+async function activeAcademicYearRosterState(schoolId, category) {
+  const [[state]] = await pool.execute(
+    `SELECT ay.id AS academic_year_id, ds.is_initialized
+       FROM school_academic_years ay
+       LEFT JOIN school_academic_year_data_state ds
+         ON ds.academic_year_id = ay.id AND ds.sekolah_id = ay.sekolah_id
+        AND ds.category = ?
+      WHERE ay.sekolah_id = ? AND ay.is_active = 1
+      LIMIT 1`,
+    [category, schoolId],
+  );
+  return state
+    ? { academicYearId: state.academic_year_id, initialized: Boolean(Number(state.is_initialized)) }
+    : null;
+}
+
+async function activeAcademicYearRange(schoolId) {
+  const [[year]] = await pool.execute(
+    `SELECT year_label, start_date, end_date
+       FROM school_academic_years
+      WHERE sekolah_id = ? AND is_active = 1
+      LIMIT 1`,
+    [schoolId],
+  );
+  if (!year) return null;
+  const fallback = academicYearDefaultRange(year.year_label);
+  return {
+    start: String(year.start_date ?? fallback.startDate).slice(0, 10),
+    end: String(year.end_date ?? fallback.endDate).slice(0, 10),
+  };
+}
+
+async function addActiveYearRosterMember(connection, schoolId, personType, personId, classroomId, isActive = true) {
+  const category = personType === 'participant' ? 'participants' : 'employees';
+  const state = await activeAcademicYearRosterState(schoolId, category);
+  if (!state?.initialized) return;
+  await connection.execute(
+    `INSERT INTO school_academic_year_roster
+      (sekolah_id, academic_year_id, person_type, person_id, classroom_id, is_active)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE classroom_id = VALUES(classroom_id), is_active = VALUES(is_active)`,
+    [schoolId, state.academicYearId, personType, String(personId), classroomId ?? null, Number(Boolean(isActive))],
+  );
 }
 
 router.post('/auth/register/start', asyncRoute(async (req, res) => {
@@ -1200,6 +1356,21 @@ router.get('/users/:id/profile-photo', requireSchoolUser,
 
 router.get('/employees', requireSchoolUser,
   requireAnyPermission('school.users.view', 'school.users.edit'), asyncRoute(async (req, res) => {
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
+  if (rosterState?.initialized) {
+    const [employees] = await pool.execute(
+      `SELECT e.id, e.name, e.position, e.phone, e.employee_code, e.qr_code, e.gender,
+              r.is_active, e.created_at, e.updated_at
+         FROM school_academic_year_roster r
+         JOIN employees e ON e.id = r.person_id AND e.sekolah_id = r.sekolah_id
+        WHERE r.sekolah_id = ? AND r.academic_year_id = ?
+          AND r.person_type = 'employee'
+        ORDER BY e.name, e.id`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId],
+    );
+    res.json({ employees });
+    return;
+  }
     const [employees] = await pool.execute(
       `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
          FROM employees WHERE sekolah_id = ? ORDER BY name, id`,
@@ -1228,6 +1399,7 @@ router.post('/employees', requireSchoolUser, requirePermission('school.users.edi
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
     [id, req.schoolUser.sekolah_id, name, position, phone, employeeCode, qrCode, gender],
   );
+  await addActiveYearRosterMember(pool, req.schoolUser.sekolah_id, 'employee', id, null, true);
   const [[employee]] = await pool.execute(
     `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
        FROM employees WHERE sekolah_id = ? AND id = ?`,
@@ -1244,6 +1416,18 @@ router.patch('/employees/:id', requireSchoolUser, requirePermission('school.user
     [req.schoolUser.sekolah_id, employeeId],
   );
   if (!current) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
+  let yearMember = null;
+  if (rosterState?.initialized) {
+    const [[member]] = await pool.execute(
+      `SELECT is_active FROM school_academic_year_roster
+        WHERE sekolah_id = ? AND academic_year_id = ?
+          AND person_type = 'employee' AND person_id = ?`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId, employeeId],
+    );
+    if (!member) throw fail(404, 'Pegawai tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
+    yearMember = member;
+  }
   const body = req.body ?? {};
   const name = body.name === undefined ? current.name : string(body.name, 'Nama pegawai', 150);
   const position = body.position === undefined ? current.position : string(body.position, 'Jabatan', 100);
@@ -1255,7 +1439,9 @@ router.patch('/employees/:id', requireSchoolUser, requirePermission('school.user
     : body.qr_code == null || body.qr_code === '' ? current.qr_code : string(body.qr_code, 'QR/Barcode', 160);
   const gender = body.gender === undefined ? current.gender
     : body.gender == null || body.gender === '' ? null : body.gender;
-  const isActive = body.is_active === undefined ? current.is_active : body.is_active;
+  const isActive = body.is_active === undefined
+    ? (yearMember?.is_active ?? current.is_active)
+    : body.is_active;
   if ((gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) ||
       ![true, false, 0, 1].includes(isActive)) {
     throw fail(400, 'Data pegawai tidak valid.', 'VALIDATION_ERROR');
@@ -1263,22 +1449,52 @@ router.patch('/employees/:id', requireSchoolUser, requirePermission('school.user
   await pool.execute(
     `UPDATE employees
         SET name = ?, position = ?, phone = ?, employee_code = ?, qr_code = ?, gender = ?,
-            is_active = ?, updated_at = CURRENT_TIMESTAMP
+            ${rosterState?.initialized ? '' : 'is_active = ?, '}updated_at = CURRENT_TIMESTAMP
       WHERE sekolah_id = ? AND id = ?`,
-    [name, position, phone, employeeCode, qrCode, gender, Number(Boolean(isActive)),
-      req.schoolUser.sekolah_id, employeeId],
+    [
+      name, position, phone, employeeCode, qrCode, gender,
+      ...(rosterState?.initialized ? [] : [Number(Boolean(isActive))]),
+      req.schoolUser.sekolah_id, employeeId,
+    ],
   );
+  if (rosterState?.initialized) {
+    await pool.execute(
+      `UPDATE school_academic_year_roster SET is_active = ?
+        WHERE sekolah_id = ? AND academic_year_id = ?
+          AND person_type = 'employee' AND person_id = ?`,
+      [Number(Boolean(isActive)), req.schoolUser.sekolah_id, rosterState.academicYearId, employeeId],
+    );
+    if (Boolean(isActive)) {
+      await pool.execute(
+        'UPDATE employees SET is_active = TRUE WHERE sekolah_id = ? AND id = ?',
+        [req.schoolUser.sekolah_id, employeeId],
+      );
+    }
+  }
   const [[employee]] = await pool.execute(
     `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
        FROM employees WHERE sekolah_id = ? AND id = ?`,
     [req.schoolUser.sekolah_id, employeeId],
   );
+  if (rosterState?.initialized) employee.is_active = Number(Boolean(isActive));
   res.json({ employee });
 }));
 
 router.delete('/employees/:id', requireSchoolUser, requirePermission('school.users.delete'), asyncRoute(async (req, res) => {
   const employeeId = req.params.id;
   if (!UUID.test(employeeId)) throw fail(400, 'ID pegawai tidak valid.', 'VALIDATION_ERROR');
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
+  if (rosterState?.initialized) {
+    const [result] = await pool.execute(
+      `DELETE FROM school_academic_year_roster
+        WHERE sekolah_id = ? AND academic_year_id = ?
+          AND person_type = 'employee' AND person_id = ?`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId, employeeId],
+    );
+    if (!result.affectedRows) throw fail(404, 'Pegawai tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
+    res.status(204).end();
+    return;
+  }
   await inTransaction(async (connection) => {
     const [[employee]] = await connection.execute(
       'SELECT * FROM employees WHERE sekolah_id = ? AND id = ? FOR UPDATE',
@@ -1309,6 +1525,20 @@ router.delete('/employees/:id', requireSchoolUser, requirePermission('school.use
 
 router.get('/scanner-employees', requireSchoolUser,
   requireAnyPermission('scanner.use', 'school.users.view'), asyncRoute(async (req, res) => {
+    const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
+    if (rosterState?.initialized) {
+      const [rows] = await pool.execute(
+        `SELECT e.id, e.name AS full_name, e.qr_code, r.is_active, e.position
+           FROM school_academic_year_roster r
+           JOIN employees e ON e.id = r.person_id AND e.sekolah_id = r.sekolah_id
+          WHERE r.sekolah_id = ? AND r.academic_year_id = ?
+             AND r.person_type = 'employee' AND r.is_active = TRUE
+          ORDER BY e.name`,
+        [req.schoolUser.sekolah_id, rosterState.academicYearId],
+      );
+      res.json({ employees: rows });
+      return;
+    }
     const [rows] = await pool.execute(
       `SELECT id, name AS full_name, qr_code, is_active, position
          FROM employees
@@ -1567,27 +1797,30 @@ router.get('/academic-years', requireSchoolUser,
   requireAnyPermission('participants.view', 'participants.read', 'participants.edit'), asyncRoute(async (req, res) => {
     const timeZone = req.schoolUser.timezone || 'Asia/Jakarta';
     const defaultLabel = currentAcademicYearLabel(timeZone);
+    const defaultRange = academicYearDefaultRange(defaultLabel);
     const years = await inTransaction(async (connection) => {
       await connection.execute('SELECT id FROM schools WHERE id = ? FOR UPDATE', [req.schoolUser.sekolah_id]);
       let [rows] = await connection.execute(
-        `SELECT id, year_label, is_active, created_at
+        `SELECT id, year_label, is_active, created_at, start_date, end_date
            FROM school_academic_years
           WHERE sekolah_id = ? ORDER BY year_label DESC`,
         [req.schoolUser.sekolah_id],
       );
       if (!rows.length) {
         await connection.execute(
-          'INSERT INTO school_academic_years (sekolah_id, year_label, is_active) VALUES (?, ?, 1)',
-          [req.schoolUser.sekolah_id, defaultLabel],
+          `INSERT INTO school_academic_years
+             (sekolah_id, year_label, is_active, start_date, end_date)
+           VALUES (?, ?, 1, ?, ?)`,
+          [req.schoolUser.sekolah_id, defaultLabel, defaultRange.startDate, defaultRange.endDate],
         );
         [rows] = await connection.execute(
-          `SELECT id, year_label, is_active, created_at
+          `SELECT id, year_label, is_active, created_at, start_date, end_date
              FROM school_academic_years
             WHERE sekolah_id = ? ORDER BY year_label DESC`,
           [req.schoolUser.sekolah_id],
         );
       }
-      const activeRows = rows.filter((row) => Boolean(row.is_active));
+      const activeRows = rows.filter((row) => Boolean(Number(row.is_active)));
       if (activeRows.length !== 1) {
         const selected = activeRows[0] ?? rows[0];
         await connection.execute(
@@ -1599,7 +1832,7 @@ router.get('/academic-years', requireSchoolUser,
           [req.schoolUser.sekolah_id, selected.id],
         );
         [rows] = await connection.execute(
-          `SELECT id, year_label, is_active, created_at
+          `SELECT id, year_label, is_active, created_at, start_date, end_date
              FROM school_academic_years
             WHERE sekolah_id = ? ORDER BY year_label DESC`,
           [req.schoolUser.sekolah_id],
@@ -1615,6 +1848,27 @@ router.post('/academic-years', requireSchoolUser, requirePermission('participant
   if (!validAcademicYearLabel(yearLabel)) {
     throw fail(400, 'Tahun ajaran harus berformat berurutan YYYY/YYYY, tanpa semester.', 'VALIDATION_ERROR');
   }
+  const { startDate, endDate } = academicYearDateRange(
+    req.body?.start_date,
+    req.body?.end_date,
+    yearLabel,
+  );
+  const copyOptions = req.body?.copy_options;
+  if (copyOptions !== undefined &&
+      (!copyOptions || typeof copyOptions !== 'object' ||
+       ['participants', 'employees', 'extracurriculars', 'attendanceSettings']
+         .some((key) => typeof copyOptions[key] !== 'boolean'))) {
+    throw fail(400, 'Pilihan salin data tahun pelajaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  const settingsSnapshot = req.body?.settings_snapshot === undefined
+    ? null
+    : validateAcademicYearSettingsSnapshot(req.body.settings_snapshot);
+  if (copyOptions && !settingsSnapshot) {
+    throw fail(400, 'Pengaturan awal tahun pelajaran wajib dikirim.', 'VALIDATION_ERROR');
+  }
+  const activeSettingsSnapshot = copyOptions
+    ? validateAcademicYearSettingsSnapshot(await loadAttendanceSettings(req.schoolUser.sekolah_id))
+    : null;
   const result = await inTransaction(async (connection) => {
     await connection.execute('SELECT id FROM schools WHERE id = ? FOR UPDATE', [req.schoolUser.sekolah_id]);
     const [existing] = await connection.execute(
@@ -1625,17 +1879,37 @@ router.post('/academic-years', requireSchoolUser, requirePermission('participant
       return {
         id: String(existing[0].id),
         year_label: yearLabel,
-        is_active: Boolean(existing[0].is_active),
+        is_active: Boolean(Number(existing[0].is_active)),
+        start_date: existing[0].start_date ?? startDate,
+        end_date: existing[0].end_date ?? endDate,
       };
     }
     const [active] = await connection.execute(
       'SELECT id FROM school_academic_years WHERE sekolah_id = ? AND is_active = 1 LIMIT 1',
       [req.schoolUser.sekolah_id],
     );
+    const sourceYearId = active[0]?.id ?? null;
+    if (sourceYearId && activeSettingsSnapshot) {
+      const [[sourceSettings]] = await connection.execute(
+        `SELECT academic_year_id FROM school_academic_year_settings
+          WHERE sekolah_id = ? AND academic_year_id = ?`,
+        [req.schoolUser.sekolah_id, sourceYearId],
+      );
+      if (!sourceSettings) {
+        await connection.execute(
+          `INSERT INTO school_academic_year_settings
+            (sekolah_id, academic_year_id, settings_json)
+           VALUES (?, ?, ?)`,
+          [req.schoolUser.sekolah_id, sourceYearId, JSON.stringify(activeSettingsSnapshot)],
+        );
+      }
+    }
     const activate = req.body?.activate === true || !active.length;
     const [inserted] = await connection.execute(
-      'INSERT INTO school_academic_years (sekolah_id, year_label, is_active) VALUES (?, ?, 0)',
-      [req.schoolUser.sekolah_id, yearLabel],
+      `INSERT INTO school_academic_years
+         (sekolah_id, year_label, start_date, end_date, is_active)
+       VALUES (?, ?, ?, ?, 0)`,
+      [req.schoolUser.sekolah_id, yearLabel, startDate, endDate],
     );
     if (activate) {
       await connection.execute(
@@ -1647,7 +1921,75 @@ router.post('/academic-years', requireSchoolUser, requirePermission('participant
         [req.schoolUser.sekolah_id, inserted.insertId],
       );
     }
-    return { id: String(inserted.insertId), year_label: yearLabel, is_active: activate };
+    if (copyOptions) {
+      for (const [personType, category, shouldCopy] of [
+        ['participant', 'participants', copyOptions.participants],
+        ['employee', 'employees', copyOptions.employees],
+      ]) {
+        await connection.execute(
+          `INSERT INTO school_academic_year_data_state
+            (sekolah_id, academic_year_id, category, is_initialized)
+           VALUES (?, ?, ?, 1)`,
+          [req.schoolUser.sekolah_id, inserted.insertId, category],
+        );
+        if (!shouldCopy || !sourceYearId) continue;
+        const [[sourceState]] = await connection.execute(
+          `SELECT is_initialized FROM school_academic_year_data_state
+            WHERE sekolah_id = ? AND academic_year_id = ? AND category = ?`,
+          [req.schoolUser.sekolah_id, sourceYearId, category],
+        );
+        if (sourceState?.is_initialized) {
+          await connection.execute(
+            `INSERT INTO school_academic_year_roster
+              (sekolah_id, academic_year_id, person_type, person_id, classroom_id, is_active)
+             SELECT sekolah_id, ?, person_type, person_id, classroom_id, is_active
+               FROM school_academic_year_roster
+              WHERE sekolah_id = ? AND academic_year_id = ? AND person_type = ?`,
+            [inserted.insertId, req.schoolUser.sekolah_id, sourceYearId, personType],
+          );
+        } else if (personType === 'participant') {
+          await connection.execute(
+            `INSERT INTO school_academic_year_roster
+              (sekolah_id, academic_year_id, person_type, person_id, classroom_id, is_active)
+             SELECT sekolah_id, ?, 'participant', CAST(id AS CHAR), classroom_id, is_active
+               FROM participants WHERE sekolah_id = ?`,
+            [inserted.insertId, req.schoolUser.sekolah_id],
+          );
+        } else {
+          await connection.execute(
+            `INSERT INTO school_academic_year_roster
+              (sekolah_id, academic_year_id, person_type, person_id, classroom_id, is_active)
+             SELECT sekolah_id, ?, 'employee', CAST(id AS CHAR), NULL, is_active
+               FROM employees WHERE sekolah_id = ?`,
+            [inserted.insertId, req.schoolUser.sekolah_id],
+          );
+        }
+      }
+      if (settingsSnapshot) {
+        const snapshotToStore = copyOptions.attendanceSettings
+          ? activeSettingsSnapshot ?? settingsSnapshot
+          : {
+            ...settingsSnapshot,
+            weekly_schedules: [],
+            holidays: [],
+            participant_overrides: [],
+            staff_overrides: [],
+          };
+        await connection.execute(
+          `INSERT INTO school_academic_year_settings
+            (sekolah_id, academic_year_id, settings_json)
+           VALUES (?, ?, ?)`,
+          [req.schoolUser.sekolah_id, inserted.insertId, JSON.stringify(snapshotToStore)],
+        );
+      }
+    }
+    return {
+      id: String(inserted.insertId),
+      year_label: yearLabel,
+      is_active: activate,
+      start_date: startDate,
+      end_date: endDate,
+    };
   });
   res.status(201).json({ academic_year: result });
 }));
@@ -1675,6 +2017,66 @@ router.put('/academic-years/active', requireSchoolUser, requirePermission('parti
     return { id: String(rows[0].id), year_label: yearLabel, is_active: true };
   });
   res.json({ academic_year: active });
+}));
+
+router.put('/academic-years/:id', requireSchoolUser, requirePermission('participants.edit'), asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    throw fail(400, 'ID tahun pelajaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  const [startDate, endDate] = [req.body?.start_date, req.body?.end_date];
+  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) {
+    throw fail(400, 'Rentang tanggal tahun pelajaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  const updated = await inTransaction(async (connection) => {
+    const [rows] = await connection.execute(
+      `SELECT id, year_label, is_active
+         FROM school_academic_years
+        WHERE sekolah_id = ? AND id = ?`,
+      [req.schoolUser.sekolah_id, id],
+    );
+    if (!rows.length) throw fail(404, 'Tahun pelajaran tidak ditemukan.', 'NOT_FOUND');
+    await connection.execute(
+      `UPDATE school_academic_years
+          SET start_date = ?, end_date = ?
+        WHERE sekolah_id = ? AND id = ?`,
+      [startDate, endDate, req.schoolUser.sekolah_id, id],
+    );
+    return {
+      id: String(rows[0].id),
+      year_label: rows[0].year_label,
+      is_active: Boolean(Number(rows[0].is_active)),
+      start_date: startDate,
+      end_date: endDate,
+    };
+  });
+  res.json({ academic_year: updated });
+}));
+
+router.delete('/academic-years/:id', requireSchoolUser, requirePermission('participants.edit'), asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    throw fail(400, 'ID tahun pelajaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  const deleted = await inTransaction(async (connection) => {
+    await connection.execute('SELECT id FROM schools WHERE id = ? FOR UPDATE', [req.schoolUser.sekolah_id]);
+    const [rows] = await connection.execute(
+      `SELECT id, year_label, is_active
+         FROM school_academic_years
+        WHERE sekolah_id = ? AND id = ?`,
+      [req.schoolUser.sekolah_id, id],
+    );
+    if (!rows.length) throw fail(404, 'Tahun pelajaran tidak ditemukan.', 'NOT_FOUND');
+    if (Boolean(Number(rows[0].is_active))) {
+      throw fail(409, 'Tahun pelajaran aktif tidak dapat dihapus.', 'ACTIVE_ACADEMIC_YEAR');
+    }
+    await connection.execute(
+      'DELETE FROM school_academic_years WHERE sekolah_id = ? AND id = ? AND is_active = 0',
+      [req.schoolUser.sekolah_id, id],
+    );
+    return { id: String(rows[0].id), year_label: rows[0].year_label };
+  });
+  res.json({ academic_year: deleted });
 }));
 
 router.get('/classrooms', requireSchoolUser,
@@ -1783,6 +2185,30 @@ router.delete('/classrooms/:id', requireSchoolUser, requirePermission('participa
 
 router.get('/participants', requireSchoolUser,
   requireAnyPermission('participants.view', 'participants.read', 'scanner.use'), asyncRoute(async (req, res) => {
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
+  if (rosterState?.initialized) {
+    const classScope = req.schoolUser.classroom_id === null ? '' : ' AND r.classroom_id = ?';
+    const [rows] = await pool.execute(
+      `SELECT p.id, r.classroom_id, p.participant_code, p.full_name, p.qr_code,
+              p.participant_phone, r.is_active, c.name AS classroom_name
+         FROM school_academic_year_roster r
+         JOIN participants p
+           ON CAST(p.id AS CHAR) = r.person_id AND p.sekolah_id = r.sekolah_id
+         JOIN classrooms c ON c.id = r.classroom_id AND c.sekolah_id = r.sekolah_id
+        WHERE r.sekolah_id = ? AND r.academic_year_id = ?
+          AND r.person_type = 'participant'${classScope}
+        ORDER BY p.full_name`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId,
+        ...(req.schoolUser.classroom_id === null ? [] : [req.schoolUser.classroom_id])],
+    );
+    res.json({
+      participants: rows.map((row) => {
+        const participantCode = String(row.participant_code ?? '').trim();
+        return { ...row, nisn: /^\d+$/.test(participantCode) ? participantCode : '' };
+      }),
+    });
+    return;
+  }
   const scope = classroomScope(req.schoolUser);
   const [rows] = await pool.execute(
     `SELECT p.id, p.classroom_id, p.participant_code, p.full_name, p.qr_code,
@@ -1808,6 +2234,7 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
     throw fail(400, 'participants harus berisi 1–500 baris.', 'VALIDATION_ERROR');
   }
 
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
   const connection = await pool.getConnection();
   const results = [];
   const seenCodes = new Set();
@@ -1858,13 +2285,22 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
           results.push({ row, participant_code: participantCode, status: 'skipped', reason: 'Kode peserta atau QR sudah digunakan.' });
           continue;
         }
-        await connection.execute(
+        const [insertedParticipant] = await connection.execute(
           `INSERT INTO participants
             (sekolah_id, classroom_id, participant_code, full_name, qr_code, participant_phone)
            VALUES (?, ?, ?, ?, ?, ?)`,
           [req.schoolUser.sekolah_id, classroomId, participantCode, fullName, qrCode,
             participantPhone],
         );
+        if (rosterState?.initialized) {
+          await connection.execute(
+            `INSERT INTO school_academic_year_roster
+              (sekolah_id, academic_year_id, person_type, person_id, classroom_id, is_active)
+             VALUES (?, ?, 'participant', ?, ?, 1)`,
+            [req.schoolUser.sekolah_id, rosterState.academicYearId,
+              String(insertedParticipant.insertId), classroomId],
+          );
+        }
         seenCodes.add(participantCode);
         seenQrCodes.add(qrCode);
         results.push({ row, participant_code: participantCode, status: 'imported' });
@@ -1929,6 +2365,9 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
      VALUES (?, ?, ?, ?, ?, ?)`,
     [req.schoolUser.sekolah_id, req.body.classroom_id, participantCode, fullName, qrCode,
       participantPhone],
+  );
+  await addActiveYearRosterMember(
+    pool, req.schoolUser.sekolah_id, 'participant', result.insertId, req.body.classroom_id, true,
   );
   res.status(201).json({ participant: {
     id: String(result.insertId), classroom_id: String(req.body.classroom_id),
@@ -2006,11 +2445,23 @@ const updateParticipant = asyncRoute(async (req, res) => {
     throw fail(400, 'Field perubahan peserta tidak valid.', 'VALIDATION_ERROR');
   }
   const [found] = await pool.execute(
-    'SELECT id, classroom_id, participant_code FROM participants WHERE sekolah_id = ? AND id = ?',
+    'SELECT id, classroom_id, participant_code, is_active FROM participants WHERE sekolah_id = ? AND id = ?',
     [req.schoolUser.sekolah_id, participantId],
   );
   if (!found.length) throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
-  scopedClassroom(req.schoolUser, found[0].classroom_id);
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
+  let yearMember = null;
+  if (rosterState?.initialized) {
+    const [[member]] = await pool.execute(
+      `SELECT classroom_id, is_active FROM school_academic_year_roster
+        WHERE sekolah_id = ? AND academic_year_id = ?
+          AND person_type = 'participant' AND person_id = ?`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId, String(participantId)],
+    );
+    if (!member) throw fail(404, 'Siswa tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
+    yearMember = member;
+  }
+  scopedClassroom(req.schoolUser, yearMember?.classroom_id ?? found[0].classroom_id);
   const incomingParticipantCode = req.body.participant_code ?? req.body.nisn;
   if (incomingParticipantCode !== undefined) {
     const normalizedCode = String(incomingParticipantCode).replace(/\D/g, '');
@@ -2034,6 +2485,8 @@ const updateParticipant = asyncRoute(async (req, res) => {
   }
   const updates = [];
   const values = [];
+  let yearClassroomId = yearMember?.classroom_id ?? found[0].classroom_id;
+  let yearIsActive = Boolean(Number(yearMember?.is_active ?? found[0].is_active));
   for (const [key, value] of entries) {
     if (key === 'classroom_id') {
       scopedClassroom(req.schoolUser, value);
@@ -2042,12 +2495,18 @@ const updateParticipant = asyncRoute(async (req, res) => {
         [req.schoolUser.sekolah_id, value],
       );
       if (!classes.length) throw fail(400, 'Kelas tidak ditemukan di sekolah ini.', 'VALIDATION_ERROR');
-      values.push(value);
-      updates.push('`classroom_id` = ?');
+      yearClassroomId = value;
+      if (!rosterState?.initialized) {
+        values.push(value);
+        updates.push('`classroom_id` = ?');
+      }
     } else if (key === 'is_active') {
       if (typeof value !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
-      values.push(value);
-      updates.push('`is_active` = ?');
+      yearIsActive = value;
+      if (!rosterState?.initialized) {
+        values.push(value);
+        updates.push('`is_active` = ?');
+      }
     } else if (key === 'participant_phone') {
       values.push(optionalWhatsappPhone(value));
       updates.push('`participant_phone` = ?');
@@ -2062,10 +2521,28 @@ const updateParticipant = asyncRoute(async (req, res) => {
       updates.push(`\`${key}\` = ?`);
     }
   }
-  await pool.execute(
-    `UPDATE participants SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
-    [...values, req.schoolUser.sekolah_id, participantId],
-  );
+  if (updates.length) {
+    await pool.execute(
+      `UPDATE participants SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
+      [...values, req.schoolUser.sekolah_id, participantId],
+    );
+  }
+  if (rosterState?.initialized) {
+    await pool.execute(
+      `UPDATE school_academic_year_roster
+          SET classroom_id = ?, is_active = ?
+        WHERE sekolah_id = ? AND academic_year_id = ?
+          AND person_type = 'participant' AND person_id = ?`,
+      [yearClassroomId, Number(yearIsActive), req.schoolUser.sekolah_id,
+        rosterState.academicYearId, String(participantId)],
+    );
+    if (yearIsActive) {
+      await pool.execute(
+        'UPDATE participants SET is_active = TRUE WHERE sekolah_id = ? AND id = ?',
+        [req.schoolUser.sekolah_id, participantId],
+      );
+    }
+  }
   const [[participant]] = await pool.execute(
     `SELECT id, classroom_id, participant_code, full_name, qr_code,
             participant_phone, is_active
@@ -2073,6 +2550,10 @@ const updateParticipant = asyncRoute(async (req, res) => {
     [req.schoolUser.sekolah_id, participantId],
   );
   const participantCode = String(participant.participant_code ?? '').trim();
+  if (rosterState?.initialized) {
+    participant.classroom_id = yearClassroomId;
+    participant.is_active = yearIsActive;
+  }
   res.json({
     participant: {
       ...participant,
@@ -2093,6 +2574,25 @@ const deleteParticipant = asyncRoute(async (req, res) => {
     [req.schoolUser.sekolah_id, participantId],
   );
   if (!found.length) throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
+  if (rosterState?.initialized) {
+    const [[member]] = await pool.execute(
+      `SELECT classroom_id FROM school_academic_year_roster
+        WHERE sekolah_id = ? AND academic_year_id = ?
+          AND person_type = 'participant' AND person_id = ?`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId, String(participantId)],
+    );
+    if (!member) throw fail(404, 'Siswa tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
+    scopedClassroom(req.schoolUser, member.classroom_id);
+    await pool.execute(
+      `DELETE FROM school_academic_year_roster
+        WHERE sekolah_id = ? AND academic_year_id = ?
+          AND person_type = 'participant' AND person_id = ?`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId, String(participantId)],
+    );
+    res.status(204).end();
+    return;
+  }
   scopedClassroom(req.schoolUser, found[0].classroom_id);
   try {
     await inTransaction(async (connection) => {
@@ -2150,7 +2650,7 @@ router.put('/branding', requireSchoolUser, requirePermission('settings.operation
     [req.schoolUser.sekolah_id],
   );
   const theme = req.body?.theme ?? existingBranding?.theme ?? 'current';
-  if (!['current', 'orange', 'white', 'white_blue'].includes(theme)) {
+  if (!['current', 'orange', 'white', 'white_blue', 'white_orange'].includes(theme)) {
     throw fail(400, 'Tema aplikasi tidak valid.', 'VALIDATION_ERROR');
   }
   const logoDataUrl = req.body?.logo_data_url;
@@ -2203,6 +2703,26 @@ router.delete('/branding/logo', requireSchoolUser,
 
 router.get('/settings', requireSchoolUser,
   requireAnyPermission('settings.operational.view', 'participants.view', 'participants.read', 'participants.manage', 'scanner.use'), asyncRoute(async (req, res) => {
+  const [[yearSettings]] = await pool.execute(
+    `SELECT ys.settings_json
+       FROM school_academic_year_settings ys
+       JOIN school_academic_years ay
+         ON ay.id = ys.academic_year_id AND ay.sekolah_id = ys.sekolah_id
+      WHERE ys.sekolah_id = ? AND ay.is_active = 1
+      LIMIT 1`,
+    [req.schoolUser.sekolah_id],
+  );
+  if (yearSettings?.settings_json) {
+    const savedSettings = typeof yearSettings.settings_json === 'string'
+      ? JSON.parse(yearSettings.settings_json)
+      : yearSettings.settings_json;
+    const [[pinState]] = await pool.execute(
+      'SELECT scanner_pin_hash IS NOT NULL AS scanner_pin_configured FROM operational_settings WHERE sekolah_id = ?',
+      [req.schoolUser.sekolah_id],
+    );
+    res.json({ settings: { ...savedSettings, scanner_pin_configured: Boolean(Number(pinState?.scanner_pin_configured)) } });
+    return;
+  }
   const [[settings]] = await pool.execute(
     `SELECT timezone, check_in_deadline, lateness_tolerance_minutes, check_out_start,
             scan_cooldown_minutes, scan_welcome_message, scan_success_message, scan_failure_message,
@@ -2259,6 +2779,10 @@ router.get('/settings', requireSchoolUser,
 
 router.put('/settings', requireSchoolUser, requirePermission('settings.operational.edit'), asyncRoute(async (req, res) => {
   const body = req.body ?? {};
+  const requestedYearLabel = body.academic_year_label;
+  if (requestedYearLabel !== undefined && !validAcademicYearLabel(requestedYearLabel)) {
+    throw fail(400, 'Tahun pelajaran pengaturan tidak valid.', 'VALIDATION_ERROR');
+  }
   const timezone = body.timezone ?? req.schoolUser.timezone;
   try { new Intl.DateTimeFormat('en', { timeZone: timezone }); } catch { throw fail(400, 'Timezone tidak valid.'); }
   const tolerance = body.lateness_tolerance_minutes ?? 0;
@@ -2362,6 +2886,38 @@ router.put('/settings', requireSchoolUser, requirePermission('settings.operation
           [req.schoolUser.sekolah_id, holiday.date, holiday.name.trim(), req.schoolUser.id],
         );
       }
+    }
+    const [[activeYear]] = requestedYearLabel
+      ? await connection.execute(
+        'SELECT id FROM school_academic_years WHERE sekolah_id = ? AND year_label = ? LIMIT 1',
+        [req.schoolUser.sekolah_id, requestedYearLabel],
+      )
+      : await connection.execute(
+        'SELECT id FROM school_academic_years WHERE sekolah_id = ? AND is_active = 1 LIMIT 1',
+        [req.schoolUser.sekolah_id],
+      );
+    if (activeYear) {
+      const settingsSnapshot = validateAcademicYearSettingsSnapshot({
+        timezone,
+        check_in_deadline: checkIn,
+        lateness_tolerance_minutes: tolerance,
+        check_out_start: checkOut,
+        scan_cooldown_minutes: scanCooldownMinutes ?? 5,
+        scan_welcome_message: body.scan_welcome_message ?? '',
+        scan_success_message: body.scan_success_message ?? '',
+        scan_failure_message: body.scan_failure_message ?? '',
+        weekly_schedules: schedules,
+        holidays,
+        participant_overrides: body.participant_overrides ?? [],
+        staff_overrides: body.staff_overrides ?? [],
+      });
+      await connection.execute(
+        `INSERT INTO school_academic_year_settings
+          (sekolah_id, academic_year_id, settings_json)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE settings_json = VALUES(settings_json)`,
+        [req.schoolUser.sekolah_id, activeYear.id, JSON.stringify(settingsSnapshot)],
+      );
     }
     stage = 'commit settings transaction';
     await connection.commit();
@@ -3241,13 +3797,25 @@ const syncAttendanceBatch = asyncRoute(async (req, res) => {
             [schoolId, participantId],
           )
           : await pool.execute(
-            `SELECT id, name, qr_code
+            `SELECT id, name, qr_code, is_active
                FROM employees
-              WHERE sekolah_id = ? AND id = ? AND is_active = TRUE`,
+              WHERE sekolah_id = ? AND id = ?`,
             [schoolId, participantId],
           );
         if (!employeeRows.length) throw new Error('employee_not_found');
         const employee = employeeRows[0];
+        if (!isLegacyEmployee && !Boolean(Number(employee.is_active))) {
+          const rosterState = await activeAcademicYearRosterState(schoolId, 'employees');
+          const [[yearMember]] = rosterState?.initialized
+            ? await pool.execute(
+              `SELECT is_active FROM school_academic_year_roster
+                WHERE sekolah_id = ? AND academic_year_id = ?
+                  AND person_type = 'employee' AND person_id = ?`,
+              [schoolId, rosterState.academicYearId, String(employee.id)],
+            )
+            : [[]];
+          if (!Boolean(Number(yearMember?.is_active))) throw new Error('employee_not_found');
+        }
         if (isLegacyEmployee && req.schoolUser?.classroom_id != null &&
             String(employee.classroom_id) !== String(req.schoolUser.classroom_id)) {
           throw new Error('employee_not_found');
@@ -3703,7 +4271,7 @@ router.get('/attendance/recent', requireSchoolUser, requirePermission('attendanc
               'permission_out', 'permission_in')
        ) recent_scans
       ORDER BY client_timestamp_utc DESC, id_unik DESC
-      LIMIT 8`,
+      LIMIT 20`,
     [
       schoolId, attendanceDate, ...scope.params,
       schoolId, attendanceDate,
@@ -3750,6 +4318,13 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
       (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 > 366) {
     throw fail(400, 'Gunakan from/to YYYY-MM-DD dengan rentang maksimal 367 hari.', 'VALIDATION_ERROR');
   }
+  const academicRange = await activeAcademicYearRange(req.schoolUser.sekolah_id);
+  const reportFrom = academicRange ? (from < academicRange.start ? academicRange.start : from) : from;
+  const reportTo = academicRange ? (to > academicRange.end ? academicRange.end : to) : to;
+  if (reportFrom > reportTo) {
+    res.json({ from, to, attendance: [] });
+    return;
+  }
   const personType = req.query.person_type === 'employee' ? 'employee' : 'participant';
   const personId = req.query.participant_id == null ? null : String(req.query.participant_id);
   if (personId && (personType === 'employee'
@@ -3758,8 +4333,14 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
     throw fail(400, 'ID individu tidak valid.', 'VALIDATION_ERROR');
   }
   if (personType === 'employee') {
+    const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
     const employeeIdFilter = personId ? ' AND a.employee_id = ?' : '';
     const userIdFilter = personId ? ' AND a.user_id = ?' : '';
+    const employeeRosterFilter = rosterState?.initialized
+      ? ` AND EXISTS (SELECT 1 FROM school_academic_year_roster yr
+          WHERE yr.sekolah_id = a.sekolah_id AND yr.academic_year_id = ?
+            AND yr.person_type = 'employee' AND yr.person_id = a.employee_id)`
+      : '';
     const [employeeRows] = await pool.execute(
       `SELECT CAST(a.employee_id AS CHAR) AS participant_id,
               a.employee_code_snapshot AS participant_code,
@@ -3770,7 +4351,7 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
          FROM employee_attendance_records a
          LEFT JOIN employees e ON e.id = a.employee_id AND e.sekolah_id = a.sekolah_id
          JOIN operational_settings s ON s.sekolah_id = a.sekolah_id
-        WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?${employeeIdFilter}
+        WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?${employeeRosterFilter}${employeeIdFilter}
         UNION ALL
        SELECT CAST(a.user_id AS CHAR) AS participant_id,
               a.employee_code_snapshot AS participant_code,
@@ -3786,15 +4367,23 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
           AND r.role_key <> 'admin-sekolah'
         ORDER BY attendance_date, participant_id, client_timestamp_utc`,
       [
-        req.schoolUser.sekolah_id, from, to, ...(personId ? [personId] : []),
-        req.schoolUser.sekolah_id, from, to, ...(personId ? [personId] : []),
+        req.schoolUser.sekolah_id, reportFrom, reportTo,
+        ...(rosterState?.initialized ? [rosterState.academicYearId] : []),
+        ...(personId ? [personId] : []),
+        req.schoolUser.sekolah_id, reportFrom, reportTo, ...(personId ? [personId] : []),
       ],
     );
     res.json({ from, to, attendance: aggregateAttendanceReport(employeeRows) });
     return;
   }
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
   const scope = classroomScope(req.schoolUser, 'p');
   const participantFilter = personId ? ' AND a.participant_id = ?' : '';
+  const participantRosterFilter = rosterState?.initialized
+    ? ` AND EXISTS (SELECT 1 FROM school_academic_year_roster yr
+        WHERE yr.sekolah_id = a.sekolah_id AND yr.academic_year_id = ?
+          AND yr.person_type = 'participant' AND yr.person_id = CAST(a.participant_id AS CHAR))`
+    : '';
   const [rows] = await pool.execute(
     `SELECT a.id, a.id_unik, a.participant_id, a.participant_code_snapshot AS participant_code,
             a.participant_name_snapshot AS participant_name,
@@ -3812,9 +4401,11 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
        LEFT JOIN participant_operational_overrides o
          ON o.sekolah_id = a.sekolah_id AND o.participant_id = a.participant_id
         AND o.weekday = DAYOFWEEK(a.attendance_date) - 1
-      WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?${scope.sql}${participantFilter}
+      WHERE a.sekolah_id = ? AND a.attendance_date BETWEEN ? AND ?${scope.sql}${participantRosterFilter}${participantFilter}
       ORDER BY a.attendance_date, a.server_received_at, a.id`,
-    [req.schoolUser.sekolah_id, from, to, ...scope.params, ...(personId ? [personId] : [])],
+    [req.schoolUser.sekolah_id, reportFrom, reportTo, ...scope.params,
+      ...(rosterState?.initialized ? [rosterState.academicYearId] : []),
+      ...(personId ? [personId] : [])],
   );
   const attendance = aggregateAttendanceReport(rows);
   const exceptionParticipantFilter = personId ? ' AND e.participant_id = ?' : '';
@@ -3825,8 +4416,14 @@ router.get('/attendance/report', requireSchoolUser, requirePermission('attendanc
        FROM attendance_exceptions e JOIN participants p
          ON p.id = e.participant_id AND p.sekolah_id = e.sekolah_id
        JOIN classrooms c ON c.id = p.classroom_id AND c.sekolah_id = p.sekolah_id
-      WHERE e.sekolah_id = ? AND e.attendance_date BETWEEN ? AND ?${scope.sql}${exceptionParticipantFilter}`,
-    [req.schoolUser.sekolah_id, from, to, ...scope.params, ...(personId ? [personId] : [])],
+      WHERE e.sekolah_id = ? AND e.attendance_date BETWEEN ? AND ?${scope.sql}
+        ${rosterState?.initialized ? `AND EXISTS (SELECT 1 FROM school_academic_year_roster yr
+          WHERE yr.sekolah_id = e.sekolah_id AND yr.academic_year_id = ?
+            AND yr.person_type = 'participant' AND yr.person_id = CAST(e.participant_id AS CHAR))` : ''}
+        ${exceptionParticipantFilter}`,
+    [req.schoolUser.sekolah_id, reportFrom, reportTo, ...scope.params,
+      ...(rosterState?.initialized ? [rosterState.academicYearId] : []),
+      ...(personId ? [personId] : [])],
   );
   for (const exception of exceptions) {
     const participantId = String(exception.participant_id);
@@ -3975,11 +4572,21 @@ router.put('/attendance/report', requireSchoolUser, requirePermission('attendanc
     throw fail(400, 'Jam Clock-out tidak boleh lebih awal dari Clock-in.', 'VALIDATION_ERROR');
   }
   if (personType === 'employee' && UUID.test(participantId)) {
-    const [[employee]] = await pool.execute(
-      `SELECT id, name, qr_code FROM employees
-        WHERE sekolah_id = ? AND id = ? AND is_active = TRUE`,
-      [req.schoolUser.sekolah_id, participantId],
-    );
+    const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
+    const [[employee]] = rosterState?.initialized
+      ? await pool.execute(
+        `SELECT e.id, e.name, e.qr_code
+           FROM school_academic_year_roster r
+           JOIN employees e ON e.id = r.person_id AND e.sekolah_id = r.sekolah_id
+          WHERE r.sekolah_id = ? AND r.academic_year_id = ?
+            AND r.person_type = 'employee' AND r.person_id = ? AND r.is_active = TRUE`,
+        [req.schoolUser.sekolah_id, rosterState.academicYearId, participantId],
+      )
+      : await pool.execute(
+        `SELECT id, name, qr_code FROM employees
+          WHERE sekolah_id = ? AND id = ? AND is_active = TRUE`,
+        [req.schoolUser.sekolah_id, participantId],
+      );
     if (!employee) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
     const skipped = await inTransaction(async (connection) => {
       if (skipIfExists) {
@@ -4136,15 +4743,31 @@ router.put('/attendance/report', requireSchoolUser, requirePermission('attendanc
       : 'Status kehadiran pegawai berhasil diperbarui.' });
     return;
   }
-  const scope = classroomScope(req.schoolUser, 'p');
-  const [participants] = await pool.execute(
-    `SELECT p.id, p.participant_code, p.full_name, p.participant_phone,
-            c.name AS classroom_name
-       FROM participants p JOIN classrooms c
-         ON c.id = p.classroom_id AND c.sekolah_id = p.sekolah_id
-      WHERE p.sekolah_id = ? AND p.id = ? AND p.is_active = TRUE${scope.sql}`,
-    [req.schoolUser.sekolah_id, participantId, ...scope.params],
-  );
+  const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
+  const [participants] = rosterState?.initialized
+    ? await pool.execute(
+      `SELECT p.id, p.participant_code, p.full_name, p.participant_phone,
+              c.name AS classroom_name
+         FROM school_academic_year_roster r
+         JOIN participants p
+           ON CAST(p.id AS CHAR) = r.person_id AND p.sekolah_id = r.sekolah_id
+         JOIN classrooms c ON c.id = r.classroom_id AND c.sekolah_id = r.sekolah_id
+        WHERE r.sekolah_id = ? AND r.academic_year_id = ?
+          AND r.person_type = 'participant' AND r.person_id = ?
+          AND r.is_active = TRUE
+          ${req.schoolUser.classroom_id === null ? '' : 'AND r.classroom_id = ?'}`,
+      [req.schoolUser.sekolah_id, rosterState.academicYearId, String(participantId),
+        ...(req.schoolUser.classroom_id === null ? [] : [req.schoolUser.classroom_id])],
+    )
+    : await pool.execute(
+      `SELECT p.id, p.participant_code, p.full_name, p.participant_phone,
+              c.name AS classroom_name
+         FROM participants p JOIN classrooms c
+           ON c.id = p.classroom_id AND c.sekolah_id = p.sekolah_id
+        WHERE p.sekolah_id = ? AND p.id = ? AND p.is_active = TRUE${classroomScope(req.schoolUser, 'p').sql}`,
+      [req.schoolUser.sekolah_id, participantId,
+        ...classroomScope(req.schoolUser, 'p').params],
+    );
   if (!participants.length) {
     throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
   }

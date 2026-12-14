@@ -1,24 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import SearchableDropdown from './SearchableDropdown';
+import DatePicker from './DatePicker';
 import './AcademicYearManager.css';
 
 export interface AcademicYearOption {
   id: string;
   year_label: string;
   is_active: boolean | number;
+  start_date?: string | null;
+  end_date?: string | null;
+}
+
+export interface AcademicYearCopyOptions {
+  participants: boolean;
+  employees: boolean;
+  extracurriculars: boolean;
+  attendanceSettings: boolean;
 }
 
 interface AcademicYearManagerProps {
-  open: boolean;
   years: AcademicYearOption[];
   activeYear: string;
   canEdit: boolean;
   busy: boolean;
   error: string;
-  onClose: () => void;
-  onCreate: (yearLabel: string) => Promise<void>;
-  onActivate: (yearLabel: string) => Promise<void>;
+  onCreate: (yearLabel: string, startDate: string, endDate: string, copyOptions: AcademicYearCopyOptions) => Promise<boolean>;
+  onEdit: (id: string, startDate: string, endDate: string) => Promise<boolean>;
+  onDelete: (year: AcademicYearOption) => Promise<void>;
 }
 
 function isValidAcademicYear(value: string) {
@@ -26,22 +34,48 @@ function isValidAcademicYear(value: string) {
   return Boolean(match && Number(match[2]) === Number(match[1]) + 1);
 }
 
+function defaultRange(yearLabel: string) {
+  const [startYear, endYear] = yearLabel.split('/');
+  return {
+    start: /^\d{4}$/.test(startYear) ? `${startYear}-07-01` : '',
+    end: /^\d{4}$/.test(endYear) ? `${endYear}-06-30` : '',
+  };
+}
+
+function getYearRange(year: AcademicYearOption) {
+  const fallback = defaultRange(year.year_label);
+  return {
+    start: year.start_date?.slice(0, 10) || fallback.start,
+    end: year.end_date?.slice(0, 10) || fallback.end,
+  };
+}
+
 export default function AcademicYearManager({
-  open,
   years,
   activeYear,
   canEdit,
   busy,
   error,
-  onClose,
   onCreate,
-  onActivate,
+  onEdit,
+  onDelete,
 }: AcademicYearManagerProps) {
+  const [formMode, setFormMode] = useState<'create' | 'edit' | null>(null);
+  const [editingYear, setEditingYear] = useState<AcademicYearOption | null>(null);
   const [yearLabel, setYearLabel] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [formError, setFormError] = useState('');
+  const [copyOptions, setCopyOptions] = useState<AcademicYearCopyOptions>({
+    participants: true,
+    employees: true,
+    extracurriculars: true,
+    attendanceSettings: true,
+  });
+  const sortedYears = [...years].sort((left, right) => right.year_label.localeCompare(left.year_label));
 
   useEffect(() => {
-    if (!open) return;
+    if (!formMode) return;
     const bodyOverflow = document.body.style.overflow;
     const htmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -50,88 +84,148 @@ export default function AcademicYearManager({
       document.body.style.overflow = bodyOverflow;
       document.documentElement.style.overflow = htmlOverflow;
     };
-  }, [open]);
+  }, [formMode]);
 
-  if (!open) return null;
-
-  async function submitYear() {
-    const normalized = yearLabel.trim();
-    if (!isValidAcademicYear(normalized)) {
-      setFormError('Gunakan format tahun berurutan seperti 2026/2027.');
-      return;
-    }
-    if (years.some((year) => year.year_label === normalized)) {
-      setFormError('Tahun ajaran tersebut sudah tersedia.');
-      return;
-    }
-    setFormError('');
-    await onCreate(normalized);
+  function openCreateForm() {
+    setEditingYear(null);
     setYearLabel('');
+    setStartDate('');
+    setEndDate('');
+    setFormError('');
+    setCopyOptions({
+      participants: true,
+      employees: true,
+      extracurriculars: true,
+      attendanceSettings: true,
+    });
+    setFormMode('create');
   }
 
-  return createPortal(
-    <div className="academic-year-modal-backdrop" role="presentation">
-      <section className="academic-year-modal" role="dialog" aria-modal="true" aria-labelledby="academic-year-title">
-        <header>
-          <div>
-            <h2 id="academic-year-title">Pengaturan Tahun Ajaran</h2>
-            <p>Data kelas dan ekstrakurikuler dikelola terpisah per tahun ajaran. Riwayat absensi tetap tersimpan.</p>
-          </div>
-          <button type="button" className="button secondary small" aria-label="Tutup pengaturan tahun ajaran" onClick={onClose}>×</button>
-        </header>
-        <div className="academic-year-modal-content">
-          <label>Tahun ajaran aktif
-            <SearchableDropdown
-              value={activeYear}
-              options={years.map((year) => ({
-                value: year.year_label,
-                label: `${year.year_label}${year.year_label === activeYear ? ' · Aktif' : ''}`,
-              }))}
-              placeholder={activeYear}
-              searchPlaceholder="Cari tahun ajaran"
-              ariaLabel="Pilih tahun ajaran aktif"
-              disabled={!canEdit || busy || !years.length}
-              onChange={(value) => void onActivate(value)}
-            />
-          </label>
-          <div className="academic-year-create">
-            <label htmlFor="academic-year-new-label">Tambah tahun ajaran</label>
+  function openEditForm(year: AcademicYearOption) {
+    const range = getYearRange(year);
+    setEditingYear(year);
+    setYearLabel(year.year_label);
+    setStartDate(range.start);
+    setEndDate(range.end);
+    setFormError('');
+    setFormMode('edit');
+  }
+
+  async function submitForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!startDate || !endDate || endDate < startDate) {
+      setFormError('Tanggal selesai wajib sama atau setelah tanggal mulai.');
+      return;
+    }
+    if (formMode === 'create') {
+      if (!isValidAcademicYear(yearLabel.trim())) {
+        setFormError('Gunakan format tahun berurutan seperti 2026/2027.');
+        return;
+      }
+      if (years.some((year) => year.year_label === yearLabel.trim())) {
+        setFormError('Tahun pelajaran tersebut sudah tersedia.');
+        return;
+      }
+      if (await onCreate(yearLabel.trim(), startDate, endDate, copyOptions)) setFormMode(null);
+      return;
+    }
+    if (editingYear && await onEdit(editingYear.id, startDate, endDate)) setFormMode(null);
+  }
+
+  return <>
+    <section className="panel academic-year-page">
+      <div className="academic-year-page-heading">
+        <div>
+          <h2>Daftar Tahun Pelajaran</h2>
+          <p>Rentang tanggal lama yang belum tersimpan mengikuti periode Juli sampai Juni sesuai label tahun pelajaran.</p>
+        </div>
+        {canEdit && <button type="button" className="button primary" disabled={busy} onClick={openCreateForm}>+ Tambah Tahun Pelajaran</button>}
+      </div>
+      {error && <p className="academic-year-error" role="alert">{error}</p>}
+      <div className="table-scroll academic-year-table-scroll">
+        <table className="academic-year-table">
+          <thead><tr><th>No</th><th>Tahun Pelajaran</th><th>Rentang Tanggal</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody>
+            {sortedYears.map((year, index) => {
+              const isActive = year.year_label === activeYear || Boolean(Number(year.is_active));
+              const range = getYearRange(year);
+              return <tr key={year.id}>
+                <td>{index + 1}</td>
+                <td>{year.year_label}</td>
+                <td>{range.start} – {range.end}</td>
+                <td><span className={`academic-year-status${isActive ? ' is-active' : ''}`}>{isActive ? 'Aktif' : 'Arsip'}</span></td>
+                <td><div className="academic-year-actions">
+                  {canEdit && <button type="button" className="button secondary small" disabled={busy} onClick={() => openEditForm(year)}>Edit</button>}
+                  {canEdit && <button type="button" className="button danger small" disabled={busy || isActive} onClick={() => void onDelete(year)}>Hapus</button>}
+                </div></td>
+              </tr>;
+            })}
+            {!sortedYears.length && <tr><td colSpan={5} className="empty">Daftar tahun pelajaran belum tersedia. Hubungkan internet untuk memuat master.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {canEdit && <p className="academic-year-active-hint">Gunakan pemilih Tahun Pelajaran di header untuk mengganti tahun aktif.</p>}
+    </section>
+
+    {formMode && createPortal(
+      <div className="academic-year-modal-backdrop" role="presentation">
+        <form className="academic-year-modal" onSubmit={(event) => void submitForm(event)} role="dialog" aria-modal="true" aria-labelledby="academic-year-title">
+          <header>
             <div>
+              <h2 id="academic-year-title">{formMode === 'create' ? 'Tambah Tahun Pelajaran' : `Edit rentang tanggal · ${yearLabel}`}</h2>
+              <p>{formMode === 'create' ? 'Pilih data tahun sebelumnya yang ingin disalin. Riwayat absensi tidak disalin.' : 'Nama tahun pelajaran dipertahankan agar data historis tetap tertaut.'}</p>
+            </div>
+            <button type="button" className="button secondary small" aria-label="Tutup form tahun pelajaran" onClick={() => setFormMode(null)}>×</button>
+          </header>
+          <div className="academic-year-modal-content">
+            {formMode === 'create' && <label>Tahun Pelajaran
               <input
-                id="academic-year-new-label"
                 type="text"
                 inputMode="numeric"
                 maxLength={9}
-                disabled={!canEdit || busy}
+                required
+                disabled={busy}
                 value={yearLabel}
                 onChange={(event) => {
-                  setYearLabel(event.target.value);
+                  const nextLabel = event.target.value;
+                  setYearLabel(nextLabel);
                   setFormError('');
+                  if (isValidAcademicYear(nextLabel.trim())) {
+                    const range = defaultRange(nextLabel.trim());
+                    setStartDate(range.start);
+                    setEndDate(range.end);
+                  }
                 }}
-                placeholder="2027/2028"
+                placeholder="2026/2027"
               />
-              <button type="button" className="button primary" disabled={!canEdit || busy || !yearLabel.trim()} onClick={() => void submitYear()}>
-                {busy ? 'Menyimpan…' : 'Tambah'}
-              </button>
+            </label>}
+            <div className="academic-year-date-fields">
+              <label>Tanggal Mulai<DatePicker ariaLabel="Tanggal mulai tahun pelajaran" required value={startDate} onChange={setStartDate} /></label>
+              <label>Tanggal Selesai<DatePicker ariaLabel="Tanggal selesai tahun pelajaran" required value={endDate} onChange={setEndDate} /></label>
             </div>
-            {formError && <span className="academic-year-error" role="alert">{formError}</span>}
+            {formMode === 'create' && <fieldset className="academic-year-copy-options">
+              <legend>Data awal tahun pelajaran</legend>
+              {([
+                ['participants', 'Salin data siswa dan kelas'],
+                ['employees', 'Salin data pegawai'],
+                ['extracurriculars', 'Salin data ekstrakurikuler'],
+                ['attendanceSettings', 'Salin pengaturan absensi'],
+              ] as const).map(([key, label]) => <label key={key}>
+                <input type="checkbox" checked={copyOptions[key]} disabled={busy}
+                  onChange={(event) => setCopyOptions((current) => ({ ...current, [key]: event.target.checked }))} />
+                <span>{label}</span>
+              </label>)}
+            </fieldset>}
+            {formError && <p className="academic-year-error" role="alert">{formError}</p>}
+            {error && <p className="academic-year-error" role="alert">{error}</p>}
           </div>
-          {error && <p className="academic-year-error" role="alert">{error}</p>}
-          <div className="academic-year-list" aria-label="Daftar tahun ajaran">
-            {[...years].sort((left, right) => right.year_label.localeCompare(left.year_label)).map((year) => (
-              <article key={year.id}>
-                <span>{year.year_label}</span>
-                <strong className={year.year_label === activeYear ? 'is-active' : ''}>
-                  {year.year_label === activeYear ? 'Aktif' : 'Tersimpan'}
-                </strong>
-              </article>
-            ))}
-            {!years.length && <p>Daftar tahun ajaran belum tersinkron. Hubungkan internet untuk memuat master.</p>}
-          </div>
-        </div>
-        <footer><span>Perubahan tahun ajaran disinkronkan ke server dan tidak menghapus data lama.</span><button type="button" className="button secondary" onClick={onClose}>Tutup</button></footer>
-      </section>
-    </div>,
-    document.body,
-  );
+          <footer>
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setFormMode(null)}>Batal</button>
+            <button type="submit" className="button primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan'}</button>
+          </footer>
+        </form>
+      </div>,
+      document.body,
+    )}
+  </>;
 }

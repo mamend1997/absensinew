@@ -81,7 +81,7 @@ test('recent attendance returns tenant scans and requires attendance-view permis
     assert.ok(query);
     assert.match(query.sql, /employee_attendance_records/);
     assert.match(query.sql, /employee_attendance_logs/);
-    assert.match(query.sql, /LIMIT 8/);
+    assert.match(query.sql, /LIMIT 20/);
     assert.equal(String(query.parameters[0]), '1');
     assert.match(query.parameters[1], /^\d{4}-\d{2}-\d{2}$/);
 

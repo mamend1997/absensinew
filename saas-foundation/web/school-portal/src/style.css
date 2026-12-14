@@ -1042,6 +1042,11 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .scanner-active[data-school-theme="white_blue"] .scanner-page {
   background: linear-gradient(145deg, #f8fbff 0%, #edf5ff 48%, #dbeafe 100%);
 }
+.scanner-active[data-school-theme="white_orange"],
+.scanner-active[data-school-theme="white_orange"] .kiosk-layout,
+.scanner-active[data-school-theme="white_orange"] .scanner-page {
+  background: linear-gradient(145deg, #fffdfa 0%, #fff7ed 48%, #ffedd5 100%);
+}
 .scanner-active .topbar { display: none; }
 .scanner-active .kiosk-layout { max-width: none; height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr); padding: 22px 24px 34px; }
 .scanner-active .scanner-kiosk { display: flex; height: 100%; min-height: 0; flex-direction: column; padding: 0; }
@@ -1303,6 +1308,61 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 }
 .scanner-page[data-school-theme="white_blue"] .scan-manual-button:hover:not(:disabled) {
   background: linear-gradient(135deg, #1d4ed8, #1e40af);
+}
+.scanner-page[data-school-theme="white_orange"] {
+  --scan-content: #4a2d18;
+  --scan-muted: #8a6a4e;
+  --scan-accent: #f97316;
+  --scan-line: rgba(234,88,12,.22);
+  --scan-line-soft: rgba(234,88,12,.14);
+  background: linear-gradient(145deg, #fffdfa 0%, #fff7ed 48%, #ffedd5 100%);
+}
+.scanner-page[data-school-theme="white_orange"] .scan-screen-header,
+.scanner-page[data-school-theme="white_orange"] .scan-history-card {
+  border-color: rgba(234,88,12,.18);
+  background: rgba(255,255,255,.94);
+  box-shadow: 0 10px 28px rgba(194,65,12,.10);
+}
+.scanner-page[data-school-theme="white_orange"] .scan-welcome {
+  background: linear-gradient(100deg, #c2410c, #fb923c);
+  color: #fff;
+  box-shadow: 0 7px 18px rgba(234,88,12,.2);
+}
+.scanner-page[data-school-theme="white_orange"] .scan-camera-shell {
+  background: linear-gradient(135deg, #fed7aa 0%, #fb923c 55%, #c2410c 100%);
+  box-shadow: 0 16px 38px rgba(194,65,12,.18), 0 0 26px rgba(251,146,60,.16);
+}
+.scanner-page[data-school-theme="white_orange"] .connection-chip,
+.scanner-page[data-school-theme="white_orange"] .scan-camera-select,
+.scanner-page[data-school-theme="white_orange"] .scan-menu-trigger,
+.scanner-page[data-school-theme="white_orange"] .scanner-wedge-controls input,
+.scanner-page[data-school-theme="white_orange"] .scanner-wedge-controls .button,
+.scanner-page[data-school-theme="white_orange"] .history-reset-button,
+.scanner-page[data-school-theme="white_orange"] .history-export-button,
+.scanner-page[data-school-theme="white_orange"] .history-share-button {
+  border-color: rgba(234,88,12,.2);
+  background: rgba(255,255,255,.88);
+  color: #7c2d12;
+}
+.scanner-page[data-school-theme="white_orange"] .hamburger-icon i { background: #c2410c; }
+.scanner-page[data-school-theme="white_orange"] .scan-history-card .table-scroll {
+  background: rgba(255,247,237,.86);
+}
+.scanner-page[data-school-theme="white_orange"] .scan-history-card th { color: #fff; }
+.scanner-page[data-school-theme="white_orange"] .scan-history-card td {
+  border-bottom-color: rgba(251,146,60,.28);
+  color: #6b3b1e;
+}
+.scanner-page[data-school-theme="white_orange"] .queue-mini-count { background: #ea580c; color: #fff; }
+.scanner-page[data-school-theme="white_orange"] .scan-camera-paused { background: #fff1e2; color: #4a2d18; }
+.scanner-page[data-school-theme="white_orange"] .scan-manual-button {
+  border-color: #c2410c;
+  background: linear-gradient(135deg, #ea580c, #c2410c);
+  color: #fff;
+  box-shadow: 0 5px 14px rgba(234,88,12,.24);
+}
+.scanner-page[data-school-theme="white_orange"] .scan-manual-button:hover:not(:disabled) {
+  background: linear-gradient(135deg, #c2410c, #9a3412);
 }
 .participant-import { display: grid; gap: 12px; }
 .school-branding-panel, .school-branding-form { display: grid; gap: 12px; }
@@ -2150,9 +2210,10 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 }
 .home-hero-banner > div { min-width: 0; }
 .home-hero-banner span { font-size: 9px; font-weight: 600; letter-spacing: 1.3px; }
-.home-hero-banner h2 { margin: 5px 0 7px; color: #fff; font-size: 24px; }
+.home-hero-banner h2 { margin: 5px 0 7px; color: #fff; font-size: 34px; }
 .home-hero-banner p { margin: 0; color: rgba(255,255,255,.82); font-size: 12px; }
-.banner-button { min-height: 42px; flex: 0 0 auto; border: 0; background: #fff; color: #2563eb; }
+.banner-button { min-height: 52px; flex: 0 0 auto; gap: 10px; border: 0; background: #fff; color: #2563eb; padding: 0 22px; font-size: 15px; }
+.banner-button svg { width: 20px; height: 20px; }
 .modern-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; min-width: 0; }
 .modern-kpi-card { min-width: 0; min-height: 178px; border: 1px solid var(--modern-line); border-radius: 12px; background: #fff; padding: 18px; box-shadow: 0 8px 24px rgba(35,55,90,.055); }
 .kpi-head { display: flex; align-items: center; justify-content: space-between; }
@@ -2245,9 +2306,16 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   min-width: 0;
 }
 .dashboard-recent-card .table-scroll {
-  max-height: 290px;
+  max-height: 430px;
   margin-top: 12px;
-  overflow-y: auto;
+  overflow: auto;
+}
+.dashboard-recent-card .table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #e8efff;
+  box-shadow: 0 1px 0 #dce5f8;
 }
 
 @media (min-width: 901px) and (max-width: 1120px) {
@@ -2346,8 +2414,8 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .connection-pill { display: none; }
   .pending-pill { display: none; }
   .home-hero-banner { min-height: 150px; align-items: flex-start; flex-direction: column; padding: 22px; }
-  .home-hero-banner h2 { font-size: 19px; }
-  .banner-button { min-height: 38px; }
+  .home-hero-banner h2 { font-size: 27px; }
+  .banner-button { min-height: 48px; }
   .modern-kpi-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
   .modern-kpi-card { min-height: 156px; padding: 13px; }
   .modern-kpi-card > strong { font-size: 22px; }
@@ -2626,6 +2694,13 @@ code,
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+.portal-shell .home-hero-banner h2 { font-size: 34px; }
+.portal-shell .banner-button { min-height: 52px; padding: 0 22px; font-size: 15px; }
+@media (max-width: 900px) {
+  .portal-shell .home-hero-banner h2 { font-size: 27px; }
+  .portal-shell .banner-button { min-height: 48px; }
 }
 
 @keyframes page-enter {

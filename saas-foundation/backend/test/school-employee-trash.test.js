@@ -149,6 +149,7 @@ test('creating a staff record does not create a login account', async (t) => {
   t.mock.method(pool, 'execute', async (sql, parameters = []) => {
     statements.push({ sql, parameters });
     if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.includes('FROM school_academic_years ay') && sql.includes('school_academic_year_data_state')) return [[]];
     if (sql.startsWith('INSERT INTO employees')) return [{ affectedRows: 1 }];
     if (sql.includes('FROM employees WHERE sekolah_id = ? AND id = ?')) {
       return [[{
@@ -230,6 +231,8 @@ test('employee scans use the independent employee attendance table', async (t) =
   };
   t.mock.method(pool, 'execute', async (sql, parameters = []) => {
     if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.includes('FROM school_academic_year_settings')) return [[]];
+    if (sql.includes('FROM school_academic_years ay') && sql.includes('school_academic_year_data_state')) return [[]];
     if (sql.includes('FROM operational_settings WHERE')) {
       return [[{
         timezone: 'Asia/Jakarta',
@@ -247,8 +250,8 @@ test('employee scans use the independent employee attendance table', async (t) =
         sql.includes('FROM participant_operational_overrides') ||
         sql.includes('FROM staff_operational_overrides') ||
         sql.includes('FROM employee_operational_overrides')) return [[]];
-    if (sql.includes('FROM employees') && sql.includes('is_active = TRUE')) {
-      return [[{ id: employeeId, name: 'Pegawai Uji', qr_code: 'EMP-TEST' }]];
+    if (sql.includes('FROM employees') && sql.includes('AND id = ?')) {
+      return [[{ id: employeeId, name: 'Pegawai Uji', qr_code: 'EMP-TEST', is_active: 1 }]];
     }
     throw new Error(`Unexpected pool query: ${sql}`);
   });

@@ -29,7 +29,7 @@ import {
 } from './core/camera-orientation.js';
 import { getDefaultPage, getPageFromLocation, getPathForPage, isMobileEnvironment } from './core/navigation.js';
 import ActivityLogPanel from './components/ActivityLogPanel';
-import AcademicYearManager from './components/AcademicYearManager';
+import AcademicYearManager, { type AcademicYearCopyOptions } from './components/AcademicYearManager';
 import AttendanceSettingsPanel from './components/AttendanceSettingsPanel';
 import BulkStudentTransitionModal from './components/BulkStudentTransitionModal';
 import ClockTimePicker from './components/ClockTimePicker';
@@ -111,7 +111,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 type SettingsModule = 'identity' | 'scanner' | 'attendance' | 'schedule' | 'custom-schedule' | 'gateway' | 'backup' | 'trash' | 'activity-log';
-type Page = 'dashboard' | 'scanner' | 'reports' | 'participants' | 'classrooms' | 'extracurriculars' | `settings-${SettingsModule}` | 'roles' | 'accounts' | 'downloads' | 'billing';
+type Page = 'dashboard' | 'scanner' | 'reports' | 'participants' | 'classrooms' | 'extracurriculars' | 'academic-years' | `settings-${SettingsModule}` | 'roles' | 'accounts' | 'downloads' | 'billing';
 type ScannerMenuTarget = Page | 'manual-attendance' | 'reset-history' | 'attendance-mode';
 type ScannerAttendanceMode = 'regular' | 'event';
 interface CustomAttendanceEvent {
@@ -168,7 +168,7 @@ interface GoogleSheetsSettings {
   sync_error: string | null;
   permission_record_count?: number;
 }
-type SchoolTheme = 'current' | 'orange' | 'white' | 'white_blue';
+type SchoolTheme = 'current' | 'orange' | 'white' | 'white_blue' | 'white_orange';
 interface SchoolBranding {
   application_name: string;
   logo_data_url: string | null;
@@ -180,6 +180,7 @@ function schoolThemeFromValue(value: string): SchoolTheme | null {
     case 'orange':
     case 'white':
     case 'white_blue':
+    case 'white_orange':
       return value;
     default:
       return null;
@@ -414,12 +415,14 @@ type PendingSettingsOperation =
     id: 'operational';
     revision: string;
     kind: 'operational';
+    academic_year_label?: string;
     payload: OperationalSettings;
   }
   | {
     id: string;
     revision: string;
     kind: 'participant-schedule';
+    academic_year_label?: string;
     participant_id: string;
     overrides: ScheduleOverride[];
   }
@@ -427,6 +430,7 @@ type PendingSettingsOperation =
     id: string;
     revision: string;
     kind: 'staff-schedule';
+    academic_year_label?: string;
     user_id: string;
     overrides: ScheduleOverride[];
   };
@@ -549,12 +553,18 @@ interface AcademicYearRecord {
   id: string;
   year_label: string;
   is_active: boolean | number;
+  start_date?: string | null;
+  end_date?: string | null;
   created_at?: string;
 }
 interface PendingAcademicYearOperation {
   id: string;
   kind: 'create' | 'activate';
   year_label: string;
+  start_date?: string;
+  end_date?: string;
+  copy_options?: AcademicYearCopyOptions;
+  settings_snapshot?: OperationalSettings;
   created_at: string;
 }
 interface PendingParticipantChange {
@@ -686,6 +696,8 @@ const customEventsStorageKey = (schoolId: string | number) =>
   `ruang_hadir_custom_events_${schoolId}`;
 const academicYearsStorageKey = (schoolId: string) => `ruang_hadir_academic_years_${schoolId}`;
 const pendingAcademicYearsStorageKey = (schoolId: string) => `ruang_hadir_academic_years_pending_${schoolId}`;
+const academicYearDataStorageKey = (schoolId: string, yearLabel: string, category: string) =>
+  `ruang_hadir_year_data_${schoolId}_${yearLabel}_${category}`;
 const legacyAcademicYearMigrationKey = (schoolId: string) =>
   `ruang_hadir_academic_year_migrated_${schoolId}`;
 const legacyClassroomMetadataMigrationKey = (schoolId: string) =>
@@ -742,6 +754,19 @@ function readPendingAcademicYearOperations(schoolId: string): PendingAcademicYea
 
 function writeAcademicYearCache(schoolId: string, years: AcademicYearRecord[]) {
   localStorage.setItem(academicYearsStorageKey(schoolId), JSON.stringify(years));
+}
+
+function readAcademicYearDataCache<T>(schoolId: string, yearLabel: string, category: string): T | null {
+  try {
+    const raw = localStorage.getItem(academicYearDataStorageKey(schoolId, yearLabel, category));
+    return raw === null ? null : JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeAcademicYearDataCache(schoolId: string, yearLabel: string, category: string, value: unknown) {
+  localStorage.setItem(academicYearDataStorageKey(schoolId, yearLabel, category), JSON.stringify(value));
 }
 
 function writePendingAcademicYearOperations(schoolId: string, operations: PendingAcademicYearOperation[]) {
@@ -1554,7 +1579,6 @@ export default function App() {
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [academicYears, setAcademicYears] = useState<AcademicYearRecord[]>(() =>
     session ? readAcademicYearCache(String(session.school.id)) : []);
-  const [academicYearManagerOpen, setAcademicYearManagerOpen] = useState(false);
   const [academicYearError, setAcademicYearError] = useState('');
   const [academicYearBusy, setAcademicYearBusy] = useState(false);
   const [settings, setSettings] = useState<OperationalSettings>(initialSettings);
@@ -1562,6 +1586,10 @@ export default function App() {
     academicYears.find((item) => Boolean(Number(item.is_active)))?.year_label ||
       academicYearLabelForDate(new Date(), settings.timezone || 'Asia/Jakarta'),
   [academicYears, settings.timezone]);
+  const sortedAcademicYears = useMemo(
+    () => [...academicYears].sort((left, right) => right.year_label.localeCompare(left.year_label)),
+    [academicYears],
+  );
   useEffect(() => {
     setAcademicYears(session?.school.id ? readAcademicYearCache(String(session.school.id)) : []);
     setAcademicYearError('');
@@ -1834,10 +1862,12 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [academicYearSwitcherOpen, setAcademicYearSwitcherOpen] = useState(false);
   const [notificationEntries, setNotificationEntries] = useState<ActivityLogEntry[]>([]);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<string[]>([]);
   const notificationWrapRef = useRef<HTMLDivElement>(null);
+  const academicYearSwitcherRef = useRef<HTMLDivElement>(null);
   const profileWrapRef = useRef<HTMLDivElement>(null);
   const [profileDialog, setProfileDialog] = useState<'profile' | 'password' | null>(null);
   const [logoutConfirmationOpen, setLogoutConfirmationOpen] = useState(false);
@@ -1952,6 +1982,16 @@ export default function App() {
     document.addEventListener('mousedown', closeOnOutsideClick);
     return () => document.removeEventListener('mousedown', closeOnOutsideClick);
   }, [notificationOpen]);
+  useEffect(() => {
+    if (!academicYearSwitcherOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && !academicYearSwitcherRef.current?.contains(event.target)) {
+        setAcademicYearSwitcherOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
+  }, [academicYearSwitcherOpen]);
   useEffect(() => {
     if (!profileMenuOpen) return;
     const closeOnOutsideClick = (event: MouseEvent) => {
@@ -2700,12 +2740,20 @@ export default function App() {
     void syncPendingMutations();
   }, [connectivityVersion, online, offlineMode, session?.school.id, session?.token]);
 
-  async function loadSchoolData(currentSession: SchoolSession) {
+  async function loadSchoolData(
+    currentSession: SchoolSession,
+    skipCachedMasters = false,
+    yearLabel = activeAcademicYear,
+  ) {
     if (currentSession.school.subscription_expired) return;
     const db = await database(currentSession.school.id);
-    const cached = await db.getAll('participants');
-    const cachedEmployees = await db.getAll('employees');
-    const cachedStaffRoster = await db.getAll('staffRoster');
+    const schoolId = String(currentSession.school.id);
+    const cached = readAcademicYearDataCache<Participant[]>(schoolId, yearLabel, 'participants')
+      ?? await db.getAll('participants');
+    const cachedEmployees = readAcademicYearDataCache<ScannableEmployee[]>(schoolId, yearLabel, 'scanner-employees')
+      ?? await db.getAll('employees');
+    const cachedStaffRoster = readAcademicYearDataCache<EmployeeRecord[]>(schoolId, yearLabel, 'employees')
+      ?? await db.getAll('staffRoster');
     const canReadMaster = hasPermission(currentSession.user.permissions, 'participants.view') ||
       hasPermission(currentSession.user.permissions, 'scanner.use');
     const canReadEmployees = hasPermission(currentSession.user.permissions, 'scanner.use') ||
@@ -2714,12 +2762,15 @@ export default function App() {
       hasPermission(currentSession.user.permissions, 'school.users.edit');
     const canReadSettings = hasPermission(currentSession.user.permissions, 'settings.operational.view') ||
       canReadMaster;
-    setParticipants(canReadMaster ? cached : []);
-    setScannableEmployees(canReadEmployees ? cachedEmployees : []);
-    setStaffRecords(canReadStaffRoster ? cachedStaffRoster : []);
+    setParticipants(canReadMaster && !skipCachedMasters ? cached : []);
+    setScannableEmployees(canReadEmployees && !skipCachedMasters ? cachedEmployees : []);
+    setStaffRecords(canReadStaffRoster && !skipCachedMasters ? cachedStaffRoster : []);
     setClassrooms([]);
-    const cachedSettings = canReadSettings ? await db.get('settings', 'operational') : undefined;
-    if (cachedSettings && canReadSettings) {
+    const cachedSettings = canReadSettings
+      ? readAcademicYearDataCache<OperationalSettings>(schoolId, yearLabel, 'settings')
+        ?? await db.get('settings', 'operational')
+      : undefined;
+    if (cachedSettings && canReadSettings && !skipCachedMasters) {
       const normalizedCachedSettings = operationalSettingsFromResponse(cachedSettings);
       setSettings(normalizedCachedSettings);
       setOperationalForm(normalizedCachedSettings);
@@ -2768,6 +2819,7 @@ export default function App() {
                 : '',
           }));
         setParticipants(freshParticipants);
+        writeAcademicYearDataCache(schoolId, yearLabel, 'participants', freshParticipants);
         const write = db.transaction('participants', 'readwrite');
         await write.store.clear();
         for (const participant of freshParticipants) await write.store.put(participant);
@@ -2780,6 +2832,7 @@ export default function App() {
         const freshEmployees = unwrapArray<ScannableEmployee>(employeeResult, 'employees')
           .map((item) => ({ ...item, id: String(item.id) }));
         setScannableEmployees(freshEmployees);
+        writeAcademicYearDataCache(schoolId, yearLabel, 'scanner-employees', freshEmployees);
         const write = db.transaction('employees', 'readwrite');
         await write.store.clear();
         for (const employee of freshEmployees) await write.store.put(employee);
@@ -2789,6 +2842,7 @@ export default function App() {
         const freshStaff = unwrapArray<EmployeeRecord>(staffResult, 'employees')
           .map((item) => ({ ...item, id: String(item.id) }));
         setStaffRecords(freshStaff);
+        writeAcademicYearDataCache(schoolId, yearLabel, 'employees', freshStaff);
         const write = db.transaction('staffRoster', 'readwrite');
         await write.store.clear();
         for (const employee of freshStaff) await write.store.put(employee);
@@ -2798,6 +2852,7 @@ export default function App() {
         const nextSettings = operationalSettingsFromResponse(settingResult);
         setSettings(nextSettings);
         setOperationalForm(nextSettings);
+        writeAcademicYearDataCache(schoolId, yearLabel, 'settings', nextSettings);
         await db.put('settings', nextSettings, 'operational');
       }
       if (academicYearsResult) {
@@ -2843,7 +2898,14 @@ export default function App() {
     await refreshPendingCount(currentSession.school.id);
   }
 
-  function cacheQueuedAcademicYearOperation(kind: PendingAcademicYearOperation['kind'], yearLabel: string) {
+  function cacheQueuedAcademicYearOperation(
+    kind: PendingAcademicYearOperation['kind'],
+    yearLabel: string,
+    startDate?: string,
+    endDate?: string,
+    copyOptions?: AcademicYearCopyOptions,
+    settingsSnapshot?: OperationalSettings,
+  ) {
     if (!session) return;
     const schoolId = String(session.school.id);
     const current = readPendingAcademicYearOperations(schoolId);
@@ -2852,6 +2914,9 @@ export default function App() {
       id: globalThis.crypto?.randomUUID?.() ?? `year-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       kind,
       year_label: yearLabel,
+      ...(startDate && endDate ? { start_date: startDate, end_date: endDate } : {}),
+      ...(copyOptions ? { copy_options: copyOptions } : {}),
+      ...(settingsSnapshot ? { settings_snapshot: settingsSnapshot } : {}),
       created_at: new Date().toISOString(),
     };
     const nextOperations = [...current, operation];
@@ -2866,6 +2931,7 @@ export default function App() {
         id: `pending:${operation.id}`,
         year_label: yearLabel,
         is_active: kind === 'activate',
+        ...(startDate && endDate ? { start_date: startDate, end_date: endDate } : {}),
       }];
     if (kind === 'activate') {
       next.forEach((item) => { item.is_active = item.year_label === yearLabel; });
@@ -2894,20 +2960,73 @@ export default function App() {
     setAcademicYearError('');
   }
 
-  async function createAcademicYear(yearLabel: string) {
-    if (!session || !can('participants.edit')) return;
+  async function createAcademicYear(
+    yearLabel: string,
+    startDate: string,
+    endDate: string,
+    copyOptions: AcademicYearCopyOptions,
+  ): Promise<boolean> {
+    if (!session || !can('participants.edit')) return false;
+    const settingsSnapshot = copyOptions.attendanceSettings ? settings : initialSettings;
+    const createBody = {
+      year_label: yearLabel,
+      start_date: startDate,
+      end_date: endDate,
+      copy_options: copyOptions,
+      settings_snapshot: settingsSnapshot,
+    };
+    const copyLocalYearData = () => {
+      const schoolId = String(session.school.id);
+      try {
+        localStorage.setItem(
+          extracurricularStorageKey(schoolId, yearLabel),
+          JSON.stringify(copyOptions.extracurriculars ? extracurriculars : []),
+        );
+        localStorage.setItem(
+          classroomMetadataStorageKey(schoolId, yearLabel),
+          JSON.stringify(copyOptions.participants
+            ? readClassroomMetadata(schoolId, activeAcademicYear)
+            : {}),
+        );
+        writeAcademicYearDataCache(
+          schoolId,
+          yearLabel,
+          'participants',
+          copyOptions.participants ? participants : [],
+        );
+        writeAcademicYearDataCache(
+          schoolId,
+          yearLabel,
+          'employees',
+          copyOptions.employees ? staffRecords : [],
+        );
+        writeAcademicYearDataCache(
+          schoolId,
+          yearLabel,
+          'scanner-employees',
+          copyOptions.employees ? scannableEmployees : [],
+        );
+        writeAcademicYearDataCache(schoolId, yearLabel, 'settings', settingsSnapshot);
+      } catch (reason) {
+        setAcademicYearError(reason instanceof Error
+          ? `Tahun ajaran tersimpan, tetapi cache salinan di perangkat gagal: ${reason.message}`
+          : 'Tahun ajaran tersimpan, tetapi cache salinan di perangkat gagal.');
+      }
+    };
     setAcademicYearBusy(true);
     setAcademicYearError('');
     try {
       if (!online || offlineMode) {
-        cacheQueuedAcademicYearOperation('create', yearLabel);
+        cacheQueuedAcademicYearOperation('create', yearLabel, startDate, endDate, copyOptions, settingsSnapshot);
+        copyLocalYearData();
         setMessage(`Tahun ajaran ${yearLabel} disimpan di perangkat dan menunggu sinkronisasi.`);
-        return;
+        return true;
       }
       await request('/school/academic-years', session.token, {
         method: 'POST',
-        body: { year_label: yearLabel },
+        body: createBody,
       });
+      copyLocalYearData();
       await refreshAcademicYears();
       appendActivityLog(String(session.school.id), {
         actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
@@ -2915,13 +3034,17 @@ export default function App() {
         target: yearLabel,
       });
       setMessage(`Tahun ajaran ${yearLabel} berhasil ditambahkan.`);
+      return true;
     } catch (reason) {
       if (isNetworkUnavailableError(reason)) {
         setOfflineMode(true);
-        cacheQueuedAcademicYearOperation('create', yearLabel);
+        cacheQueuedAcademicYearOperation('create', yearLabel, startDate, endDate, copyOptions, settingsSnapshot);
+        copyLocalYearData();
         setMessage(`Koneksi terputus. Tahun ajaran ${yearLabel} disimpan lokal dan menunggu sinkronisasi.`);
+        return true;
       } else {
         setAcademicYearError(reason instanceof Error ? reason.message : 'Tahun ajaran gagal ditambahkan.');
+        return false;
       }
     } finally {
       setAcademicYearBusy(false);
@@ -2940,6 +3063,25 @@ export default function App() {
     try {
       if (!online || offlineMode) {
         cacheQueuedAcademicYearOperation('activate', yearLabel);
+        const db = await database(session.school.id);
+        const schoolId = String(session.school.id);
+        setParticipants(
+          readAcademicYearDataCache<Participant[]>(schoolId, yearLabel, 'participants')
+            ?? await db.getAll('participants'),
+        );
+        setStaffRecords(
+          readAcademicYearDataCache<EmployeeRecord[]>(schoolId, yearLabel, 'employees')
+            ?? await db.getAll('staffRoster'),
+        );
+        setScannableEmployees(
+          readAcademicYearDataCache<ScannableEmployee[]>(schoolId, yearLabel, 'scanner-employees')
+            ?? await db.getAll('employees'),
+        );
+        const cachedYearSettings = readAcademicYearDataCache<OperationalSettings>(schoolId, yearLabel, 'settings');
+        if (cachedYearSettings) {
+          setSettings(cachedYearSettings);
+          setOperationalForm(cachedYearSettings);
+        }
         setMessage(`Tahun ajaran ${yearLabel} disimpan lokal dan menunggu sinkronisasi.`);
       } else {
         await request('/school/academic-years/active', session.token, {
@@ -2947,6 +3089,7 @@ export default function App() {
           body: { year_label: yearLabel },
         });
         await refreshAcademicYears();
+        await loadSchoolData(session, true, yearLabel);
         setMessage(`Tahun ajaran aktif berubah ke ${yearLabel}.`);
       }
       appendActivityLog(String(session.school.id), {
@@ -2967,6 +3110,71 @@ export default function App() {
     }
   }
 
+  async function updateAcademicYearDates(id: string, startDate: string, endDate: string): Promise<boolean> {
+    if (!session || !can('participants.edit')) return false;
+    if (!online || offlineMode) {
+      setAcademicYearError('Edit rentang tanggal memerlukan koneksi internet. Tidak ada perubahan yang disimpan.');
+      return false;
+    }
+    setAcademicYearBusy(true);
+    setAcademicYearError('');
+    try {
+      const year = academicYears.find((item) => item.id === id);
+      if (!year) throw new Error('Tahun pelajaran tidak ditemukan di perangkat.');
+      await request(`/school/academic-years/${encodeURIComponent(id)}`, session.token, {
+        method: 'PUT',
+        body: { start_date: startDate, end_date: endDate },
+      });
+      await refreshAcademicYears();
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: 'Ubah rentang tahun pelajaran',
+        target: year.year_label,
+        note: `${startDate} – ${endDate}`,
+      });
+      setMessage(`Rentang tanggal ${year.year_label} berhasil diperbarui.`);
+      return true;
+    } catch (reason) {
+      if (isNetworkUnavailableError(reason)) setOfflineMode(true);
+      setAcademicYearError(reason instanceof Error ? reason.message : 'Rentang tanggal tahun pelajaran gagal diperbarui.');
+      return false;
+    } finally {
+      setAcademicYearBusy(false);
+    }
+  }
+
+  async function deleteAcademicYear(year: AcademicYearRecord) {
+    if (!session || !can('participants.edit') || Boolean(Number(year.is_active))) return;
+    if (!await requestConfirmation({
+      title: 'Hapus tahun pelajaran?',
+      message: `Tahun pelajaran ${year.year_label} akan dihapus dari daftar. Cache historis kelas dan ekstrakurikuler di perangkat tidak ikut dihapus.`,
+      confirmLabel: 'Hapus tahun pelajaran',
+    })) return;
+    if (!online || offlineMode) {
+      setAcademicYearError('Menghapus tahun pelajaran memerlukan koneksi internet. Tidak ada perubahan yang disimpan.');
+      return;
+    }
+    setAcademicYearBusy(true);
+    setAcademicYearError('');
+    try {
+      await request(`/school/academic-years/${encodeURIComponent(year.id)}`, session.token, {
+        method: 'DELETE',
+      });
+      await refreshAcademicYears();
+      appendActivityLog(String(session.school.id), {
+        actor: String(session.user.display_name ?? session.user.username ?? 'Pengguna'),
+        action: 'Hapus tahun pelajaran',
+        target: year.year_label,
+      });
+      setMessage(`Tahun pelajaran ${year.year_label} berhasil dihapus.`);
+    } catch (reason) {
+      if (isNetworkUnavailableError(reason)) setOfflineMode(true);
+      setAcademicYearError(reason instanceof Error ? reason.message : 'Tahun pelajaran gagal dihapus.');
+    } finally {
+      setAcademicYearBusy(false);
+    }
+  }
+
   async function syncPendingMutations() {
     if (!session || !online || offlineMode || pendingMutationSyncRef.current) return;
     pendingMutationSyncRef.current = true;
@@ -2980,7 +3188,14 @@ export default function App() {
           if (operation.kind === 'create') {
             await request('/school/academic-years', session.token, {
               method: 'POST',
-              body: { year_label: operation.year_label },
+              body: {
+                year_label: operation.year_label,
+                ...(operation.start_date && operation.end_date
+                  ? { start_date: operation.start_date, end_date: operation.end_date }
+                  : {}),
+                ...(operation.copy_options ? { copy_options: operation.copy_options } : {}),
+                ...(operation.settings_snapshot ? { settings_snapshot: operation.settings_snapshot } : {}),
+              },
             });
           } else {
             await request('/school/academic-years/active', session.token, {
@@ -3837,6 +4052,12 @@ export default function App() {
       transaction.objectStore('pendingSettings').put(operation, operation.id),
     ]);
     await transaction.done;
+    writeAcademicYearDataCache(
+      String(session.school.id),
+      operation.academic_year_label ?? activeAcademicYear,
+      'settings',
+      nextSettings,
+    );
     setSettings(nextSettings);
     setOperationalForm(nextSettings);
   }
@@ -3854,7 +4075,12 @@ export default function App() {
         if (operation.kind === 'operational') {
           await request('/school/settings', currentSession.token, {
             method: 'PUT',
-            body: operation.payload,
+            body: {
+              ...operation.payload,
+              ...(operation.academic_year_label
+                ? { academic_year_label: operation.academic_year_label }
+                : {}),
+            },
           });
         } else if (operation.kind === 'participant-schedule') {
           await request(
@@ -3885,6 +4111,14 @@ export default function App() {
           await transaction.done;
           setSettings(operation.payload);
           setOperationalForm(operation.payload);
+          if (operation.academic_year_label) {
+            writeAcademicYearDataCache(
+              String(currentSession.school.id),
+              operation.academic_year_label,
+              'settings',
+              operation.payload,
+            );
+          }
         } else if (operation.kind === 'participant-schedule') {
           const cachedSettings = await db.get('settings', 'operational') ?? settings;
           const nextSettings = {
@@ -5580,6 +5814,47 @@ export default function App() {
     }
   }
 
+  async function downloadParticipantsExcel() {
+    try {
+      const ExcelJS = await loadExcelJS();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Data Siswa');
+      sheet.columns = [
+        { header: 'Nama', key: 'name', width: 32 },
+        { header: 'NISN', key: 'nisn', width: 20 },
+        { header: 'Kelas', key: 'classroom', width: 24 },
+        { header: 'Jenis Kelamin', key: 'gender', width: 18 },
+        { header: 'QR / Barcode', key: 'qr_code', width: 28 },
+        { header: 'No HP', key: 'phone', width: 20 },
+        { header: 'Status', key: 'status', width: 14 },
+      ];
+      sheet.views = [{ state: 'frozen', ySplit: 1 }];
+      sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315CF4' } };
+      participants.forEach((participant) => sheet.addRow({
+        name: participant.full_name,
+        nisn: numericDigits(participant.nisn ?? ''),
+        classroom: participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '',
+        gender: participant.gender ?? '',
+        qr_code: participant.qr_code,
+        phone: participant.participant_phone ?? '',
+        status: Number(participant.is_active ?? 1) === 0 ? 'Nonaktif' : 'Aktif',
+      }));
+      const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+      const url = URL.createObjectURL(new Blob([bytes.buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'data-siswa.xlsx';
+      link.click();
+      URL.revokeObjectURL(url);
+      setMessage(`${participants.length} data siswa berhasil diekspor.`);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Data siswa gagal diekspor.', true);
+    }
+  }
+
   async function downloadAttendanceExcel(options: AttendanceExportOptions) {
       if (!session) return;
       setBusy(true);
@@ -6108,6 +6383,7 @@ export default function App() {
         id: `participant-schedule:${participantId}`,
         revision: createSettingsRevision(),
         kind: 'participant-schedule',
+        academic_year_label: activeAcademicYear,
         participant_id: participantId,
         overrides,
       };
@@ -6197,6 +6473,7 @@ export default function App() {
         id: `staff-schedule:${employeeId}`,
         revision: createSettingsRevision(),
         kind: 'staff-schedule',
+        academic_year_label: activeAcademicYear,
         user_id: employeeId,
         overrides,
       };
@@ -6567,6 +6844,47 @@ export default function App() {
       URL.revokeObjectURL(url);
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Template pegawai gagal dibuat.', true);
+    }
+  }
+
+  async function downloadStaffExcel() {
+    try {
+      const ExcelJS = await loadExcelJS();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Data Pegawai');
+      sheet.columns = [
+        { header: 'Nama', key: 'name', width: 32 },
+        { header: 'Jabatan', key: 'position', width: 24 },
+        { header: 'Nomor HP', key: 'phone', width: 20 },
+        { header: 'NIP / ID', key: 'employee_code', width: 22 },
+        { header: 'Jenis Kelamin', key: 'gender', width: 18 },
+        { header: 'QR / Barcode', key: 'qr_code', width: 28 },
+        { header: 'Status', key: 'status', width: 14 },
+      ];
+      sheet.views = [{ state: 'frozen', ySplit: 1 }];
+      sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315CF4' } };
+      allStaffRows.forEach((staff) => sheet.addRow({
+        name: staff.name,
+        position: staff.position,
+        phone: staff.phone,
+        employee_code: staff.employee_code,
+        gender: staff.gender,
+        qr_code: staff.qr_code,
+        status: staff.active ? 'Aktif' : 'Nonaktif',
+      }));
+      const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+      const url = URL.createObjectURL(new Blob([bytes.buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'data-pegawai.xlsx';
+      link.click();
+      URL.revokeObjectURL(url);
+      setMessage(`${allStaffRows.length} data pegawai berhasil diekspor.`);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Data pegawai gagal diekspor.', true);
     }
   }
 
@@ -7123,6 +7441,7 @@ export default function App() {
         id: 'operational',
         revision: createSettingsRevision(),
         kind: 'operational',
+        academic_year_label: activeAcademicYear,
         payload: nextSettings,
       };
       await persistPendingSettings(operation, nextSettings);
@@ -7958,6 +8277,7 @@ export default function App() {
       { id: 'participants', label: 'Data Siswa', group: 'master', permission: 'participants.view' },
       { id: 'classrooms', label: 'Data Kelas', group: 'master', permission: 'participants.view' },
       { id: 'extracurriculars', label: 'Data Ekstrakurikuler', group: 'master', permission: 'participants.view' },
+      { id: 'academic-years', label: 'Tahun Pelajaran', group: 'master', permission: 'participants.view' },
       { id: 'settings-scanner', label: 'Pengaturan Scanner', group: 'settings', permission: 'settings.operational.view' },
       { id: 'settings-attendance', label: 'Pengaturan Absensi', group: 'settings', permission: 'settings.operational.view' },
       { id: 'settings-schedule', label: 'Jadwal default', permission: 'settings.operational.view' },
@@ -8165,6 +8485,7 @@ export default function App() {
       name: staff.name,
       position: staff.position,
       phone: staff.phone ?? '',
+      employee_code: staff.employee_code ?? '',
       qr_code: staff.qr_code,
       gender: staff.gender ?? '',
       active: Number(staff.is_active) !== 0,
@@ -8176,6 +8497,7 @@ export default function App() {
       name: staff.name,
       position: staff.position,
       phone: staff.phone,
+      employee_code: staff.nip,
       qr_code: staff.qr_code ?? '',
       gender: staff.gender ?? '',
       active: true,
@@ -8378,6 +8700,7 @@ export default function App() {
                 }
                 setNotificationOpen(nextOpen);
                 setProfileMenuOpen(false);
+                setAcademicYearSwitcherOpen(false);
               }}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16l-2-2Z"/><path d="M10 21h4"/></svg>
@@ -8418,9 +8741,50 @@ export default function App() {
               <p className="header-notification-note">Membersihkan daftar tidak menghapus log aktivitas.</p>
             </section>}
           </div>}
+          {can('participants.view') && <div className="topbar-year-wrap" ref={academicYearSwitcherRef}>
+            <button
+              type="button"
+              className="topbar-year-button"
+              aria-label={`Tahun pelajaran aktif ${activeAcademicYear}. Klik untuk memilih tahun pelajaran`}
+              aria-expanded={academicYearSwitcherOpen}
+              aria-controls="header-academic-years"
+              onClick={() => {
+                setAcademicYearSwitcherOpen((open) => !open);
+                setNotificationOpen(false);
+                setProfileMenuOpen(false);
+              }}
+            >
+              <span><small>Tahun Pelajaran</small><strong>{activeAcademicYear}</strong></span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
+            </button>
+            {academicYearSwitcherOpen && <div className="topbar-year-menu" id="header-academic-years" role="menu" aria-label="Pilih tahun pelajaran">
+              {sortedAcademicYears.map((year) => {
+                const isActive = year.year_label === activeAcademicYear;
+                return <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isActive}
+                  aria-current={isActive ? 'true' : undefined}
+                  key={year.id}
+                  disabled={academicYearBusy || isActive || !can('participants.edit')}
+                  onClick={() => {
+                    setAcademicYearSwitcherOpen(false);
+                    void activateAcademicYear(year.year_label);
+                  }}
+                >
+                  <span>{year.year_label}</span>
+                  <small>{isActive ? 'Aktif' : 'Pilih'}</small>
+                </button>;
+              })}
+              {!sortedAcademicYears.length && <p className="header-notification-empty">Belum ada tahun pelajaran tersinkron.</p>}
+            </div>}
+          </div>}
           <span className="topbar-divider" aria-hidden="true" />
           <div className="topbar-profile-wrap" ref={profileWrapRef}>
-            <button className="topbar-profile" type="button" onClick={() => setProfileMenuOpen((open) => !open)} aria-expanded={profileMenuOpen} aria-label="Buka menu akun pengguna">
+            <button className="topbar-profile" type="button" onClick={() => {
+              setProfileMenuOpen((open) => !open);
+              setAcademicYearSwitcherOpen(false);
+            }} aria-expanded={profileMenuOpen} aria-label="Buka menu akun pengguna">
               <span className="topbar-avatar">
                 {session.user.profile_photo_data
                   ? <img src={session.user.profile_photo_data} alt="" />
@@ -8469,6 +8833,7 @@ export default function App() {
               {can('participants.view') && <button className={page === 'participants' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('participants'); }} data-tooltip="Data Siswa"><span className="nav-icon"><SidebarIcon kind="students" /></span><span className="nav-label">Data Siswa</span></button>}
               {can('participants.view') && <button className={page === 'classrooms' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('classrooms'); }} data-tooltip="Data Kelas"><span className="nav-icon"><SidebarIcon kind="classroom" /></span><span className="nav-label">Data Kelas</span></button>}
               {can('participants.view') && <button className={page === 'extracurriculars' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('extracurriculars'); }} data-tooltip="Data Ekstrakurikuler"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Data Ekstrakurikuler</span></button>}
+              {can('participants.view') && <button className={page === 'academic-years' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setPage('academic-years'); }} data-tooltip="Tahun Pelajaran"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Tahun Pelajaran</span></button>}
             </div>
           </div>}
 
@@ -8503,7 +8868,13 @@ export default function App() {
                 <div>
                   <h2>Selamat datang, {formatDisplayName(session.user.display_name)}</h2>
                 </div>
-                <button type="button" className="button banner-button" onClick={() => setPage('scanner')}>Mulai Absensi</button>
+                <button type="button" className="button banner-button" onClick={() => setPage('scanner')}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+                    <path d="M7 9h10v6H7zM9 12h.01M12 12h.01M15 12h.01" />
+                  </svg>
+                  <span>Mulai Absensi</span>
+                </button>
               </article>
               <div className="modern-kpi-grid">
                 <article className="modern-kpi-card"><div className="kpi-head"><span className="kpi-icon blue"><KpiIcon kind="teacher" /></span><button type="button" onClick={() => setPage('reports')}>Lihat Semua</button></div><p>Kehadiran Pegawai</p><strong>0 / 0</strong><small>Belum ada data pegawai aktif atau kehadiran hari ini</small><div className="kpi-progress"><span style={{ width: '0%' }} /></div></article>
@@ -8905,23 +9276,21 @@ export default function App() {
             </section>
           )}
 
+          {page === 'academic-years' && can('participants.view') && <section>
+            <AcademicYearManager
+              years={academicYears}
+              activeYear={activeAcademicYear}
+              canEdit={can('participants.edit')}
+              busy={academicYearBusy}
+              error={academicYearError}
+              onCreate={createAcademicYear}
+              onEdit={updateAcademicYearDates}
+              onDelete={deleteAcademicYear}
+            />
+          </section>}
+
           {(page === 'participants' || page === 'classrooms' || page === 'extracurriculars' || page === 'roles') && (
             <section>
-              {(page === 'participants' || page === 'classrooms' || page === 'extracurriculars') && <div className="academic-year-context">
-                <div><span>Tahun ajaran aktif</span><strong>{activeAcademicYear}</strong></div>
-                {can('participants.edit') && <button type="button" className="button secondary small" onClick={() => setAcademicYearManagerOpen(true)}>Kelola Tahun Ajaran</button>}
-              </div>}
-              <AcademicYearManager
-                open={academicYearManagerOpen}
-                years={academicYears}
-                activeYear={activeAcademicYear}
-                canEdit={can('participants.edit')}
-                busy={academicYearBusy}
-                error={academicYearError}
-                onClose={() => setAcademicYearManagerOpen(false)}
-                onCreate={createAcademicYear}
-                onActivate={activateAcademicYear}
-              />
               {page === 'classrooms' && can('participants.view') && <div className="classroom-page">
                 <div className="classroom-toolbar">
                   <label className="classroom-search">
@@ -9229,6 +9598,7 @@ export default function App() {
                   <div className="heading-actions participant-header-actions">
                   {can('participants.qr.print') && <button className="button secondary" onClick={() => void printSelectedQrs()}>Cetak QR</button>}
                   {can('participants.edit') && <button type="button" className="button secondary" onClick={() => setParticipantImportModalOpen(true)}>Import</button>}
+                  {can('participants.view') && <button type="button" className="button secondary" onClick={() => void downloadParticipantsExcel()}>Export Excel</button>}
                   {can('participants.edit') && <button type="button" className="button secondary" onClick={() => {
                     setBulkStudentTransitionError('');
                     setBulkStudentTransitionOpen(true);
@@ -9320,7 +9690,7 @@ export default function App() {
                     <SearchableDropdown value={String(scannerPreferences.screenSleepMinutes)} options={Array.from({ length: 60 }, (_value, index) => index + 1).map((minutes) => ({value:String(minutes),label:minutes === 60 ? '1 jam' : `${minutes} menit`}))} placeholder="Pilih waktu" searchPlaceholder="Cari waktu" ariaLabel="Pilih waktu layar aktif" onChange={(value) => void updateScannerPreferences({ ...scannerPreferences, screenSleepMinutes: Number(value) })} />
                   </label>
                   <label>Tema warna scanner
-                    <SearchableDropdown value={schoolBranding?.theme ?? 'current'} disabled={schoolBrandingBusy} options={[{value:'current',label:'Hijau dasar'}, {value:'orange',label:'Warna dasar oranye'}, {value:'white',label:'Warna dasar putih'}, {value:'white_blue',label:'Putih dan biru gradasi'}]} placeholder="Pilih tema" searchPlaceholder="Cari tema" ariaLabel="Pilih tema warna scanner" onChange={(value) => { const theme = schoolThemeFromValue(value); if (theme) void updateSchoolTheme(theme); }} />
+                    <SearchableDropdown value={schoolBranding?.theme ?? 'current'} disabled={schoolBrandingBusy} options={[{value:'current',label:'Hijau dasar'}, {value:'orange',label:'Warna dasar oranye'}, {value:'white',label:'Warna dasar putih'}, {value:'white_blue',label:'Putih dan biru gradasi'}, {value:'white_orange',label:'Putih dan oranye'}]} placeholder="Pilih tema" searchPlaceholder="Cari tema" ariaLabel="Pilih tema warna scanner" onChange={(value) => { const theme = schoolThemeFromValue(value); if (theme) void updateSchoolTheme(theme); }} />
                   </label>
                 </div>
                 <label className="scanner-usb-toggle">
@@ -9708,6 +10078,7 @@ export default function App() {
                   <div className="staff-toolbar-actions">
                     {can('school.users.view') && <button type="button" className="button secondary" onClick={() => void printSelectedStaffQrs()}>Cetak QR</button>}
                     {can('school.users.edit') && <button type="button" className="button secondary" onClick={() => setStaffImportModalOpen(true)}>Import</button>}
+                    {can('school.users.view') && <button type="button" className="button secondary" onClick={() => void downloadStaffExcel()}>Export Excel</button>}
                     {can('school.users.edit') && <button type="button" className="button primary" onClick={openNewStaff}>+ Tambah Pegawai</button>}
                   </div>
                 </div>
@@ -10445,7 +10816,7 @@ function RecentServerScanList({ token, schoolId, timeZone, refreshKey }: { token
       .map((item) => [item.id_unik, item] as const),
   ).values())
     .sort((left, right) => new Date(right.client_timestamp).getTime() - new Date(left.client_timestamp).getTime())
-    .slice(0, 8);
+    .slice(0, 20);
   const warning = [error, localError].filter(Boolean).join(' · ');
 
   return <div className="table-scroll">
@@ -10483,7 +10854,7 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
           (!todayOnly || scan.attendance_date === initialDate),
         );
         const ordered = filtered.sort((a, b) => b.client_timestamp.localeCompare(a.client_timestamp));
-        setItems(showAll ? ordered : ordered.slice(0, 8));
+        setItems(showAll ? ordered : ordered.slice(0, 20));
         setParticipantNames(new Map(participants.map((participant) => [
           String(participant.id),
           participant.full_name,

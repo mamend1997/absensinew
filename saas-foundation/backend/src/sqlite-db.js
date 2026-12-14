@@ -406,6 +406,21 @@ export function createSqlitePool(sqlitePath) {
         }
       }
 
+      const academicYearColumns = database.prepare(
+        "SELECT name FROM pragma_table_info('school_academic_years')",
+      ).all();
+      if (academicYearColumns.length) {
+        const existingAcademicYearColumns = new Set(
+          academicYearColumns.map((column) => column.name),
+        );
+        if (!existingAcademicYearColumns.has('start_date')) {
+          database.exec('ALTER TABLE school_academic_years ADD COLUMN start_date TEXT DEFAULT NULL');
+        }
+        if (!existingAcademicYearColumns.has('end_date')) {
+          database.exec('ALTER TABLE school_academic_years ADD COLUMN end_date TEXT DEFAULT NULL');
+        }
+      }
+
       const reference = new DatabaseSync(':memory:');
       try {
         reference.exec(schema);
