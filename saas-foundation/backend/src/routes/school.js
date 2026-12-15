@@ -66,33 +66,51 @@ function string(value, field, max = 150) {
   return value.trim();
 }
 
-async function assertScanCodeAvailable(db, schoolId, scanCode, excluded = {}) {
-  if (!scanCode) return;
-  const [matches] = await db.execute(
-    `SELECT 'siswa' AS person_type FROM participants
-       WHERE sekolah_id = ? AND (LOWER(TRIM(qr_code)) = LOWER(?) OR LOWER(TRIM(participant_code)) = LOWER(?))
-         ${excluded.participantId == null ? '' : 'AND id <> ?'}
-     UNION ALL
-     SELECT 'pegawai' AS person_type FROM employees
-       WHERE sekolah_id = ? AND LOWER(TRIM(qr_code)) = LOWER(?)
-         ${excluded.employeeId == null ? '' : 'AND id <> ?'}
-     UNION ALL
-     SELECT 'pegawai' AS person_type FROM users
-       WHERE sekolah_id = ? AND LOWER(TRIM(qr_code)) = LOWER(?)
-         ${excluded.userId == null ? '' : 'AND id <> ?'}
-     LIMIT 1`,
-    [
-      schoolId, scanCode, scanCode,
-      ...(excluded.participantId == null ? [] : [excluded.participantId]),
-      schoolId, scanCode,
-      ...(excluded.employeeId == null ? [] : [excluded.employeeId]),
-      schoolId, scanCode,
-      ...(excluded.userId == null ? [] : [excluded.userId]),
-    ],
+function canonicalScanCode(value) {
+  return String(value ?? '').normalize('NFKC').trim().toLocaleUpperCase('id-ID');
+}
+
+function scanCodeString(value, field = 'QR/Barcode') {
+  const code = string(value, field, 160).normalize('NFKC').trim();
+  if (code.length > 160) throw fail(400, `${field} tidak valid.`, 'VALIDATION_ERROR');
+  return code;
+}
+
+async function lockSchoolScanCodes(connection, schoolId) {
+  await connection.execute('SELECT id FROM schools WHERE id = ? FOR UPDATE', [schoolId]);
+}
+
+async function assertScanCodesAvailable(db, schoolId, scanCodes, excluded = {}) {
+  const candidates = new Set(scanCodes.map(canonicalScanCode).filter(Boolean));
+  if (!candidates.size) return;
+
+  const [participants] = await db.execute(
+    'SELECT id, qr_code, participant_code FROM participants WHERE sekolah_id = ?',
+    [schoolId],
   );
-  if (matches.length) {
-    const owner = matches[0].person_type === 'siswa' ? 'siswa' : 'pegawai';
-    throw fail(409, `QR/Barcode sudah digunakan oleh ${owner} lain.`, 'CONFLICT');
+  const [employees] = await db.execute(
+    'SELECT id, qr_code FROM employees WHERE sekolah_id = ?',
+    [schoolId],
+  );
+  const [users] = await db.execute(
+    'SELECT id, qr_code FROM users WHERE sekolah_id = ?',
+    [schoolId],
+  );
+  const records = [
+    ...participants.map((record) => ({ ...record, person_type: 'siswa', owner_type: 'participant' })),
+    ...employees.map((record) => ({ ...record, person_type: 'pegawai', owner_type: 'employee' })),
+    ...users.map((record) => ({ ...record, person_type: 'pegawai', owner_type: 'user' })),
+  ];
+  for (const record of records) {
+    const excludedId = record.owner_type === 'participant' ? excluded.participantId
+      : record.owner_type === 'employee' ? excluded.employeeId : excluded.userId;
+    if (excludedId != null && String(record.id) === String(excludedId)) continue;
+    const codes = record.person_type === 'siswa'
+      ? [record.qr_code, record.participant_code]
+      : [record.qr_code];
+    if (codes.some((code) => candidates.has(canonicalScanCode(code)))) {
+      throw fail(409, `QR/Barcode sudah digunakan oleh ${record.person_type} lain.`, 'CONFLICT');
+    }
   }
 }
 
@@ -1417,98 +1435,106 @@ router.post('/employees', requireSchoolUser, requirePermission('school.users.edi
   const employeeCode = req.body.employee_code == null || req.body.employee_code === ''
     ? null : string(req.body.employee_code, 'NIP/ID', 80);
   const qrCode = req.body.qr_code == null || req.body.qr_code === ''
-    ? `EMP-${randomUUID().replace(/-/g, '')}` : string(req.body.qr_code, 'QR/Barcode', 160);
-  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode);
+    ? `EMP-${randomUUID().replace(/-/g, '')}` : scanCodeString(req.body.qr_code);
   const gender = req.body.gender == null || req.body.gender === '' ? null : req.body.gender;
   if (gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) {
     throw fail(400, 'Jenis kelamin tidak valid.', 'VALIDATION_ERROR');
   }
   const id = randomUUID();
-  await pool.execute(
-    `INSERT INTO employees
-      (id, sekolah_id, name, position, phone, employee_code, qr_code, gender, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
-    [id, req.schoolUser.sekolah_id, name, position, phone, employeeCode, qrCode, gender],
-  );
-  await addActiveYearRosterMember(pool, req.schoolUser.sekolah_id, 'employee', id, null, true);
-  const [[employee]] = await pool.execute(
-    `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
-       FROM employees WHERE sekolah_id = ? AND id = ?`,
-    [req.schoolUser.sekolah_id, id],
-  );
+  const employee = await inTransaction(async (connection) => {
+    await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
+    await assertScanCodesAvailable(connection, req.schoolUser.sekolah_id, [qrCode]);
+    await connection.execute(
+      `INSERT INTO employees
+        (id, sekolah_id, name, position, phone, employee_code, qr_code, gender, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
+      [id, req.schoolUser.sekolah_id, name, position, phone, employeeCode, qrCode, gender],
+    );
+    await addActiveYearRosterMember(connection, req.schoolUser.sekolah_id, 'employee', id, null, true);
+    const [[savedEmployee]] = await connection.execute(
+      `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
+         FROM employees WHERE sekolah_id = ? AND id = ?`,
+      [req.schoolUser.sekolah_id, id],
+    );
+    return savedEmployee;
+  });
   res.status(201).json({ employee });
 }));
 
 router.patch('/employees/:id', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
   const employeeId = req.params.id;
   if (!UUID.test(employeeId)) throw fail(400, 'ID pegawai tidak valid.', 'VALIDATION_ERROR');
-  const [[current]] = await pool.execute(
-    'SELECT * FROM employees WHERE sekolah_id = ? AND id = ?',
-    [req.schoolUser.sekolah_id, employeeId],
-  );
-  if (!current) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
   const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
-  let yearMember = null;
-  if (rosterState?.initialized) {
-    const [[member]] = await pool.execute(
-      `SELECT is_active FROM school_academic_year_roster
-        WHERE sekolah_id = ? AND academic_year_id = ?
-          AND person_type = 'employee' AND person_id = ?`,
-      [req.schoolUser.sekolah_id, rosterState.academicYearId, employeeId],
-    );
-    if (!member) throw fail(404, 'Pegawai tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
-    yearMember = member;
-  }
   const body = req.body ?? {};
-  const name = body.name === undefined ? current.name : string(body.name, 'Nama pegawai', 150);
-  const position = body.position === undefined ? current.position : string(body.position, 'Jabatan', 100);
-  const phone = body.phone === undefined ? current.phone
-    : body.phone == null || body.phone === '' ? null : string(body.phone, 'Nomor HP', 32);
-  const employeeCode = body.employee_code === undefined ? current.employee_code
-    : body.employee_code == null || body.employee_code === '' ? null : string(body.employee_code, 'NIP/ID', 80);
-  const qrCode = body.qr_code === undefined ? current.qr_code
-    : body.qr_code == null || body.qr_code === '' ? current.qr_code : string(body.qr_code, 'QR/Barcode', 160);
-  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode, { employeeId });
-  const gender = body.gender === undefined ? current.gender
-    : body.gender == null || body.gender === '' ? null : body.gender;
-  const isActive = body.is_active === undefined
-    ? (yearMember?.is_active ?? current.is_active)
-    : body.is_active;
-  if ((gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) ||
-      ![true, false, 0, 1].includes(isActive)) {
-    throw fail(400, 'Data pegawai tidak valid.', 'VALIDATION_ERROR');
-  }
-  await pool.execute(
-    `UPDATE employees
-        SET name = ?, position = ?, phone = ?, employee_code = ?, qr_code = ?, gender = ?,
-            ${rosterState?.initialized ? '' : 'is_active = ?, '}updated_at = CURRENT_TIMESTAMP
-      WHERE sekolah_id = ? AND id = ?`,
-    [
-      name, position, phone, employeeCode, qrCode, gender,
-      ...(rosterState?.initialized ? [] : [Number(Boolean(isActive))]),
-      req.schoolUser.sekolah_id, employeeId,
-    ],
-  );
-  if (rosterState?.initialized) {
-    await pool.execute(
-      `UPDATE school_academic_year_roster SET is_active = ?
-        WHERE sekolah_id = ? AND academic_year_id = ?
-          AND person_type = 'employee' AND person_id = ?`,
-      [Number(Boolean(isActive)), req.schoolUser.sekolah_id, rosterState.academicYearId, employeeId],
+  const employee = await inTransaction(async (connection) => {
+    await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
+    const [[current]] = await connection.execute(
+      'SELECT * FROM employees WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, employeeId],
     );
-    if (Boolean(isActive)) {
-      await pool.execute(
-        'UPDATE employees SET is_active = TRUE WHERE sekolah_id = ? AND id = ?',
-        [req.schoolUser.sekolah_id, employeeId],
+    if (!current) throw fail(404, 'Pegawai tidak ditemukan.', 'NOT_FOUND');
+    let yearMember = null;
+    if (rosterState?.initialized) {
+      const [[member]] = await connection.execute(
+        `SELECT is_active FROM school_academic_year_roster
+          WHERE sekolah_id = ? AND academic_year_id = ?
+            AND person_type = 'employee' AND person_id = ?`,
+        [req.schoolUser.sekolah_id, rosterState.academicYearId, employeeId],
       );
+      if (!member) throw fail(404, 'Pegawai tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
+      yearMember = member;
     }
-  }
-  const [[employee]] = await pool.execute(
-    `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
-       FROM employees WHERE sekolah_id = ? AND id = ?`,
-    [req.schoolUser.sekolah_id, employeeId],
-  );
-  if (rosterState?.initialized) employee.is_active = Number(Boolean(isActive));
+    const name = body.name === undefined ? current.name : string(body.name, 'Nama pegawai', 150);
+    const position = body.position === undefined ? current.position : string(body.position, 'Jabatan', 100);
+    const phone = body.phone === undefined ? current.phone
+      : body.phone == null || body.phone === '' ? null : string(body.phone, 'Nomor HP', 32);
+    const employeeCode = body.employee_code === undefined ? current.employee_code
+      : body.employee_code == null || body.employee_code === '' ? null : string(body.employee_code, 'NIP/ID', 80);
+    const qrCode = body.qr_code === undefined || body.qr_code == null || body.qr_code === ''
+      ? String(current.qr_code).normalize('NFKC').trim() : scanCodeString(body.qr_code);
+    await assertScanCodesAvailable(connection, req.schoolUser.sekolah_id, [qrCode], { employeeId });
+    const gender = body.gender === undefined ? current.gender
+      : body.gender == null || body.gender === '' ? null : body.gender;
+    const isActive = body.is_active === undefined
+      ? (yearMember?.is_active ?? current.is_active)
+      : body.is_active;
+    if ((gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) ||
+        ![true, false, 0, 1].includes(isActive)) {
+      throw fail(400, 'Data pegawai tidak valid.', 'VALIDATION_ERROR');
+    }
+    await connection.execute(
+      `UPDATE employees
+          SET name = ?, position = ?, phone = ?, employee_code = ?, qr_code = ?, gender = ?,
+              ${rosterState?.initialized ? '' : 'is_active = ?, '}updated_at = CURRENT_TIMESTAMP
+        WHERE sekolah_id = ? AND id = ?`,
+      [
+        name, position, phone, employeeCode, qrCode, gender,
+        ...(rosterState?.initialized ? [] : [Number(Boolean(isActive))]),
+        req.schoolUser.sekolah_id, employeeId,
+      ],
+    );
+    if (rosterState?.initialized) {
+      await connection.execute(
+        `UPDATE school_academic_year_roster SET is_active = ?
+          WHERE sekolah_id = ? AND academic_year_id = ?
+            AND person_type = 'employee' AND person_id = ?`,
+        [Number(Boolean(isActive)), req.schoolUser.sekolah_id, rosterState.academicYearId, employeeId],
+      );
+      if (Boolean(isActive)) {
+        await connection.execute(
+          'UPDATE employees SET is_active = TRUE WHERE sekolah_id = ? AND id = ?',
+          [req.schoolUser.sekolah_id, employeeId],
+        );
+      }
+    }
+    const [[savedEmployee]] = await connection.execute(
+      `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
+         FROM employees WHERE sekolah_id = ? AND id = ?`,
+      [req.schoolUser.sekolah_id, employeeId],
+    );
+    if (rosterState?.initialized) savedEmployee.is_active = Number(Boolean(isActive));
+    return savedEmployee;
+  });
   res.json({ employee });
 }));
 
@@ -1617,20 +1643,23 @@ router.post('/users', requireSchoolUser, requirePermission('school.users.edit'),
   const profilePhotoData = parseProfilePhoto(req.body.profile_photo_data ?? null);
   const qrCode = req.body.qr_code == null || req.body.qr_code === ''
     ? `EMP-${randomUUID()}`
-    : string(req.body.qr_code, 'qr_code', 160);
-  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode);
+    : scanCodeString(req.body.qr_code, 'qr_code');
   const whatsappPhone = optionalWhatsappPhone(req.body.whatsapp_phone);
   const isActive = req.body.is_active === undefined ? true : req.body.is_active;
   if (typeof isActive !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
   const hash = await hashPassword(req.body.password);
-  const [result] = await pool.execute(
-    `INSERT INTO users
-       (sekolah_id, role_id, classroom_id, username, display_name, whatsapp_phone, profile_photo_data,
-        qr_code, password_hash, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [req.schoolUser.sekolah_id, req.body.role_id, classroomId, username,
-      displayName, whatsappPhone, profilePhotoData, qrCode, hash, isActive],
-  );
+  const [result] = await inTransaction(async (connection) => {
+    await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
+    await assertScanCodesAvailable(connection, req.schoolUser.sekolah_id, [qrCode]);
+    return connection.execute(
+      `INSERT INTO users
+         (sekolah_id, role_id, classroom_id, username, display_name, whatsapp_phone, profile_photo_data,
+          qr_code, password_hash, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [req.schoolUser.sekolah_id, req.body.role_id, classroomId, username,
+        displayName, whatsappPhone, profilePhotoData, qrCode, hash, isActive],
+    );
+  });
   res.status(201).json({
     user: { id: String(result.insertId), username, display_name: displayName,
       whatsapp_phone: whatsappPhone, qr_code: qrCode, role_id: String(req.body.role_id),
@@ -1692,13 +1721,12 @@ router.patch('/users/:id', requireSchoolUser, requirePermission('school.users.ed
     updates.push('profile_photo_data = ?');
     updateValues.push(parseProfilePhoto(body.profile_photo_data));
   }
+  let scanCodeToCheck = null;
   if (Object.hasOwn(body, 'qr_code')) {
     const qrCode = body.qr_code == null || body.qr_code === ''
       ? null
-      : string(body.qr_code, 'qr_code', 160);
-    if (qrCode) {
-      await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode, { userId });
-    }
+      : scanCodeString(body.qr_code, 'qr_code');
+    scanCodeToCheck = qrCode;
     updates.push('qr_code = ?');
     updateValues.push(qrCode);
   }
@@ -1745,18 +1773,30 @@ router.patch('/users/:id', requireSchoolUser, requirePermission('school.users.ed
   if (!updates.length) throw fail(400, 'Tidak ada perubahan pengguna.', 'VALIDATION_ERROR');
   if (roleChanged || statusChanged) updates.push('auth_version = auth_version + 1');
   updateValues.push(req.schoolUser.sekolah_id, userId);
-  await pool.execute(
-    `UPDATE users SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
-    updateValues,
-  );
-  const [[user]] = await pool.execute(
-    `SELECT u.id, u.username, u.display_name, u.whatsapp_phone, u.profile_photo_data,
-            u.qr_code, u.role_id,
-            r.role_name, u.classroom_id, u.is_active, u.created_at
-       FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
-      WHERE u.sekolah_id = ? AND u.id = ?`,
-    [req.schoolUser.sekolah_id, userId],
-  );
+  const saveUserChanges = async (connection) => {
+    await connection.execute(
+      `UPDATE users SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
+      updateValues,
+    );
+    const [[savedUser]] = await connection.execute(
+      `SELECT u.id, u.username, u.display_name, u.whatsapp_phone, u.profile_photo_data,
+              u.qr_code, u.role_id,
+              r.role_name, u.classroom_id, u.is_active, u.created_at
+         FROM users u JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+        WHERE u.sekolah_id = ? AND u.id = ?`,
+      [req.schoolUser.sekolah_id, userId],
+    );
+    return savedUser;
+  };
+  const user = Object.hasOwn(body, 'qr_code')
+    ? await inTransaction(async (connection) => {
+      await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
+      if (scanCodeToCheck) {
+        await assertScanCodesAvailable(connection, req.schoolUser.sekolah_id, [scanCodeToCheck], { userId });
+      }
+      return saveUserChanges(connection);
+    })
+    : await saveUserChanges(pool);
   res.json({ user });
 }));
 
@@ -2282,14 +2322,15 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
         const fullName = string(record.full_name, 'Nama lengkap', 150);
         const qrCode = record.qr_code == null || record.qr_code === ''
           ? `SAAS-${randomUUID()}`
-          : string(record.qr_code, 'QR / Barcode', 160);
+          : scanCodeString(record.qr_code, 'QR / Barcode');
         const participantPhone = optionalWhatsappPhone(record.participant_phone);
         if (seenCodes.has(participantCode) || seenQrCodes.has(qrCode)) {
           results.push({ row, participant_code: participantCode, status: 'skipped', reason: 'Duplikat di file impor.' });
           continue;
         }
-        await assertScanCodeAvailable(connection, req.schoolUser.sekolah_id, participantCode);
-        await assertScanCodeAvailable(connection, req.schoolUser.sekolah_id, qrCode);
+        await assertScanCodesAvailable(
+          connection, req.schoolUser.sekolah_id, [participantCode, qrCode],
+        );
         const [existing] = await connection.execute(
           `SELECT participant_code, qr_code FROM participants
             WHERE sekolah_id = ? AND (participant_code = ? OR qr_code = ?) LIMIT 1`,
@@ -2357,40 +2398,33 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
     ? submittedNisn
     : `AUTO-${randomUUID()}`;
   const fullName = string(req.body.full_name, 'full_name', 150);
-  const qrCode = req.body.qr_code === undefined ? `SAAS-${randomUUID()}` : string(req.body.qr_code, 'qr_code', 160);
-  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, participantCode);
-  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode);
-  const [participantCodeMatches] = await pool.execute(
-    'SELECT id FROM participants WHERE sekolah_id = ? AND participant_code = ? LIMIT 1',
-    [req.schoolUser.sekolah_id, participantCode],
-  );
-  if (participantCodeMatches.length) {
-    throw fail(409, 'NISN/Kode peserta sudah digunakan oleh siswa lain.', 'CONFLICT');
-  }
-  const [qrMatches] = await pool.execute(
-    'SELECT id FROM participants WHERE sekolah_id = ? AND qr_code = ? LIMIT 1',
-    [req.schoolUser.sekolah_id, qrCode],
-  );
-  if (qrMatches.length) {
-    throw fail(409, 'QR/Barcode sudah digunakan oleh siswa lain.', 'CONFLICT');
-  }
+  const qrCode = req.body.qr_code === undefined ? `SAAS-${randomUUID()}` : scanCodeString(req.body.qr_code, 'qr_code');
   const participantPhone = optionalWhatsappPhone(req.body.participant_phone);
-  const [result] = await pool.execute(
-    `INSERT INTO participants
-      (sekolah_id, classroom_id, participant_code, full_name, qr_code, participant_phone)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [req.schoolUser.sekolah_id, req.body.classroom_id, participantCode, fullName, qrCode,
-      participantPhone],
-  );
-  await addActiveYearRosterMember(
-    pool, req.schoolUser.sekolah_id, 'participant', result.insertId, req.body.classroom_id, true,
-  );
+  const savedParticipant = await inTransaction(async (connection) => {
+    await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
+    await assertScanCodesAvailable(
+      connection, req.schoolUser.sekolah_id, [participantCode, qrCode],
+    );
+    const [result] = await connection.execute(
+      `INSERT INTO participants
+        (sekolah_id, classroom_id, participant_code, full_name, qr_code, participant_phone)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [req.schoolUser.sekolah_id, req.body.classroom_id, participantCode, fullName, qrCode,
+        participantPhone],
+    );
+    await addActiveYearRosterMember(
+      connection, req.schoolUser.sekolah_id, 'participant', result.insertId, req.body.classroom_id, true,
+    );
+    return {
+      id: String(result.insertId), classroom_id: String(req.body.classroom_id),
+      participant_code: participantCode,
+      nisn: /^\d+$/.test(participantCode) ? participantCode : '',
+      full_name: fullName, qr_code: qrCode,
+      participant_phone: participantPhone,
+    };
+  });
   res.status(201).json({ participant: {
-    id: String(result.insertId), classroom_id: String(req.body.classroom_id),
-    participant_code: participantCode,
-    nisn: /^\d+$/.test(participantCode) ? participantCode : '',
-    full_name: fullName, qr_code: qrCode,
-    participant_phone: participantPhone,
+    ...savedParticipant,
   } });
 }));
 
@@ -2422,6 +2456,7 @@ router.put('/participants/:id/schedule', requireSchoolUser, requirePermission('p
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
     await connection.execute(
       'DELETE FROM participant_operational_overrides WHERE sekolah_id = ? AND participant_id = ?',
       [req.schoolUser.sekolah_id, participantId],
@@ -2460,122 +2495,115 @@ const updateParticipant = asyncRoute(async (req, res) => {
   if (!entries.length || entries.some(([key]) => !allowed.has(key))) {
     throw fail(400, 'Field perubahan peserta tidak valid.', 'VALIDATION_ERROR');
   }
-  const [found] = await pool.execute(
-    'SELECT id, classroom_id, participant_code, is_active FROM participants WHERE sekolah_id = ? AND id = ?',
-    [req.schoolUser.sekolah_id, participantId],
-  );
-  if (!found.length) throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
   const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
-  let yearMember = null;
-  if (rosterState?.initialized) {
-    const [[member]] = await pool.execute(
-      `SELECT classroom_id, is_active FROM school_academic_year_roster
-        WHERE sekolah_id = ? AND academic_year_id = ?
-          AND person_type = 'participant' AND person_id = ?`,
-      [req.schoolUser.sekolah_id, rosterState.academicYearId, String(participantId)],
-    );
-    if (!member) throw fail(404, 'Siswa tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
-    yearMember = member;
-  }
-  scopedClassroom(req.schoolUser, yearMember?.classroom_id ?? found[0].classroom_id);
   const incomingParticipantCode = req.body.participant_code ?? req.body.nisn;
-  if (incomingParticipantCode !== undefined) {
-    const normalizedCode = String(incomingParticipantCode).replace(/\D/g, '');
-    if (normalizedCode) {
-      await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, normalizedCode, {
-        participantId,
-      });
-      const [codeMatches] = await pool.execute(
-        'SELECT id FROM participants WHERE sekolah_id = ? AND participant_code = ? AND id <> ? LIMIT 1',
-        [req.schoolUser.sekolah_id, normalizedCode, participantId],
-      );
-      if (codeMatches.length) throw fail(409, 'NISN/Kode peserta sudah digunakan oleh siswa lain.', 'CONFLICT');
-    }
-  }
-  if (req.body.qr_code !== undefined) {
-    const qrCode = String(req.body.qr_code).trim();
-    if (qrCode) {
-      await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode, {
-        participantId,
-      });
-      const [qrMatches] = await pool.execute(
-        'SELECT id FROM participants WHERE sekolah_id = ? AND qr_code = ? AND id <> ? LIMIT 1',
-        [req.schoolUser.sekolah_id, qrCode, participantId],
-      );
-      if (qrMatches.length) throw fail(409, 'QR/Barcode sudah digunakan oleh siswa lain.', 'CONFLICT');
-    }
-  }
-  const updates = [];
-  const values = [];
-  let yearClassroomId = yearMember?.classroom_id ?? found[0].classroom_id;
-  let yearIsActive = Boolean(Number(yearMember?.is_active ?? found[0].is_active));
-  for (const [key, value] of entries) {
-    if (key === 'classroom_id') {
-      scopedClassroom(req.schoolUser, value);
-      const [classes] = await pool.execute(
-        'SELECT id FROM classrooms WHERE sekolah_id = ? AND id = ?',
-        [req.schoolUser.sekolah_id, value],
-      );
-      if (!classes.length) throw fail(400, 'Kelas tidak ditemukan di sekolah ini.', 'VALIDATION_ERROR');
-      yearClassroomId = value;
-      if (!rosterState?.initialized) {
-        values.push(value);
-        updates.push('`classroom_id` = ?');
-      }
-    } else if (key === 'is_active') {
-      if (typeof value !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
-      yearIsActive = value;
-      if (!rosterState?.initialized) {
-        values.push(value);
-        updates.push('`is_active` = ?');
-      }
-    } else if (key === 'participant_phone') {
-      values.push(optionalWhatsappPhone(value));
-      updates.push('`participant_phone` = ?');
-    } else if (key === 'nisn') {
-      const nisn = String(value ?? '').replace(/\D/g, '');
-      values.push(nisn || found[0].participant_code);
-      updates.push('`participant_code` = ?');
-    } else {
-      values.push(key === 'participant_code'
-        ? (String(value ?? '').replace(/\D/g, '') || found[0].participant_code)
-        : string(value, key, key === 'qr_code' ? 160 : 150));
-      updates.push(`\`${key}\` = ?`);
-    }
-  }
-  if (updates.length) {
-    await pool.execute(
-      `UPDATE participants SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
-      [...values, req.schoolUser.sekolah_id, participantId],
+  const participant = await inTransaction(async (connection) => {
+    await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
+    const [[current]] = await connection.execute(
+      'SELECT id, classroom_id, participant_code, is_active FROM participants WHERE sekolah_id = ? AND id = ? FOR UPDATE',
+      [req.schoolUser.sekolah_id, participantId],
     );
-  }
-  if (rosterState?.initialized) {
-    await pool.execute(
-      `UPDATE school_academic_year_roster
-          SET classroom_id = ?, is_active = ?
-        WHERE sekolah_id = ? AND academic_year_id = ?
-          AND person_type = 'participant' AND person_id = ?`,
-      [yearClassroomId, Number(yearIsActive), req.schoolUser.sekolah_id,
-        rosterState.academicYearId, String(participantId)],
+    if (!current) throw fail(404, 'Peserta tidak ditemukan.', 'NOT_FOUND');
+    let yearMember = null;
+    if (rosterState?.initialized) {
+      const [[member]] = await connection.execute(
+        `SELECT classroom_id, is_active FROM school_academic_year_roster
+          WHERE sekolah_id = ? AND academic_year_id = ?
+            AND person_type = 'participant' AND person_id = ?`,
+        [req.schoolUser.sekolah_id, rosterState.academicYearId, String(participantId)],
+      );
+      if (!member) throw fail(404, 'Siswa tidak terdaftar pada tahun pelajaran aktif.', 'NOT_FOUND');
+      yearMember = member;
+    }
+    scopedClassroom(req.schoolUser, yearMember?.classroom_id ?? current.classroom_id);
+
+    const scanCodes = [];
+    if (incomingParticipantCode !== undefined) {
+      const normalizedCode = String(incomingParticipantCode).replace(/\D/g, '');
+      if (normalizedCode) scanCodes.push(normalizedCode);
+    }
+    if (req.body.qr_code !== undefined) {
+      scanCodes.push(scanCodeString(req.body.qr_code, 'qr_code'));
+    }
+    await assertScanCodesAvailable(
+      connection, req.schoolUser.sekolah_id, scanCodes, { participantId },
     );
-    if (yearIsActive) {
-      await pool.execute(
-        'UPDATE participants SET is_active = TRUE WHERE sekolah_id = ? AND id = ?',
-        [req.schoolUser.sekolah_id, participantId],
+
+    const updates = [];
+    const values = [];
+    let yearClassroomId = yearMember?.classroom_id ?? current.classroom_id;
+    let yearIsActive = Boolean(Number(yearMember?.is_active ?? current.is_active));
+    for (const [key, value] of entries) {
+      if (key === 'classroom_id') {
+        scopedClassroom(req.schoolUser, value);
+        const [classes] = await connection.execute(
+          'SELECT id FROM classrooms WHERE sekolah_id = ? AND id = ?',
+          [req.schoolUser.sekolah_id, value],
+        );
+        if (!classes.length) throw fail(400, 'Kelas tidak ditemukan di sekolah ini.', 'VALIDATION_ERROR');
+        yearClassroomId = value;
+        if (!rosterState?.initialized) {
+          values.push(value);
+          updates.push('`classroom_id` = ?');
+        }
+      } else if (key === 'is_active') {
+        if (typeof value !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
+        yearIsActive = value;
+        if (!rosterState?.initialized) {
+          values.push(value);
+          updates.push('`is_active` = ?');
+        }
+      } else if (key === 'participant_phone') {
+        values.push(optionalWhatsappPhone(value));
+        updates.push('`participant_phone` = ?');
+      } else if (key === 'nisn') {
+        const nisn = String(value ?? '').replace(/\D/g, '');
+        values.push(nisn || current.participant_code);
+        updates.push('`participant_code` = ?');
+      } else {
+        values.push(key === 'participant_code'
+          ? (String(value ?? '').replace(/\D/g, '') || current.participant_code)
+          : key === 'qr_code'
+            ? scanCodeString(value, key)
+            : string(value, key, 150));
+        updates.push(`\`${key}\` = ?`);
+      }
+    }
+    if (updates.length) {
+      await connection.execute(
+        `UPDATE participants SET ${updates.join(', ')} WHERE sekolah_id = ? AND id = ?`,
+        [...values, req.schoolUser.sekolah_id, participantId],
       );
     }
-  }
-  const [[participant]] = await pool.execute(
-    `SELECT id, classroom_id, participant_code, full_name, qr_code,
-            participant_phone, is_active
-       FROM participants WHERE sekolah_id = ? AND id = ?`,
-    [req.schoolUser.sekolah_id, participantId],
-  );
+    if (rosterState?.initialized) {
+      await connection.execute(
+        `UPDATE school_academic_year_roster
+            SET classroom_id = ?, is_active = ?
+          WHERE sekolah_id = ? AND academic_year_id = ?
+            AND person_type = 'participant' AND person_id = ?`,
+        [yearClassroomId, Number(yearIsActive), req.schoolUser.sekolah_id,
+          rosterState.academicYearId, String(participantId)],
+      );
+      if (yearIsActive) {
+        await connection.execute(
+          'UPDATE participants SET is_active = TRUE WHERE sekolah_id = ? AND id = ?',
+          [req.schoolUser.sekolah_id, participantId],
+        );
+      }
+    }
+    const [[savedParticipant]] = await connection.execute(
+      `SELECT id, classroom_id, participant_code, full_name, qr_code,
+              participant_phone, is_active
+         FROM participants WHERE sekolah_id = ? AND id = ?`,
+      [req.schoolUser.sekolah_id, participantId],
+    );
+    if (rosterState?.initialized) {
+      savedParticipant.classroom_id = yearClassroomId;
+      savedParticipant.is_active = yearIsActive;
+    }
+    return savedParticipant;
+  });
   const participantCode = String(participant.participant_code ?? '').trim();
-  if (rosterState?.initialized) {
-    participant.classroom_id = yearClassroomId;
-    participant.is_active = yearIsActive;
-  }
   res.json({
     participant: {
       ...participant,

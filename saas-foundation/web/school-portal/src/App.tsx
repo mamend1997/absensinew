@@ -1028,24 +1028,16 @@ function isActiveParticipant(participant: { is_active?: boolean | number | strin
 }
 
 function findParticipantByScanCode(participants: Participant[], rawCode: string) {
-  const code = normalizeScanCode(rawCode);
+  const code = normalizeScanCode(rawCode).toLocaleUpperCase('id-ID');
   const activeParticipants = participants.filter(isActiveParticipant);
-  const exactMatches = activeParticipants.filter((participant) =>
+  const matches = activeParticipants.filter((participant) =>
     [participant.qr_code, participant.participant_code]
-      .some((candidate) => normalizeScanCode(candidate) === code));
-  if (exactMatches.length > 1) {
-    throw new Error('QR/barcode ini terdaftar pada lebih dari satu peserta.');
-  }
-  if (exactMatches.length === 1) return exactMatches[0];
-
-  const foldedCode = code.toLocaleUpperCase('id-ID');
-  const caseInsensitiveMatches = activeParticipants.filter((participant) =>
-    [participant.qr_code, participant.participant_code]
-      .some((candidate) => normalizeScanCode(candidate).toLocaleUpperCase('id-ID') === foldedCode));
-  if (caseInsensitiveMatches.length > 1) {
+      .some((candidate) =>
+        normalizeScanCode(candidate).toLocaleUpperCase('id-ID') === code));
+  if (matches.length > 1) {
     throw new Error('QR/barcode cocok dengan lebih dari satu peserta.');
   }
-  return caseInsensitiveMatches[0];
+  return matches[0];
 }
 
 function findEmployeeByScanCode(employees: ScannableEmployee[], rawCode: string) {
@@ -4354,15 +4346,13 @@ export default function App() {
           setOfflineMode(true);
         }
       }
-      if (!participant) {
-        employee = findEmployeeByScanCode(scannableEmployees, value);
-      }
-      if (!participant && !employee) {
+      employee = findEmployeeByScanCode(scannableEmployees, value);
+      if (!employee) {
         const cachedEmployees = await db.getAll('employees');
         employee = findEmployeeByScanCode(cachedEmployees, value);
         if (cachedEmployees.length) setScannableEmployees(cachedEmployees);
       }
-      if (!participant && !employee && online && !offlineMode &&
+      if (!employee && online && !offlineMode &&
           (can('scanner.use') || can('school.users.view'))) {
         try {
           const result = await request<unknown>('/school/scanner-employees', session.token);
@@ -4378,6 +4368,11 @@ export default function App() {
           if (!isNetworkUnavailableError(reason)) throw reason;
           setOfflineMode(true);
         }
+      }
+      if (participant && employee) {
+        throw new Error(
+          `QR/barcode ini terdaftar untuk siswa ${participant.full_name} dan pegawai ${employee.full_name}. Perbaiki data sebelum melakukan scan.`,
+        );
       }
       if (!participant && !employee) {
         throw new Error('QR/barcode tidak ditemukan di master peserta lokal. Hubungkan internet dan sinkronkan master peserta terlebih dahulu.');

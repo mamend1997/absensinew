@@ -146,12 +146,15 @@ test('creating a staff record does not create a login account', async (t) => {
     subscription_expired: 0,
   };
   const statements = [];
-  t.mock.method(pool, 'execute', async (sql, parameters = []) => {
+  const execute = async (sql, parameters = []) => {
     statements.push({ sql, parameters });
+    if (sql.includes('SELECT id FROM schools WHERE id = ?')) return [[]];
     if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
-    if (sql.includes("SELECT 'siswa' AS person_type")) {
-      return [parameters.includes('DUPLICATE') ? [{ person_type: 'siswa' }] : []];
+    if (sql.includes('SELECT id, qr_code, participant_code FROM participants')) {
+      return [[{ id: 12, qr_code: 'DUPLICATE', participant_code: 'STU-12' }]];
     }
+    if (sql.includes('SELECT id, qr_code FROM employees') ||
+        sql.includes('SELECT id, qr_code FROM users')) return [[]];
     if (sql.includes('FROM school_academic_years ay') && sql.includes('school_academic_year_data_state')) return [[]];
     if (sql.startsWith('INSERT INTO employees')) return [{ affectedRows: 1 }];
     if (sql.includes('FROM employees WHERE sekolah_id = ? AND id = ?')) {
@@ -167,7 +170,19 @@ test('creating a staff record does not create a login account', async (t) => {
       }]];
     }
     throw new Error(`Unexpected pool query: ${sql}`);
-  });
+  };
+  t.mock.method(pool, 'execute', execute);
+  if (pool.dialect === 'sqlite') {
+    t.mock.method(pool, 'transaction', async (work) => work({ dialect: 'sqlite', execute }));
+  } else {
+    t.mock.method(pool, 'getConnection', async () => ({
+      execute,
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+    }));
+  }
   const server = await startServer();
   const token = signToken({
     kind: 'school_user',
@@ -194,6 +209,13 @@ test('creating a staff record does not create a login account', async (t) => {
     assert.equal(payload.employee.name, 'Pegawai Uji');
     assert.ok(statements.some(({ sql }) => sql.startsWith('INSERT INTO employees')));
     assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO users')));
+    const schoolLockIndex = statements.findIndex(({ sql }) =>
+      sql.includes('SELECT id FROM schools WHERE id = ?'));
+    const scanCodeLookupIndex = statements.findIndex(({ sql }) =>
+      sql.includes('SELECT id, qr_code, participant_code FROM participants'));
+    const employeeInsertIndex = statements.findIndex(({ sql }) => sql.startsWith('INSERT INTO employees'));
+    assert.ok(schoolLockIndex >= 0 && schoolLockIndex < scanCodeLookupIndex);
+    assert.ok(scanCodeLookupIndex < employeeInsertIndex);
 
     const duplicateResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/employees`,
@@ -206,7 +228,7 @@ test('creating a staff record does not create a login account', async (t) => {
         body: JSON.stringify({
           name: 'Pegawai Duplikat',
           position: 'Guru',
-          qr_code: 'DUPLICATE',
+          qr_code: 'ＤＵＰＬＩＣＡＴＥ',
         }),
       },
     );
