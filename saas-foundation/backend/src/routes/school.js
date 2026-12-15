@@ -378,14 +378,23 @@ async function loadAttendanceSettings(schoolId) {
     [schoolId],
   );
   if (yearSettings?.settings_json) {
-    return typeof yearSettings.settings_json === 'string'
+    const savedSettings = typeof yearSettings.settings_json === 'string'
       ? JSON.parse(yearSettings.settings_json)
       : yearSettings.settings_json;
+    if (savedSettings.enforce_check_out_start !== undefined) return savedSettings;
+    const [[base]] = await pool.execute(
+      'SELECT enforce_check_out_start FROM operational_settings WHERE sekolah_id = ?',
+      [schoolId],
+    );
+    return {
+      ...savedSettings,
+      enforce_check_out_start: base?.enforce_check_out_start ?? true,
+    };
   }
   const [[base]] = await pool.execute(
     `SELECT timezone, check_in_deadline, lateness_tolerance_minutes, check_out_start,
-            scan_cooldown_minutes, scan_welcome_message, scan_success_message,
-            scan_failure_message
+            enforce_check_out_start, scan_cooldown_minutes, scan_welcome_message,
+            scan_success_message, scan_failure_message
        FROM operational_settings WHERE sekolah_id = ?`,
     [schoolId],
   );
@@ -436,10 +445,12 @@ function validateAcademicYearSettingsSnapshot(value) {
   }
   const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
   const timezone = value.timezone;
+  const enforceCheckOutStart = value.enforce_check_out_start ?? true;
   try { new Intl.DateTimeFormat('en', { timeZone: timezone }); } catch {
     throw fail(400, 'Timezone pengaturan awal tidak valid.', 'VALIDATION_ERROR');
   }
   if (!timePattern.test(value.check_in_deadline) || !timePattern.test(value.check_out_start) ||
+      ![true, false, 0, 1].includes(enforceCheckOutStart) ||
       !Number.isInteger(value.lateness_tolerance_minutes) ||
       value.lateness_tolerance_minutes < 0 || value.lateness_tolerance_minutes > 180 ||
       !Number.isInteger(value.scan_cooldown_minutes) ||
@@ -496,6 +507,7 @@ function validateAcademicYearSettingsSnapshot(value) {
     check_in_deadline: value.check_in_deadline,
     lateness_tolerance_minutes: value.lateness_tolerance_minutes,
     check_out_start: value.check_out_start,
+    enforce_check_out_start: Boolean(Number(enforceCheckOutStart)),
     scan_cooldown_minutes: value.scan_cooldown_minutes,
     scan_welcome_message: value.scan_welcome_message.trim(),
     scan_success_message: value.scan_success_message.trim(),
@@ -2767,15 +2779,25 @@ router.get('/settings', requireSchoolUser,
       ? JSON.parse(yearSettings.settings_json)
       : yearSettings.settings_json;
     const [[pinState]] = await pool.execute(
-      'SELECT scanner_pin_hash IS NOT NULL AS scanner_pin_configured FROM operational_settings WHERE sekolah_id = ?',
+      `SELECT scanner_pin_hash IS NOT NULL AS scanner_pin_configured,
+              enforce_check_out_start
+         FROM operational_settings WHERE sekolah_id = ?`,
       [req.schoolUser.sekolah_id],
     );
-    res.json({ settings: { ...savedSettings, scanner_pin_configured: Boolean(Number(pinState?.scanner_pin_configured)) } });
+    res.json({
+      settings: {
+        ...savedSettings,
+        enforce_check_out_start: savedSettings.enforce_check_out_start ??
+          Boolean(Number(pinState?.enforce_check_out_start ?? 1)),
+        scanner_pin_configured: Boolean(Number(pinState?.scanner_pin_configured)),
+      },
+    });
     return;
   }
   const [[settings]] = await pool.execute(
     `SELECT timezone, check_in_deadline, lateness_tolerance_minutes, check_out_start,
-            scan_cooldown_minutes, scan_welcome_message, scan_success_message, scan_failure_message,
+            enforce_check_out_start, scan_cooldown_minutes, scan_welcome_message,
+            scan_success_message, scan_failure_message,
             scanner_pin_hash IS NOT NULL AS scanner_pin_configured
        FROM operational_settings WHERE sekolah_id = ?`,
     [req.schoolUser.sekolah_id],
@@ -2844,6 +2866,13 @@ router.put('/settings', requireSchoolUser, requirePermission('settings.operation
   }
   const checkIn = body.check_in_deadline ?? '08:00:00';
   const checkOut = body.check_out_start ?? '15:00:00';
+  if (body.enforce_check_out_start !== undefined &&
+      ![true, false, 0, 1].includes(body.enforce_check_out_start)) {
+    throw fail(400, 'Pengaturan batas jam pulang tidak valid.', 'VALIDATION_ERROR');
+  }
+  const enforceCheckOutStart = body.enforce_check_out_start === undefined
+    ? null
+    : Number(Boolean(body.enforce_check_out_start));
   const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
   if (!timePattern.test(checkIn) || !timePattern.test(checkOut)) throw fail(400, 'Format jam harus HH:mm[:ss].');
   const scanMessages = ['scan_welcome_message', 'scan_success_message', 'scan_failure_message'].map((field) => {
@@ -2885,6 +2914,7 @@ router.put('/settings', requireSchoolUser, requirePermission('settings.operation
     await connection.execute(
       `UPDATE operational_settings SET timezone = ?, check_in_deadline = ?,
         lateness_tolerance_minutes = ?, check_out_start = ?,
+        enforce_check_out_start = COALESCE(?, enforce_check_out_start),
         scan_cooldown_minutes = COALESCE(?, scan_cooldown_minutes),
         scan_welcome_message = COALESCE(?, scan_welcome_message),
         scan_success_message = COALESCE(?, scan_success_message),
@@ -2896,6 +2926,7 @@ router.put('/settings', requireSchoolUser, requirePermission('settings.operation
         checkIn,
         tolerance,
         checkOut,
+        enforceCheckOutStart,
         scanCooldownMinutes ?? null,
         ...scanMessages,
         req.schoolUser.id,
@@ -2947,11 +2978,18 @@ router.put('/settings', requireSchoolUser, requirePermission('settings.operation
         [req.schoolUser.sekolah_id],
       );
     if (activeYear) {
+      const [[savedOperationalSettings]] = await connection.execute(
+        'SELECT enforce_check_out_start FROM operational_settings WHERE sekolah_id = ?',
+        [req.schoolUser.sekolah_id],
+      );
       const settingsSnapshot = validateAcademicYearSettingsSnapshot({
         timezone,
         check_in_deadline: checkIn,
         lateness_tolerance_minutes: tolerance,
         check_out_start: checkOut,
+        enforce_check_out_start: enforceCheckOutStart === null
+          ? Number(savedOperationalSettings?.enforce_check_out_start ?? 1) !== 0
+          : Boolean(enforceCheckOutStart),
         scan_cooldown_minutes: scanCooldownMinutes ?? 5,
         scan_welcome_message: body.scan_welcome_message ?? '',
         scan_success_message: body.scan_success_message ?? '',

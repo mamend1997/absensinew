@@ -386,6 +386,16 @@ export function createSqlitePool(sqlitePath) {
         database.exec('ALTER TABLE users ADD COLUMN profile_photo_data TEXT DEFAULT NULL');
       }
 
+      const operationalSettingsColumns = database.prepare(
+        "SELECT name FROM pragma_table_info('operational_settings')",
+      ).all();
+      if (operationalSettingsColumns.length &&
+          !operationalSettingsColumns.some((column) => column.name === 'enforce_check_out_start')) {
+        database.exec(
+          'ALTER TABLE operational_settings ADD COLUMN enforce_check_out_start INTEGER NOT NULL DEFAULT 1',
+        );
+      }
+
       const syncStateColumns = database.prepare(
         "SELECT name FROM pragma_table_info('school_google_sheets_sync_state')",
       ).all();

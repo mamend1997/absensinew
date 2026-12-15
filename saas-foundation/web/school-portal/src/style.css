@@ -1440,6 +1440,19 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .tag.synced { background: #e6f5eb; color: #1a7448; }
 .form-grid label { font-size: 10px; }
 .settings-form { display: grid; gap: 16px; }
+.checkout-time-policy { display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid #e7eee8; border-radius: 10px; background: #fff; padding: 11px 13px; }
+.checkout-time-policy strong { color: #334b40; font-size: 11px; }
+.checkout-time-policy p { margin: 4px 0 0; color: #65756c; font-size: 10px; line-height: 1.45; }
+.checkout-time-toggle { display: inline-flex; min-width: 70px; align-items: center; justify-content: flex-end; gap: 8px; border: 0; background: transparent; padding: 4px; color: #64736a; cursor: pointer; }
+.checkout-time-toggle:focus-visible { outline: 2px solid #176f4c; outline-offset: 3px; }
+.checkout-time-toggle.is-on { color: #176f4c; }
+.checkout-time-toggle > span:first-child { min-width: 22px; font-size: 10px; font-weight: 700; }
+.checkout-time-toggle-track { position: relative; width: 38px; height: 22px; flex: 0 0 38px; border: 1px solid #cbd5d0; border-radius: 999px; background: #cbd5d0; transition: background-color 160ms ease, border-color 160ms ease; }
+.checkout-time-toggle-track > span { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, .22); transition: transform 160ms ease; }
+.checkout-time-toggle.is-on .checkout-time-toggle-track { border-color: #176f4c; background: #176f4c; }
+.checkout-time-toggle.is-on .checkout-time-toggle-track > span { transform: translateX(16px); }
+.portal-shell .checkout-time-policy strong { font-size: 14px; }
+.portal-shell .checkout-time-policy p { font-size: 13px; }
 .attendance-speech-settings { display: grid; gap: 11px; border-top: 1px solid #edf1ed; padding-top: 14px; }
 .attendance-speech-settings .muted { margin: 4px 0 0; font-size: 10px; line-height: 1.5; }
 .attendance-speech-tests { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1534,6 +1547,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .filter-form .heading-actions { flex-wrap: wrap; }
   .form-grid, .holiday-form .form-grid { grid-template-columns: 1fr; }
   .form-grid .wide { grid-column: auto; }
+  .checkout-time-policy { align-items: flex-start; }
   .schedule-list { grid-template-columns: 1fr; }
   .schedule-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .participant-import .heading-actions { align-items: stretch; flex-direction: column; }

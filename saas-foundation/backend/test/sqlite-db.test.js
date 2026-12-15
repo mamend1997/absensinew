@@ -55,6 +55,17 @@ test('SQLite adapter adds the profile photo column to existing users tables', as
   assert.ok(columns.some((column) => column.column_name === 'profile_photo_data'));
 });
 
+test('SQLite adapter adds checkout enforcement to existing operational settings', async (t) => {
+  const pool = createTestPool(t);
+  await pool.initializeSchema();
+  await pool.execute('ALTER TABLE operational_settings DROP COLUMN enforce_check_out_start');
+
+  await pool.initializeSchema();
+
+  const columns = await pool.getTableColumns('operational_settings');
+  assert.ok(columns.some((column) => column.column_name === 'enforce_check_out_start'));
+});
+
 test('SQLite adapter adds missing employee sync cursors to existing databases', async (t) => {
   const pool = createTestPool(t);
   await pool.initializeSchema();
@@ -118,6 +129,9 @@ test('MySQL runtime migrations upgrade operational settings for online saves', a
   assert.match(holidayMigration, /REFERENCES users \(sekolah_id, id\)/);
   assert.ok(statements.some((sql) =>
     /CREATE TABLE IF NOT EXISTS custom_event_attendance/i.test(sql),
+  ));
+  assert.ok(statements.some((sql) =>
+    /ADD COLUMN enforce_check_out_start BOOLEAN NOT NULL DEFAULT TRUE/i.test(sql),
   ));
 });
 

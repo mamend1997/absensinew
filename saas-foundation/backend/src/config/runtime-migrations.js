@@ -222,6 +222,7 @@ export async function ensureRuntimeMigrations(pool) {
     `);
   }
   const operationalSettingsColumns = [
+    ['enforce_check_out_start', 'BOOLEAN NOT NULL DEFAULT TRUE'],
     ['scan_cooldown_minutes', 'SMALLINT UNSIGNED NOT NULL DEFAULT 5'],
     ['scan_welcome_message', "VARCHAR(255) NOT NULL DEFAULT 'Pindai kartu atau barcode peserta saat melaksanakan absensi'"],
     ['scan_success_message', "VARCHAR(255) NOT NULL DEFAULT 'Terima kasih, {name}. Absensi {status} sudah dicatat.'"],

@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS "operational_settings" (
   "check_in_deadline" TEXT NOT NULL DEFAULT '08:00:00',
   "lateness_tolerance_minutes" INTEGER NOT NULL DEFAULT '0',
   "check_out_start" TEXT NOT NULL DEFAULT '15:00:00',
+  "enforce_check_out_start" INTEGER NOT NULL DEFAULT '1',
   "scanner_pin_hash" TEXT DEFAULT NULL,
   "updated_by" INTEGER DEFAULT NULL,
   "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

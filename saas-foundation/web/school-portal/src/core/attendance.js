@@ -87,7 +87,10 @@ export function calculateAttendance({ eventType, clientTimestamp, participantId,
       schedule?.check_out_start ??
       settings.check_out_start;
     const scheduledSeconds = parseTime(scheduledCheckOut, 'check_out_start');
-    if (eventType === 'check_out' && seconds < scheduledSeconds) {
+    const enforceCheckOutStart = settings.enforce_check_out_start !== false &&
+      settings.enforce_check_out_start !== 0 &&
+      settings.enforce_check_out_start !== '0';
+    if (eventType === 'check_out' && enforceCheckOutStart && seconds < scheduledSeconds) {
       return {
         date,
         status: null,

@@ -153,6 +153,29 @@ test('checkout rejects early normal departure but accepts an authorized early de
   assert.equal(authorizedCheckout.scheduledCheckOut, '15:00:00');
 });
 
+test('checkout can ignore the scheduled start time in server and browser', () => {
+  const settingsWithoutCheckOutLimit = {
+    ...settings,
+    enforce_check_out_start: false,
+  };
+  const serverResult = calculateAttendance({
+    eventType: 'check_out',
+    clientTimestamp: '2026-11-23T07:30:00.000Z',
+    participantId: 'p1',
+    settings: settingsWithoutCheckOutLimit,
+  });
+  const browserResult = calculateBrowserAttendance({
+    eventType: 'check_out',
+    clientTimestamp: '2026-11-23T07:30:00.000Z',
+    participantId: 'p1',
+    settings: settingsWithoutCheckOutLimit,
+  });
+
+  assert.equal(serverResult.status, 'pulang');
+  assert.equal(serverResult.scheduledCheckOut, '15:00:00');
+  assert.deepEqual(browserResult, serverResult);
+});
+
 test('checkout uses a participant-specific departure time for its weekday', () => {
   const participantSettings = {
     ...settings,

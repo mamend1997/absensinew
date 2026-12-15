@@ -386,6 +386,7 @@ interface OperationalSettings {
   check_in_deadline: string;
   lateness_tolerance_minutes: number;
   check_out_start: string;
+  enforce_check_out_start: boolean;
   scan_cooldown_minutes: number;
   scan_welcome_message: string;
   scan_success_message: string;
@@ -645,6 +646,7 @@ const initialSettings: OperationalSettings = {
   check_in_deadline: '08:00:00',
   lateness_tolerance_minutes: 0,
   check_out_start: '15:00:00',
+  enforce_check_out_start: true,
   scan_cooldown_minutes: 5,
   scan_welcome_message: 'Pindai kartu atau barcode peserta saat melaksanakan absensi',
   scan_success_message: 'Terima kasih, {name}. Absensi {status} sudah dicatat.',
@@ -1189,8 +1191,11 @@ function operationalSettingsFromResponse(result: unknown): OperationalSettings {
       .map((item) => ({ ...item, user_id: String(item.user_id) })),
   };
   const cooldownMinutes = Number(parsed.scan_cooldown_minutes);
+  const enforceCheckOutStart = (payload as Record<string, unknown>).enforce_check_out_start;
   return {
     ...parsed,
+    enforce_check_out_start: enforceCheckOutStart !== false &&
+      enforceCheckOutStart !== 0 && enforceCheckOutStart !== '0',
     scan_cooldown_minutes: Number.isInteger(cooldownMinutes) && cooldownMinutes >= 1 && cooldownMinutes <= 60
       ? cooldownMinutes
       : initialSettings.scan_cooldown_minutes,
@@ -9841,9 +9846,30 @@ export default function App() {
                   </>}
                 </div>
                 {page === 'settings-schedule' && <>
+                <div className="checkout-time-policy">
+                  <div>
+                    <strong>Batasi scan pulang sesuai jam</strong>
+                    <p>{operationalForm.enforce_check_out_start
+                      ? 'ON: scan pulang sebelum jadwal ditolak.'
+                      : 'OFF: scan pulang tidak dibatasi jadwal; jam tetap menjadi acuan rekap.'}</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={operationalForm.enforce_check_out_start}
+                    className={`checkout-time-toggle${operationalForm.enforce_check_out_start ? ' is-on' : ''}`}
+                    onClick={() => setOperationalForm((current) => ({
+                      ...current,
+                      enforce_check_out_start: !current.enforce_check_out_start,
+                    }))}
+                  >
+                    <span>{operationalForm.enforce_check_out_start ? 'ON' : 'OFF'}</span>
+                    <span className="checkout-time-toggle-track" aria-hidden="true"><span /></span>
+                  </button>
+                </div>
                 <div>
                   <h2>Jadwal mingguan</h2>
-                  <p className="muted">Scan pertama dicatat masuk; scan berikutnya setelah jeda dicatat pulang dan memperbarui jam pulang sebelumnya. Jeda berlaku per peserta pada hari yang sama dan dapat diatur 1–60 menit. Jam mulai pulang tidak membatasi scan.</p>
+                  <p className="muted">Scan pertama dicatat masuk; scan berikutnya setelah jeda dicatat pulang dan memperbarui jam pulang sebelumnya. Jeda berlaku per peserta pada hari yang sama dan dapat diatur 1–60 menit. {operationalForm.enforce_check_out_start ? 'Scan pulang mengikuti batas jam yang ditetapkan.' : 'Scan pulang dapat dilakukan sebelum jam yang ditetapkan.'}</p>
                 </div>
                 <div className="schedule-list">{weekDays.map((name, weekday) => {
                   const schedule = operationalForm.weekly_schedules.find(

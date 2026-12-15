@@ -93,6 +93,7 @@ test('operational settings bind weekly schedule booleans as SQLite-compatible in
           check_in_deadline: '08:00:00',
           lateness_tolerance_minutes: 5,
           check_out_start: '15:00:00',
+          enforce_check_out_start: false,
           weekly_schedules: Array.from({ length: 7 }, (_value, weekday) => ({
             weekday,
             is_working_day: weekday >= 1 && weekday <= 5,
@@ -102,6 +103,10 @@ test('operational settings bind weekly schedule booleans as SQLite-compatible in
     );
 
     assert.equal(response.status, 200);
+    const operationalSettingsWrite = statements.find(({ sql }) =>
+      sql.includes('UPDATE operational_settings SET timezone = ?'),
+    );
+    assert.equal(operationalSettingsWrite.parameters[4], 0);
     const weeklyScheduleWrites = statements.filter(({ sql }) =>
       sql.includes('INSERT INTO weekly_operational_schedules'),
     );
