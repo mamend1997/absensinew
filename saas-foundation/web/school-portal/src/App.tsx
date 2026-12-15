@@ -6872,10 +6872,17 @@ export default function App() {
       sheet.columns = [
         { header: 'Nama', key: 'name', width: 28 },
         { header: 'Jabatan', key: 'position', width: 24 },
+        { header: 'Jenis Kelamin', key: 'gender', width: 18 },
         { header: 'Nomor HP', key: 'phone', width: 20 },
-        { header: 'NIP/ID', key: 'nip', width: 20 },
+        { header: 'QR / Barcode', key: 'qr_code', width: 28 },
       ];
-      sheet.addRow({ name: 'Contoh Nama Pegawai', position: 'Guru', phone: '081234567890', nip: '198001012020011001' });
+      sheet.addRow({
+        name: 'Contoh Nama Pegawai',
+        position: 'Guru',
+        gender: 'Laki-laki',
+        phone: '081234567890',
+        qr_code: 'KODE-QR-PEGAWAI',
+      });
       sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
       sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315CF4' } };
       const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
@@ -6940,7 +6947,16 @@ export default function App() {
         const text = await file.text();
         text.split(/\r?\n/).slice(1).forEach((line) => {
           const columns = line.split(',').map((value) => value.trim().replace(/^"|"$/g, ''));
-          if (columns.some(Boolean)) rows.push({ id: `staff-local-${Date.now()}-${rows.length}`, name: columns[0] ?? '', position: columns[1] ?? '', phone: numericDigits(columns[2] ?? ''), nip: columns[3] ?? '', is_local: true });
+          if (columns.some(Boolean)) rows.push({
+            id: `staff-local-${Date.now()}-${rows.length}`,
+            name: columns[0] ?? '',
+            position: columns[1] ?? '',
+            gender: columns[2] ?? '',
+            phone: numericDigits(columns[3] ?? ''),
+            qr_code: columns[4] ?? '',
+            nip: '',
+            is_local: true,
+          });
         });
       } else {
         const ExcelJS = await loadExcelJS();
@@ -6953,8 +6969,10 @@ export default function App() {
             id: `staff-local-${Date.now()}-${rows.length}`,
             name: String(row.getCell(1).text ?? '').trim(),
             position: String(row.getCell(2).text ?? '').trim(),
-            phone: numericDigits(String(row.getCell(3).text ?? '').trim()),
-            nip: String(row.getCell(4).text ?? '').trim(),
+            gender: String(row.getCell(3).text ?? '').trim(),
+            phone: numericDigits(String(row.getCell(4).text ?? '').trim()),
+            qr_code: String(row.getCell(5).text ?? '').trim(),
+            nip: '',
             is_local: true,
           });
         });
