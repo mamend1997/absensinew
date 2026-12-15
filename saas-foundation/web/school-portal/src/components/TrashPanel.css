@@ -2,6 +2,23 @@
   padding: 18px;
 }
 
+.settings-trash-panel th:first-child,
+.settings-trash-panel td:first-child {
+  width: 42px;
+  text-align: center;
+}
+
+.settings-trash-panel input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.settings-trash-panel input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
 .settings-trash-panel .trash-actions {
   display: flex;
   justify-content: center;
@@ -60,6 +77,48 @@
   margin: 0 0 12px;
 }
 
+.trash-selection-bar {
+  position: fixed;
+  right: 28px;
+  bottom: 24px;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #dce3ef;
+  border-radius: 999px;
+  background: #fff;
+  padding: 9px 11px 9px 16px;
+  box-shadow: 0 12px 35px rgba(15, 28, 45, .18);
+  color: #34435c;
+  font-size: 12px;
+}
+
+.trash-selection-bar button {
+  min-height: 34px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 14px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.trash-selection-bar .trash-selection-clear {
+  background: #eef3ff;
+  color: #2563eb;
+}
+
+.trash-selection-bar .trash-selection-delete {
+  background: #b42318;
+  color: #fff;
+}
+
+.trash-selection-bar button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
 @media (max-width: 700px) {
   .settings-trash-panel {
     padding: 12px;
@@ -67,5 +126,15 @@
 
   .settings-trash-panel .trash-actions {
     align-items: center;
+  }
+
+  .trash-selection-bar {
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 12px;
+    justify-content: space-between;
+    gap: 8px;
+    border-radius: 16px;
+    padding: 8px 10px;
   }
 }

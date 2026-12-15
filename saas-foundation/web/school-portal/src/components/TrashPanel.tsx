@@ -71,6 +71,10 @@ function displayDate(value: string, timeZone: string) {
     : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date);
 }
 
+function trashItemKey(item: DisplayTrashItem) {
+  return `${'isLocal' in item ? 'local' : 'server'}:${item.id}`;
+}
+
 export default function TrashPanel({
   token,
   timeZone,
@@ -85,6 +89,7 @@ export default function TrashPanel({
   const [items, setItems] = useState<TrashItem[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
 
   async function loadItems() {
     const result = await request<{ items: TrashItem[] }>('/school/trash', token);
@@ -109,6 +114,8 @@ export default function TrashPanel({
     ...items,
     ...localItems.map((item) => ({ ...item, isLocal: true as const })),
   ].sort((a, b) => parseTimestamp(b.deleted_at).getTime() - parseTimestamp(a.deleted_at).getTime());
+  const selectedItems = displayItems.filter((item) => selectedKeys.has(trashItemKey(item)));
+  const allItemsSelected = displayItems.length > 0 && selectedItems.length === displayItems.length;
 
   async function restoreItem(item: DisplayTrashItem) {
     if (busy || !await requestConfirmation({
@@ -125,6 +132,11 @@ export default function TrashPanel({
         await request('/school/trash/' + encodeURIComponent(item.id) + '/restore', token, { method: 'POST' });
         await onRestored?.(item.item_type);
       }
+      setSelectedKeys((current) => {
+        const next = new Set(current);
+        next.delete(trashItemKey(item));
+        return next;
+      });
       await loadItems();
       onNotice('Data berhasil dipulihkan.');
     } catch (reason) {
@@ -148,10 +160,60 @@ export default function TrashPanel({
       } else {
         await request('/school/trash/' + encodeURIComponent(item.id), token, { method: 'DELETE' });
       }
+      setSelectedKeys((current) => {
+        const next = new Set(current);
+        next.delete(trashItemKey(item));
+        return next;
+      });
       await loadItems();
       onNotice('Data berhasil dihapus permanen.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Data gagal dihapus permanen.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function permanentlyDeleteSelected() {
+    if (busy || !selectedItems.length || !await requestConfirmation({
+      title: 'Hapus permanen terpilih?',
+      message: `Hapus permanen ${selectedItems.length} item terpilih? Data tidak dapat dipulihkan.`,
+      confirmLabel: 'Hapus permanen',
+    })) return;
+
+    setBusy(true);
+    setError('');
+    const failedItems: Array<{ item: DisplayTrashItem; message: string }> = [];
+    let deletedCount = 0;
+    try {
+      for (const item of selectedItems) {
+        try {
+          if ('isLocal' in item) {
+            await onDeleteLocal(item.id);
+          } else {
+            await request('/school/trash/' + encodeURIComponent(item.id), token, { method: 'DELETE' });
+          }
+          deletedCount += 1;
+        } catch (reason) {
+          failedItems.push({
+            item,
+            message: reason instanceof Error ? reason.message : 'Gagal dihapus.',
+          });
+        }
+      }
+
+      setSelectedKeys(new Set(failedItems.map(({ item }) => trashItemKey(item))));
+      await loadItems();
+      if (failedItems.length) {
+        setError(`${deletedCount} item berhasil dihapus; ${failedItems.length} gagal: ${failedItems.map(({ item, message }) => `${item.summary} (${message})`).join('; ')}`);
+      } else {
+        onNotice(`${deletedCount} item berhasil dihapus permanen.`);
+      }
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'Kotak sampah gagal diperbarui.';
+      setError(deletedCount
+        ? `${deletedCount} item berhasil dihapus, tetapi kotak sampah gagal diperbarui: ${message}`
+        : message);
     } finally {
       setBusy(false);
     }
@@ -164,6 +226,19 @@ export default function TrashPanel({
         <table>
           <thead>
             <tr>
+              <th>
+                <input
+                  type="checkbox"
+                  aria-label="Pilih semua item sampah"
+                  checked={allItemsSelected}
+                  disabled={busy || !displayItems.length}
+                  onChange={(event) => setSelectedKeys(
+                    event.target.checked
+                      ? new Set(displayItems.map(trashItemKey))
+                      : new Set(),
+                  )}
+                />
+              </th>
               <th>No</th>
               <th>Jenis data</th>
               <th>Ringkasan</th>
@@ -175,7 +250,21 @@ export default function TrashPanel({
           </thead>
           <tbody>
             {displayItems.map((item, index) => (
-              <tr key={`${'isLocal' in item ? 'local' : 'server'}-${item.id}`}>
+              <tr key={trashItemKey(item)}>
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={`Pilih ${item.summary}`}
+                    checked={selectedKeys.has(trashItemKey(item))}
+                    disabled={busy}
+                    onChange={(event) => setSelectedKeys((current) => {
+                      const next = new Set(current);
+                      if (event.target.checked) next.add(trashItemKey(item));
+                      else next.delete(trashItemKey(item));
+                      return next;
+                    })}
+                  />
+                </td>
                 <td>{index + 1}</td>
                 <td>{typeLabels[item.item_type] ?? item.item_type}</td>
                 <td>{item.summary}</td>
@@ -192,10 +281,19 @@ export default function TrashPanel({
                 </td>
               </tr>
             ))}
-            {!displayItems.length && <tr><td colSpan={7} className="empty">Kotak sampah kosong.</td></tr>}
+            {!displayItems.length && <tr><td colSpan={8} className="empty">Kotak sampah kosong.</td></tr>}
           </tbody>
         </table>
       </div>
+      {selectedItems.length > 0 && <div className="trash-selection-bar" role="toolbar" aria-label="Aksi item sampah terpilih">
+        <span>{selectedItems.length} item dipilih</span>
+        <button type="button" className="trash-selection-clear" disabled={busy} onClick={() => setSelectedKeys(new Set())}>
+          Batal
+        </button>
+        <button type="button" className="trash-selection-delete" disabled={busy} onClick={() => void permanentlyDeleteSelected()}>
+          Hapus terpilih
+        </button>
+      </div>}
     </section>
   );
 }
