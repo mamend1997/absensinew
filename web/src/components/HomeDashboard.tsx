@@ -10,13 +10,13 @@ interface HomeDashboardProps {
   onNavigate: (page: string) => void;
 }
 
-function todayInTimeZone(timeZone: string): string {
+function todayInTimeZone(timeZone: string, date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(date);
   const value = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
   return `${value.year}-${value.month}-${value.day}`;
 }
@@ -30,13 +30,33 @@ export default function HomeDashboard({
 }: HomeDashboardProps) {
   const [report, setReport] = useState<ReportResponse | null>(null);
   const timeZone = settings?.timezone ?? 'Asia/Jakarta';
+  const [today, setToday] = useState(() => todayInTimeZone('Asia/Jakarta'));
 
   useEffect(() => {
-    const date = todayInTimeZone(timeZone);
-    void api<ReportResponse>(`/absensi/rekap?start_date=${date}&end_date=${date}`)
-      .then(setReport)
-      .catch(() => setReport(null));
+    const updateToday = () => setToday(todayInTimeZone(timeZone));
+    updateToday();
+    const timer = window.setInterval(updateToday, 60_000);
+    return () => window.clearInterval(timer);
   }, [timeZone]);
+
+  useEffect(() => {
+    let active = true;
+    const loadToday = () => {
+      void api<ReportResponse>(`/absensi/rekap?start_date=${today}&end_date=${today}`)
+        .then((result) => { if (active) setReport(result); })
+        .catch((reason: unknown) => {
+          if (!active) return;
+          console.error('Ringkasan absensi hari ini gagal dimuat.', reason);
+          setReport(null);
+        });
+    };
+    loadToday();
+    const timer = window.setInterval(loadToday, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [today]);
 
   const studentCount = useMemo(() =>
     participants.filter((participant) => participant.is_active === true || participant.is_active === 1).length,

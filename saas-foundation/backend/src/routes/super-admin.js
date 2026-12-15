@@ -528,6 +528,7 @@ router.get('/settings/backup', asyncRoute(async (req, res) => {
     : null;
   const chatId = credentials?.chat_id ?? '';
   res.json({
+    backup_timezone: config.backupTimezone,
     enabled: Boolean(Number(settings?.enabled)),
     backup_time: settings?.backup_time ?? '02:00',
     bot_configured: Boolean(credentials?.bot_token && chatId),
@@ -586,6 +587,7 @@ router.put('/settings/backup', asyncRoute(async (req, res) => {
     : null;
   const chatIdHint = credentials?.chat_id ?? '';
   res.json({
+    backup_timezone: config.backupTimezone,
     enabled: Boolean(Number(updated.enabled)),
     backup_time: updated.backup_time,
     bot_configured: Boolean(credentials?.bot_token && chatIdHint),
@@ -684,6 +686,7 @@ router.get('/schools', asyncRoute(async (req, res) => {
 router.get('/subscription-payments', asyncRoute(async (req, res) => {
   const [rows] = await pool.execute(
     `SELECT o.order_id, o.sekolah_id AS school_id, s.name AS school_name,
+            s.timezone AS school_timezone,
             o.provider, o.plan, o.amount, o.status, o.provider_reference,
             o.paid_at, o.created_at
        FROM subscription_payment_orders o

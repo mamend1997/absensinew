@@ -12,6 +12,7 @@ interface School {
   name: string;
   slug: string;
   school_code: string;
+  timezone: string;
   subscription_status: SubscriptionStatus;
   trial_ends_at: string | null;
   subscription_expires_at: string | null;
@@ -25,6 +26,7 @@ interface SubscriptionPayment {
   order_id: string;
   school_id: string;
   school_name: string;
+  school_timezone: string | null;
   provider: 'xendit' | 'duitku' | 'kasera';
   plan: 'monthly' | 'lifetime';
   amount: number;
@@ -122,6 +124,7 @@ interface PaymentGatewayForm {
 }
 
 interface PlatformBackupSettings {
+  backup_timezone: string;
   enabled: boolean;
   backup_time: string;
   bot_configured: boolean;
@@ -145,6 +148,43 @@ interface PlatformAuditLog {
   ip_address: string | null;
   user_agent: string | null;
   created_at: string;
+}
+
+function formatPlatformTimestamp(value: string, timeZone: string): string {
+  const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+    ? value
+    : `${value.replace(' ', 'T')}Z`;
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date);
+}
+
+function dateInTimeZone(timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function formatSchoolDate(value: string, timeZone: string): string {
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const timestamp = dateOnly
+    ? `${value}T00:00:00Z`
+    : /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+      ? value
+      : `${value.replace(' ', 'T')}Z`;
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('id-ID', {
+      dateStyle: 'medium',
+      timeZone: dateOnly ? 'UTC' : timeZone,
+    }).format(date);
 }
 
 type LoginView = 'login' | 'forgot-password' | 'reset-password';
@@ -304,6 +344,7 @@ export default function App() {
   });
   const [paymentGatewayBusy, setPaymentGatewayBusy] = useState(false);
   const [backupSettings, setBackupSettings] = useState<PlatformBackupSettings>({
+    backup_timezone: 'Asia/Jakarta',
     enabled: false,
     backup_time: '02:00',
     bot_configured: false,
@@ -1104,7 +1145,7 @@ export default function App() {
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = url;
-      link.download = `ruang-hadir-platform-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = `ruang-hadir-platform-backup-${dateInTimeZone(backupSettings.backup_timezone)}.json`;
       link.click();
       URL.revokeObjectURL(url);
       setNotice('File backup JSON berhasil diunduh. Simpan di tempat yang aman.');
@@ -1621,7 +1662,7 @@ export default function App() {
             </span>
             <p className="muted backup-run-status">
               Status terakhir: <strong>{backupSettings.last_status}</strong>
-              {backupSettings.last_run_at ? ` · ${new Date(backupSettings.last_run_at).toLocaleString('id-ID')}` : ''}
+              {backupSettings.last_run_at ? ` · ${formatPlatformTimestamp(backupSettings.last_run_at, backupSettings.backup_timezone)}` : ''}
               {backupSettings.last_error ? ` · ${backupSettings.last_error}` : ''}
             </p>
           </div>
@@ -1790,7 +1831,7 @@ export default function App() {
                       </div>
                     </td>
                     <td><input className="quota-input" type="number" min={1} value={school.participant_quota} onChange={(event) => setSchools((current) => current.map((item) => item.id === school.id ? { ...item, participant_quota: Number(event.target.value) } : item))} /></td>
-                    <td>{school.subscription_status === 'lifetime' ? 'Selamanya' : school.subscription_expires_at ? new Date(school.subscription_expires_at).toLocaleDateString('id-ID') : school.trial_ends_at ? `Trial s/d ${new Date(school.trial_ends_at).toLocaleDateString('id-ID')}` : '—'}</td>
+                    <td>{school.subscription_status === 'lifetime' ? 'Selamanya' : school.subscription_expires_at ? formatSchoolDate(school.subscription_expires_at, school.timezone) : school.trial_ends_at ? `Trial s/d ${formatSchoolDate(school.trial_ends_at, school.timezone)}` : '—'}</td>
                     <td>
                       <div className="code-actions">
                         <input
@@ -1836,7 +1877,7 @@ export default function App() {
                     <td>{payment.provider}</td>
                     <td>Rp{payment.amount.toLocaleString('id-ID')}</td>
                     <td>{payment.provider_reference ?? '—'}</td>
-                    <td>{payment.paid_at ? new Date(payment.paid_at).toLocaleString('id-ID') : '—'}</td>
+                    <td>{payment.paid_at ? formatPlatformTimestamp(payment.paid_at, payment.school_timezone || 'Asia/Jakarta') : '—'}</td>
                   </tr>
                 ))}
                 {!subscriptionPayments.length && <tr><td colSpan={6} className="empty">Belum ada pembayaran berhasil.</td></tr>}

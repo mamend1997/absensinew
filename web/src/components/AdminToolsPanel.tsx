@@ -33,6 +33,7 @@ interface BackupSchedule {
 }
 
 interface AdminToolsPanelProps {
+  timeZone: string;
   showToast: (message: string, type?: 'success' | 'error') => void;
   onRestored: () => void;
 }
@@ -40,9 +41,22 @@ interface AdminToolsPanelProps {
 const RESTORE_CONFIRMATION = 'PULIHKAN DATABASE';
 const BACKUP_MAX_BYTES = 25 * 1024 * 1024;
 
-function displayDate(value: string): string {
+function dateInTimeZone(timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function displayDate(value: string, timeZone: string): string {
   const date = new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`);
-  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString('id-ID');
+  return Number.isNaN(date.valueOf())
+    ? value
+    : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date);
 }
 
 function jsonLabel(value: unknown): string {
@@ -50,7 +64,7 @@ function jsonLabel(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-export default function AdminToolsPanel({ showToast, onRestored }: AdminToolsPanelProps) {
+export default function AdminToolsPanel({ timeZone, showToast, onRestored }: AdminToolsPanelProps) {
   const [activity, setActivity] = useState<ActivityResponse | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -111,7 +125,7 @@ export default function AdminToolsPanel({ showToast, onRestored }: AdminToolsPan
       });
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = `ruang-hadir-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = `ruang-hadir-backup-${dateInTimeZone(timeZone)}.json`;
       link.click();
       URL.revokeObjectURL(link.href);
       showToast('File backup database berhasil diunduh.');
@@ -177,7 +191,7 @@ export default function AdminToolsPanel({ showToast, onRestored }: AdminToolsPan
       if (uploadRef.current) uploadRef.current.value = '';
       showToast(
         `Database berhasil dipulihkan${result.backup_created_at
-          ? ` dari backup ${displayDate(result.backup_created_at)}`
+          ? ` dari backup ${displayDate(result.backup_created_at, timeZone)}`
           : ''}. Silakan masuk kembali untuk memuat ulang data.`,
       );
       await refreshActivity();
@@ -301,7 +315,7 @@ export default function AdminToolsPanel({ showToast, onRestored }: AdminToolsPan
           <label>Chat ID / channel<input value={chatId} onChange={(event) => setChatId(event.target.value)} placeholder={backupSchedule?.chat_id_hint || 'Chat ID tujuan notifikasi'} /></label>
           {backupSchedule && <p className="muted backup-status">
             Status: <strong>{backupSchedule.last_status}</strong>
-            {backupSchedule.last_run_at ? ` · terakhir ${displayDate(backupSchedule.last_run_at)}` : ''}
+            {backupSchedule.last_run_at ? ` · terakhir ${displayDate(backupSchedule.last_run_at, timeZone)}` : ''}
             {backupSchedule.last_error ? ` · ${backupSchedule.last_error}` : ''}
           </p>}
           {backupSchedule && ['success', 'notification_failed'].includes(backupSchedule.last_status) && (
@@ -336,7 +350,7 @@ export default function AdminToolsPanel({ showToast, onRestored }: AdminToolsPan
             <tbody>
               {(activity?.logs ?? []).map((log) => (
                 <tr key={log.id}>
-                  <td>{displayDate(log.created_at)}</td>
+                  <td>{displayDate(log.created_at, timeZone)}</td>
                   <td><strong>{log.actor_display_name}</strong><small>{log.actor_username}</small></td>
                   <td>{log.action}</td>
                   <td>{log.entity_type}{log.entity_id ? ` · ${log.entity_id}` : ''}</td>

@@ -596,8 +596,8 @@ export default function ScannerPanel({
                   <small>{record.participant_code} · {record.classroom_name} · {record.jenis_absen}</small>
                 </div>
                 <div className="history-time">
-                  <strong>{new Date(record.client_timestamp).toLocaleDateString('id-ID')}</strong>
-                  <small>{new Date(record.client_timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</small>
+                  <strong>{new Date(record.client_timestamp).toLocaleDateString('id-ID', { timeZone: settings?.timezone ?? 'Asia/Jakarta' })}</strong>
+                  <small>{new Date(record.client_timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: settings?.timezone ?? 'Asia/Jakarta' })}</small>
                 </div>
                 <span className={`sync-label ${record.status_sync}`}>
                   {record.status_sync === 'synced' ? 'terkirim' : 'pending'}

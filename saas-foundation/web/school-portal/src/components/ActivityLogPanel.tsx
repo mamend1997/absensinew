@@ -5,6 +5,7 @@ import './ActivityLogPanel.css';
 
 interface ActivityLogPanelProps {
   schoolId: string;
+  timeZone: string;
   onNotice: (message: string) => void;
   requestConfirmation: (dialog: {
     title: string;
@@ -13,12 +14,14 @@ interface ActivityLogPanelProps {
   }) => Promise<boolean>;
 }
 
-function activityTime(timestamp: string): string {
+function activityTime(timestamp: string, timeZone: string): string {
   const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString('id-ID');
+  return Number.isNaN(date.getTime())
+    ? timestamp
+    : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date);
 }
 
-export default function ActivityLogPanel({ schoolId, onNotice, requestConfirmation }: ActivityLogPanelProps) {
+export default function ActivityLogPanel({ schoolId, timeZone, onNotice, requestConfirmation }: ActivityLogPanelProps) {
   const [entries, setEntries] = useState<ActivityLogEntry[]>(() => readActivityLogs(schoolId));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -74,7 +77,7 @@ export default function ActivityLogPanel({ schoolId, onNotice, requestConfirmati
             <div className="activity-log-card-content">
               <div className="activity-log-card-heading">
                 <strong>{entry.action}</strong>
-                <time dateTime={entry.timestamp}>{activityTime(entry.timestamp)}</time>
+                <time dateTime={entry.timestamp}>{activityTime(entry.timestamp, timeZone)}</time>
               </div>
               <p>{entry.target}</p>
               {entry.note && <small>{entry.note}</small>}

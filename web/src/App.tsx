@@ -465,6 +465,7 @@ export default function App() {
         )}
         {page === 'audit-backup' && user.role === 'admin' && (
           <AdminToolsPanel
+            timeZone={settings?.timezone ?? 'Asia/Jakarta'}
             showToast={showToast}
             onRestored={() => {
               window.setTimeout(() => window.location.reload(), 1500);

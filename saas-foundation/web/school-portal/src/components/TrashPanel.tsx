@@ -32,6 +32,7 @@ type ApiRequest = <T>(path: string, token: string, options?: RequestOptions) => 
 
 interface TrashPanelProps {
   token: string;
+  timeZone: string;
   request: ApiRequest;
   requestConfirmation: (dialog: {
     title: string;
@@ -59,13 +60,20 @@ const typeLabels: Record<string, string> = {
   attendance_exception: 'Status kehadiran',
 };
 
-function displayDate(value: string) {
-  const date = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('id-ID');
+function parseTimestamp(value: string) {
+  return new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
+}
+
+function displayDate(value: string, timeZone: string) {
+  const date = parseTimestamp(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date);
 }
 
 export default function TrashPanel({
   token,
+  timeZone,
   request,
   requestConfirmation,
   onNotice,
@@ -100,7 +108,7 @@ export default function TrashPanel({
   const displayItems: DisplayTrashItem[] = [
     ...items,
     ...localItems.map((item) => ({ ...item, isLocal: true as const })),
-  ].sort((a, b) => new Date(b.deleted_at).getTime() - new Date(a.deleted_at).getTime());
+  ].sort((a, b) => parseTimestamp(b.deleted_at).getTime() - parseTimestamp(a.deleted_at).getTime());
 
   async function restoreItem(item: DisplayTrashItem) {
     if (busy || !await requestConfirmation({
@@ -171,7 +179,7 @@ export default function TrashPanel({
                 <td>{index + 1}</td>
                 <td>{typeLabels[item.item_type] ?? item.item_type}</td>
                 <td>{item.summary}</td>
-                <td>{displayDate(item.deleted_at)}</td>
+                <td>{displayDate(item.deleted_at, timeZone)}</td>
                 <td>{item.actor_name}</td>
                 <td>{item.remaining_days}</td>
                 <td className="trash-actions">

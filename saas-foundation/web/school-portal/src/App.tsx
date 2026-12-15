@@ -694,7 +694,7 @@ const extracurricularCategories = [
   'Olahraga',
   'Seni dan Budaya',
 ];
-const initialDate = new Date().toISOString().slice(0, 10);
+const initialDate = dateInTimeZone(new Date(), initialSettings.timezone || 'Asia/Jakarta');
 function dateInTimeZone(date: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -1302,7 +1302,7 @@ function dailyAttendanceKey(participantId: string, attendanceDate: string, perso
   return `${personType === 'employee' ? 'employee:' : ''}${participantId}:${attendanceDate}`;
 }
 
-function toLocalTime(value?: string | null) {
+function toLocalTime(value: string | null | undefined, timeZone = 'Asia/Jakarta') {
   if (!value) return '—';
   const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
     ? value
@@ -1310,7 +1310,7 @@ function toLocalTime(value?: string | null) {
   const date = new Date(timestamp);
   return Number.isNaN(date.getTime())
     ? value
-    : date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    : date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone });
 }
 
 function formatSyncDateTime(value: string, timeZone: string) {
@@ -1329,6 +1329,21 @@ function formatSyncDateTime(value: string, timeZone: string) {
     second: '2-digit',
     hourCycle: 'h23',
     timeZoneName: 'short',
+  }).format(date);
+}
+
+function formatSchoolDate(value: string, timeZone: string) {
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const timestamp = dateOnly
+    ? `${value}T00:00:00Z`
+    : /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+      ? value
+      : `${value.replace(' ', 'T')}Z`;
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('id-ID', {
+    dateStyle: 'medium',
+    timeZone: dateOnly ? 'UTC' : timeZone,
   }).format(date);
 }
 
@@ -1436,6 +1451,7 @@ function downloadReport(
   rows: MonthlyReportRow[],
   period: 'daily' | 'monthly',
   periodValue: string,
+  timeZone: string,
 ) {
   const headers = period === 'daily'
     ? ['No', 'Nama', 'Kelas', 'Tanggal', 'Masuk', 'Menit telat', 'Keluar', 'Selisih menit keluar']
@@ -1448,9 +1464,9 @@ function downloadReport(
         row.participant_name,
         row.classroom_name,
         row.attendance_date,
-        row.check_in_at ? toLocalTime(row.check_in_at) : '',
+        row.check_in_at ? toLocalTime(row.check_in_at, timeZone) : '',
         reportLateMinutes(row),
-        row.check_out_at ? toLocalTime(row.check_out_at) : '',
+        row.check_out_at ? toLocalTime(row.check_out_at, timeZone) : '',
         formatCheckoutDifference(row.checkout_diff_minutes),
       ];
       return period === 'daily'
@@ -3408,7 +3424,7 @@ export default function App() {
           'Nama tidak tersedia',
         participant_id: scan.id_peserta,
         attendance_date: formatAttendanceDate(scan.attendance_date),
-        client_timestamp: toLocalTime(scan.client_timestamp),
+        client_timestamp: toLocalTime(scan.client_timestamp, settings.timezone),
         event_type: scan.jenis_absen === 'custom_event'
           ? `Event · ${scan.custom_event_name ?? scan.custom_event_id ?? 'Event'}`
           : scan.jenis_absen === 'check_in'
@@ -3432,7 +3448,7 @@ export default function App() {
       to: `J${sortedScans.length + 1}`,
     };
     const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
-    const filename = `riwayat-scan-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const filename = `riwayat-scan-${dateInTimeZone(new Date(), settings.timezone)}.xlsx`;
     return {
       blob: new Blob([bytes.buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -6085,8 +6101,8 @@ export default function App() {
             row.classroom_name,
             row.attendance_date,
             'Izin Keluar',
-            row.permission_out_at ? toLocalTime(row.permission_out_at) : '',
-            row.permission_in_at ? toLocalTime(row.permission_in_at) : '',
+            row.permission_out_at ? toLocalTime(row.permission_out_at, settings.timezone) : '',
+            row.permission_in_at ? toLocalTime(row.permission_in_at, settings.timezone) : '',
             row.duration_minutes ?? '',
             '',
             row.permission_in_at ? 'Kembali' : 'Berjalan',
@@ -6112,8 +6128,8 @@ export default function App() {
             attendanceSheet.addRow(options.tab === 'participants'
               ? [
                 attendanceNumber++, target.name, target.group, date,
-                row?.check_in_at ? toLocalTime(row.check_in_at) : '',
-                row?.check_out_at ? toLocalTime(row.check_out_at) : '',
+                row?.check_in_at ? toLocalTime(row.check_in_at, settings.timezone) : '',
+                row?.check_out_at ? toLocalTime(row.check_out_at, settings.timezone) : '',
                 row?.late_minutes ?? row?.menit_terlambat ?? 0,
                 exportStatusPresent(code) ? 1 : 0,
                 code === 'TL' ? 1 : 0,
@@ -6125,8 +6141,8 @@ export default function App() {
               ]
               : [
                 attendanceNumber++, target.name, target.group, date,
-                row?.check_in_at ? toLocalTime(row.check_in_at) : '',
-                row?.check_out_at ? toLocalTime(row.check_out_at) : '',
+                row?.check_in_at ? toLocalTime(row.check_in_at, settings.timezone) : '',
+                row?.check_out_at ? toLocalTime(row.check_out_at, settings.timezone) : '',
                 row?.late_minutes ?? row?.menit_terlambat ?? 0,
                 exportStatusPresent(code) ? 1 : 0,
                 code === 'TL' ? 1 : 0,
@@ -6220,7 +6236,7 @@ export default function App() {
           participant.classroom_name || 'Tanpa kelas',
           date,
           attendance ? 'Hadir' : completedDates.has(date) ? 'Alfa' : '-',
-          attendance ? toLocalTime(attendance.client_timestamp_utc) : '',
+          attendance ? toLocalTime(attendance.client_timestamp_utc, settings.timezone) : '',
           attendance ? attendance.scan_method === 'MANUAL_INPUT' ? 'Input manual' : 'Scan' : '',
         ]);
       }));
@@ -7786,7 +7802,7 @@ export default function App() {
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = url;
-      link.download = `ruang-hadir-school-${session.school.school_code}-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = `ruang-hadir-school-${session.school.school_code}-backup-${dateInTimeZone(new Date(), settings.timezone)}.json`;
       link.click();
       URL.revokeObjectURL(url);
       setMessage('Backup sekolah berhasil diunduh. Simpan file dengan aman; akun dan langganan tidak disertakan.');
@@ -8640,7 +8656,7 @@ export default function App() {
         <>
           <div className="panel billing-status-panel">
             <div><small>Status langganan</small><strong>{billingData.subscription.status === 'lifetime' ? 'Lifetime' : billingData.subscription.expired ? 'Kedaluwarsa' : billingData.subscription.status === 'trial' ? 'Uji coba' : 'Aktif'}</strong></div>
-            <div><small>Masa berlaku</small><strong>{billingData.subscription.status === 'lifetime' ? 'Selamanya' : billingData.subscription.expires_at ? new Date(billingData.subscription.expires_at).toLocaleDateString('id-ID') : billingData.subscription.trial_ends_at ? new Date(billingData.subscription.trial_ends_at).toLocaleDateString('id-ID') : 'Belum ditentukan'}</strong></div>
+            <div><small>Masa berlaku</small><strong>{billingData.subscription.status === 'lifetime' ? 'Selamanya' : billingData.subscription.expires_at ? formatSchoolDate(billingData.subscription.expires_at, settings.timezone) : billingData.subscription.trial_ends_at ? formatSchoolDate(billingData.subscription.trial_ends_at, settings.timezone) : 'Belum ditentukan'}</strong></div>
           </div>
           {billingData.subscription.status !== 'lifetime' && (
             <form className="panel billing-form" onSubmit={(event) => void saveBillingEmail(event)}>
@@ -8687,7 +8703,7 @@ export default function App() {
           <div className="panel">
             <div className="section-title"><div><h2>Riwayat tagihan</h2></div><button className="button secondary" onClick={() => void loadBillingData()}>Muat ulang</button></div>
             <div className="table-scroll"><table><thead><tr><th>Order</th><th>Paket</th><th>Provider</th><th>Jumlah</th><th>Status</th><th>Tanggal</th><th>Link</th></tr></thead><tbody>
-              {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}</td><td>{new Date(order.created_at).toLocaleString('id-ID')}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td></tr>)}
+              {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}</td><td>{formatSyncDateTime(order.created_at, settings.timezone)}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td></tr>)}
               {!billingData.orders.length && <tr><td colSpan={7} className="empty">Belum ada tagihan.</td></tr>}
             </tbody></table></div>
           </div>
@@ -8750,7 +8766,7 @@ export default function App() {
                         <strong>{entry.action}</strong>
                         <span>{entry.target}</span>
                         {entry.note && <small>{entry.note}</small>}
-                        <time dateTime={entry.timestamp} data-tooltip={new Date(entry.timestamp).toLocaleString('id-ID')}>
+                        <time dateTime={entry.timestamp} data-tooltip={new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: settings.timezone }).format(new Date(entry.timestamp))}>
                           {notificationRelativeTime(entry.timestamp)}
                         </time>
                       </span>
@@ -8945,6 +8961,8 @@ export default function App() {
                   : <LocalQueueList
                     schoolId={session.school.id}
                     refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
+                    timeZone={settings.timezone}
+                    todayDate={dashboardTodayDate}
                     todayOnly
                     compact
                   />}
@@ -9022,8 +9040,8 @@ export default function App() {
                     <div className="scan-brand-copy">
                       <strong>{displayApplicationName}</strong>
                       <div className="scan-date-time">
-                        <span className="scan-date">{scanClock.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
-                        <span className="scan-clock">{scanClock.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+                        <span className="scan-date">{scanClock.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: settings.timezone })}</span>
+                        <span className="scan-clock">{scanClock.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: settings.timezone })}</span>
                       </div>
                     </div>
                   </div>
@@ -9195,6 +9213,7 @@ export default function App() {
                 <LocalQueueList
                   schoolId={session.school.id}
                   refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
+                  timeZone={settings.timezone}
                   eventOnly={scannerAttendanceMode === 'event'}
                   eventId={attendanceEventId}
                   headerless
@@ -9221,7 +9240,7 @@ export default function App() {
             }))}
             reportRangeFrom={reportRangeFrom}
             reportRangeTo={reportRangeTo}
-            today={initialDate}
+            today={dashboardTodayDate}
             timeZone={session?.school.timezone ?? 'Asia/Jakarta'}
             weeklySchedules={settings.weekly_schedules}
             holidays={settings.holidays}
@@ -9279,7 +9298,7 @@ export default function App() {
                 <label>Kelas<SearchableDropdown value={reportClassroom} options={[{value:'',label:'Semua kelas'}, ...classrooms.map((item) => ({value:item.id,label:item.name}))]} placeholder="Pilih kelas" searchPlaceholder="Cari kelas" ariaLabel="Pilih kelas" onChange={setReportClassroom} /></label>
                 <div className="heading-actions">
                   <button className="button primary" disabled={busy}>{busy ? 'Memuat…' : 'Tampilkan'}</button>
-                  {reportView === 'attendance' && can('attendance.export') && <button type="button" className="button secondary" onClick={() => downloadReport(monthlyReportRows, reportPeriod, reportPeriod === 'daily' ? reportDate : reportMonth)}>Ekspor CSV {reportPeriod === 'daily' ? 'harian' : 'bulanan'}</button>}
+                  {reportView === 'attendance' && can('attendance.export') && <button type="button" className="button secondary" onClick={() => downloadReport(monthlyReportRows, reportPeriod, reportPeriod === 'daily' ? reportDate : reportMonth, settings.timezone)}>Ekspor CSV {reportPeriod === 'daily' ? 'harian' : 'bulanan'}</button>}
                   {can('attendance.export') && <button type="button" className="button secondary" onClick={() => window.print()}>Cetak / PDF</button>}
                   {can('attendance.edit') && reportView === 'attendance' && selectedReportEntries.size > 0 && <button type="button" className="button danger" disabled={busy} onClick={() => void deleteReportEntries(reportRows.filter((row) => selectedReportEntries.has(`${row.attendance_date}:${row.participant_id}`)).map(({ participant_id, attendance_date }) => ({ participant_id, attendance_date })))}>Hapus terpilih ({selectedReportEntries.size})</button>}
                   {can('attendance.edit') && reportView === 'permissions' && selectedPermissionEntries.size > 0 && <button type="button" className="button danger" disabled={busy} onClick={() => void deletePermissionReportEntries([...selectedPermissionEntries])}>Hapus terpilih ({selectedPermissionEntries.size})</button>}
@@ -9289,12 +9308,12 @@ export default function App() {
                 <div className="print-heading"><h2>{session?.school.name ?? ''} · {reportView === 'permissions' ? 'Rekap Izin Keluar' : 'Rekap Absensi'}</h2><p>{reportPeriod === 'daily' ? reportDate : reportMonth}</p></div>
                 {reportView === 'attendance' ? (
                   <div className="table-scroll"><table className="report-table"><thead><tr>{can('attendance.edit') && <th className="no-print"><input type="checkbox" aria-label="Pilih semua riwayat rekap" checked={reportRows.length > 0 && reportRows.every((row) => selectedReportEntries.has(`${row.attendance_date}:${row.participant_id}`))} onChange={(event) => setSelectedReportEntries(event.target.checked ? new Set(reportRows.map((row) => `${row.attendance_date}:${row.participant_id}`)) : new Set())} /></th>}<th>No</th><th>Nama</th><th>Kelas</th><th>Tanggal</th><th>Masuk</th><th>Menit telat</th><th>Keluar</th><th>Selisih menit keluar</th>{reportPeriod === 'monthly' && <><th>Total kehadiran bulanan</th><th>Total menit telat bulanan</th><th>Total selisih menit keluar bulanan</th></>}{can('attendance.edit') && <th className="no-print">Aksi</th>}</tr></thead><tbody>
-                    {monthlyReportRows.map((row, index) => <tr key={`${row.attendance_date}-${row.participant_id}-${index}`}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih rekap ${formatDisplayName(row.participant_name)} tanggal ${row.attendance_date}`} checked={selectedReportEntries.has(`${row.attendance_date}:${row.participant_id}`)} onChange={(event) => setSelectedReportEntries((current) => { const next = new Set(current); const key = `${row.attendance_date}:${row.participant_id}`; if (event.target.checked) next.add(key); else next.delete(key); return next; })} /></td>}<td>{index + 1}</td><td>{formatDisplayName(row.participant_name)}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.check_in_at)}</td><td>{row.late_minutes ?? row.menit_terlambat ?? 0}</td><td>{toLocalTime(row.check_out_at)}</td><td>{formatCheckoutDifference(row.checkout_diff_minutes)}</td>{reportPeriod === 'monthly' && <><td>{row.monthly_attendance_count}</td><td>{formatMinutesTotal(row.monthly_late_minutes)}</td><td>{formatCheckoutDifference(row.monthly_checkout_diff_minutes)}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deleteReportEntries([{ participant_id: row.participant_id, attendance_date: row.attendance_date }])}>Hapus</button></td>}</tr>)}
+                    {monthlyReportRows.map((row, index) => <tr key={`${row.attendance_date}-${row.participant_id}-${index}`}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih rekap ${formatDisplayName(row.participant_name)} tanggal ${row.attendance_date}`} checked={selectedReportEntries.has(`${row.attendance_date}:${row.participant_id}`)} onChange={(event) => setSelectedReportEntries((current) => { const next = new Set(current); const key = `${row.attendance_date}:${row.participant_id}`; if (event.target.checked) next.add(key); else next.delete(key); return next; })} /></td>}<td>{index + 1}</td><td>{formatDisplayName(row.participant_name)}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.check_in_at, settings.timezone)}</td><td>{row.late_minutes ?? row.menit_terlambat ?? 0}</td><td>{toLocalTime(row.check_out_at, settings.timezone)}</td><td>{formatCheckoutDifference(row.checkout_diff_minutes)}</td>{reportPeriod === 'monthly' && <><td>{row.monthly_attendance_count}</td><td>{formatMinutesTotal(row.monthly_late_minutes)}</td><td>{formatCheckoutDifference(row.monthly_checkout_diff_minutes)}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deleteReportEntries([{ participant_id: row.participant_id, attendance_date: row.attendance_date }])}>Hapus</button></td>}</tr>)}
                     {!monthlyReportRows.length && <tr><td colSpan={(reportPeriod === 'daily' ? 8 : 11) + (can('attendance.edit') ? 2 : 0)} className="empty">Belum ada data untuk {reportPeriod === 'daily' ? 'tanggal' : 'bulan'} dan filter ini.</td></tr>}
                   </tbody></table></div>
                 ) : (
                   <div className="table-scroll"><table className="report-table"><thead><tr>{can('attendance.edit') && <th className="no-print"><input type="checkbox" aria-label="Pilih semua riwayat izin keluar" checked={permissionReportRows.length > 0 && permissionReportRows.every((row) => selectedPermissionEntries.has(row.id))} onChange={(event) => setSelectedPermissionEntries(event.target.checked ? new Set(permissionReportRows.map((row) => row.id)) : new Set())} /></th>}<th>No</th><th>Nama</th><th>Kelas</th><th>Tanggal</th><th>Izin keluar</th><th>Masuk kembali</th><th>Durasi keluar</th>{reportPeriod === 'monthly' && <><th>Total durasi keluar bulanan</th><th>Total keluar bulanan</th></>}{can('attendance.edit') && <th className="no-print">Aksi</th>}</tr></thead><tbody>
-                    {monthlyPermissionReportRows.map((row, index) => <tr key={row.id}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih izin keluar ${formatDisplayName(row.participant_name)} tanggal ${row.attendance_date}`} checked={selectedPermissionEntries.has(row.id)} onChange={(event) => setSelectedPermissionEntries((current) => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} /></td>}<td>{index + 1}</td><td>{formatDisplayName(row.participant_name)}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.permission_out_at)}</td><td>{toLocalTime(row.permission_in_at)}</td><td>{formatDurationMinutes(row.duration_minutes)}</td>{reportPeriod === 'monthly' && <><td>{formatDurationMinutes(row.monthly_duration_minutes)}</td><td>{row.monthly_permission_count}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deletePermissionReportEntries([row.id])}>Hapus</button></td>}</tr>)}
+                    {monthlyPermissionReportRows.map((row, index) => <tr key={row.id}>{can('attendance.edit') && <td className="no-print"><input type="checkbox" aria-label={`Pilih izin keluar ${formatDisplayName(row.participant_name)} tanggal ${row.attendance_date}`} checked={selectedPermissionEntries.has(row.id)} onChange={(event) => setSelectedPermissionEntries((current) => { const next = new Set(current); if (event.target.checked) next.add(row.id); else next.delete(row.id); return next; })} /></td>}<td>{index + 1}</td><td>{formatDisplayName(row.participant_name)}</td><td>{row.classroom_name}</td><td>{row.attendance_date}</td><td>{toLocalTime(row.permission_out_at, settings.timezone)}</td><td>{toLocalTime(row.permission_in_at, settings.timezone)}</td><td>{formatDurationMinutes(row.duration_minutes)}</td>{reportPeriod === 'monthly' && <><td>{formatDurationMinutes(row.monthly_duration_minutes)}</td><td>{row.monthly_permission_count}</td></>}{can('attendance.edit') && <td className="no-print"><button type="button" className="button danger small" disabled={busy} onClick={() => void deletePermissionReportEntries([row.id])}>Hapus</button></td>}</tr>)}
                     {!monthlyPermissionReportRows.length && <tr><td colSpan={(reportPeriod === 'daily' ? 7 : 9) + (can('attendance.edit') ? 2 : 0)} className="empty">Belum ada data izin keluar untuk {reportPeriod === 'daily' ? 'tanggal' : 'bulan'} dan filter ini.</td></tr>}
                   </tbody></table></div>
                 )}
@@ -9676,6 +9695,7 @@ export default function App() {
               />}
               {page === 'settings-activity-log' && can('settings.operational.view') && <ActivityLogPanel
                 schoolId={String(session.school.id)}
+                timeZone={settings.timezone}
                 onNotice={setNotice}
                 requestConfirmation={requestConfirmation}
               />}
@@ -10004,6 +10024,7 @@ export default function App() {
               </section>}
               {page === 'settings-trash' && can('settings.operational.view') && session && <TrashPanel
                 token={session.token}
+                timeZone={settings.timezone}
                 request={request}
                 requestConfirmation={requestConfirmation}
                 onNotice={setNotice}
@@ -10850,7 +10871,7 @@ function RecentServerScanList({ token, schoolId, timeZone, refreshKey }: { token
     <table><thead><tr><th>Nama</th><th>Waktu</th><th>Status</th><th>Status server</th></tr></thead><tbody>
       {visibleItems.map((item) => <tr key={`${item.person_type}-${item.id_unik}`}>
         <td>{formatDisplayName(item.participant_name)}</td>
-        <td>{toLocalTime(item.client_timestamp)}</td>
+        <td>{toLocalTime(item.client_timestamp, timeZone)}</td>
         <td>{eventLabel(item.event_type)}</td>
         <td><span className={`tag ${item.status_sync}`}>{item.status_sync === 'synced' ? 'Tersimpan di server' : 'Belum ke server'}</span></td>
       </tr>)}
@@ -10861,9 +10882,10 @@ function RecentServerScanList({ token, schoolId, timeZone, refreshKey }: { token
   </div>;
 }
 
-function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = false, eventOnly = false, eventId = '', headerless = false }: { schoolId: string | number; refreshKey: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string; headerless?: boolean }) {
+function LocalQueueList({ schoolId, refreshKey, timeZone = 'Asia/Jakarta', todayDate, todayOnly = false, compact = false, eventOnly = false, eventId = '', headerless = false }: { schoolId: string | number; refreshKey: string; timeZone?: string; todayDate?: string; todayOnly?: boolean; compact?: boolean; eventOnly?: boolean; eventId?: string; headerless?: boolean }) {
   const [items, setItems] = useState<QueuedScan[]>([]);
   const [participantNames, setParticipantNames] = useState<Map<string, string>>(new Map());
+  const currentSchoolDate = todayDate ?? dateInTimeZone(new Date(), timeZone);
   useEffect(() => {
     let active = true;
     void database(schoolId).then(async (db) => {
@@ -10875,7 +10897,7 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
         const matchesMode = eventOnly
           ? scan.jenis_absen === 'custom_event' && scan.custom_event_id === eventId
           : scan.jenis_absen !== 'custom_event';
-        if (matchesMode && (!todayOnly || scan.attendance_date === initialDate)) {
+        if (matchesMode && (!todayOnly || scan.attendance_date === currentSchoolDate)) {
           recentScans.push(scan);
         }
         cursor = await cursor.continue();
@@ -10898,14 +10920,14 @@ function LocalQueueList({ schoolId, refreshKey, todayOnly = false, compact = fal
       }
     }).catch((error: unknown) => console.error('Riwayat lokal gagal dimuat.', error));
     return () => { active = false; };
-  }, [schoolId, refreshKey, todayOnly, eventOnly, eventId]);
+  }, [schoolId, refreshKey, currentSchoolDate, todayOnly, eventOnly, eventId]);
   return <div className={`table-scroll${headerless ? ' is-headerless' : ''}`}><table aria-label={headerless ? 'Riwayat scan absensi' : undefined}>
     {!headerless && <thead><tr><th>Nama</th>{!compact && <th>Tanggal</th>}<th>Waktu</th><th>Status</th><th>Status server</th></tr></thead>}
     <tbody>
     {items.map((item) => <tr key={item.id_unik}>
       <td>{formatDisplayName(item.participant_name ?? participantNames.get(item.id_peserta) ?? 'Nama tidak tersedia')}</td>
       {!compact && <td>{formatAttendanceDate(item.attendance_date)}</td>}
-      <td>{toLocalTime(item.client_timestamp)}</td>
+      <td>{toLocalTime(item.client_timestamp, timeZone)}</td>
       <td>{item.jenis_absen === 'custom_event'
         ? `Event · ${item.custom_event_name ?? 'Absensi Event'}`
         : item.jenis_absen === 'check_in'
