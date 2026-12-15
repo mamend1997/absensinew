@@ -66,6 +66,36 @@ function string(value, field, max = 150) {
   return value.trim();
 }
 
+async function assertScanCodeAvailable(db, schoolId, scanCode, excluded = {}) {
+  if (!scanCode) return;
+  const [matches] = await db.execute(
+    `SELECT 'siswa' AS person_type FROM participants
+       WHERE sekolah_id = ? AND (LOWER(TRIM(qr_code)) = LOWER(?) OR LOWER(TRIM(participant_code)) = LOWER(?))
+         ${excluded.participantId == null ? '' : 'AND id <> ?'}
+     UNION ALL
+     SELECT 'pegawai' AS person_type FROM employees
+       WHERE sekolah_id = ? AND LOWER(TRIM(qr_code)) = LOWER(?)
+         ${excluded.employeeId == null ? '' : 'AND id <> ?'}
+     UNION ALL
+     SELECT 'pegawai' AS person_type FROM users
+       WHERE sekolah_id = ? AND LOWER(TRIM(qr_code)) = LOWER(?)
+         ${excluded.userId == null ? '' : 'AND id <> ?'}
+     LIMIT 1`,
+    [
+      schoolId, scanCode, scanCode,
+      ...(excluded.participantId == null ? [] : [excluded.participantId]),
+      schoolId, scanCode,
+      ...(excluded.employeeId == null ? [] : [excluded.employeeId]),
+      schoolId, scanCode,
+      ...(excluded.userId == null ? [] : [excluded.userId]),
+    ],
+  );
+  if (matches.length) {
+    const owner = matches[0].person_type === 'siswa' ? 'siswa' : 'pegawai';
+    throw fail(409, `QR/Barcode sudah digunakan oleh ${owner} lain.`, 'CONFLICT');
+  }
+}
+
 function optionalWhatsappPhone(value) {
   if (value == null || (typeof value === 'string' && value.trim() === '')) return null;
   if (typeof value !== 'string' || value.length > 32) {
@@ -1388,6 +1418,7 @@ router.post('/employees', requireSchoolUser, requirePermission('school.users.edi
     ? null : string(req.body.employee_code, 'NIP/ID', 80);
   const qrCode = req.body.qr_code == null || req.body.qr_code === ''
     ? `EMP-${randomUUID().replace(/-/g, '')}` : string(req.body.qr_code, 'QR/Barcode', 160);
+  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode);
   const gender = req.body.gender == null || req.body.gender === '' ? null : req.body.gender;
   if (gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) {
     throw fail(400, 'Jenis kelamin tidak valid.', 'VALIDATION_ERROR');
@@ -1437,6 +1468,7 @@ router.patch('/employees/:id', requireSchoolUser, requirePermission('school.user
     : body.employee_code == null || body.employee_code === '' ? null : string(body.employee_code, 'NIP/ID', 80);
   const qrCode = body.qr_code === undefined ? current.qr_code
     : body.qr_code == null || body.qr_code === '' ? current.qr_code : string(body.qr_code, 'QR/Barcode', 160);
+  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode, { employeeId });
   const gender = body.gender === undefined ? current.gender
     : body.gender == null || body.gender === '' ? null : body.gender;
   const isActive = body.is_active === undefined
@@ -1586,17 +1618,7 @@ router.post('/users', requireSchoolUser, requirePermission('school.users.edit'),
   const qrCode = req.body.qr_code == null || req.body.qr_code === ''
     ? `EMP-${randomUUID()}`
     : string(req.body.qr_code, 'qr_code', 160);
-  const [qrMatches] = await pool.execute(
-    `SELECT id FROM participants
-      WHERE sekolah_id = ? AND (qr_code = ? OR participant_code = ?) LIMIT 1`,
-    [req.schoolUser.sekolah_id, qrCode, qrCode],
-  );
-  if (qrMatches.length) throw fail(409, 'QR / Barcode sudah digunakan peserta lain.', 'CONFLICT');
-  const [staffQrMatches] = await pool.execute(
-    'SELECT id FROM users WHERE sekolah_id = ? AND qr_code = ? LIMIT 1',
-    [req.schoolUser.sekolah_id, qrCode],
-  );
-  if (staffQrMatches.length) throw fail(409, 'QR / Barcode sudah digunakan pegawai lain.', 'CONFLICT');
+  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode);
   const whatsappPhone = optionalWhatsappPhone(req.body.whatsapp_phone);
   const isActive = req.body.is_active === undefined ? true : req.body.is_active;
   if (typeof isActive !== 'boolean') throw fail(400, 'is_active harus boolean.', 'VALIDATION_ERROR');
@@ -1675,17 +1697,7 @@ router.patch('/users/:id', requireSchoolUser, requirePermission('school.users.ed
       ? null
       : string(body.qr_code, 'qr_code', 160);
     if (qrCode) {
-      const [participantMatches] = await pool.execute(
-        `SELECT id FROM participants
-          WHERE sekolah_id = ? AND (qr_code = ? OR participant_code = ?) LIMIT 1`,
-        [req.schoolUser.sekolah_id, qrCode, qrCode],
-      );
-      if (participantMatches.length) throw fail(409, 'QR / Barcode sudah digunakan peserta lain.', 'CONFLICT');
-      const [staffMatches] = await pool.execute(
-        'SELECT id FROM users WHERE sekolah_id = ? AND qr_code = ? AND id <> ? LIMIT 1',
-        [req.schoolUser.sekolah_id, qrCode, userId],
-      );
-      if (staffMatches.length) throw fail(409, 'QR / Barcode sudah digunakan pegawai lain.', 'CONFLICT');
+      await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode, { userId });
     }
     updates.push('qr_code = ?');
     updateValues.push(qrCode);
@@ -2276,6 +2288,8 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
           results.push({ row, participant_code: participantCode, status: 'skipped', reason: 'Duplikat di file impor.' });
           continue;
         }
+        await assertScanCodeAvailable(connection, req.schoolUser.sekolah_id, participantCode);
+        await assertScanCodeAvailable(connection, req.schoolUser.sekolah_id, qrCode);
         const [existing] = await connection.execute(
           `SELECT participant_code, qr_code FROM participants
             WHERE sekolah_id = ? AND (participant_code = ? OR qr_code = ?) LIMIT 1`,
@@ -2309,7 +2323,7 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
           results.push({ row, status: 'skipped', reason: 'Kode peserta atau QR sudah digunakan.' });
           continue;
         }
-        if (error?.statusCode === 400 || error?.statusCode === 403) {
+        if (error?.statusCode === 400 || error?.statusCode === 403 || error?.statusCode === 409) {
           results.push({ row, status: 'skipped', reason: error.message });
           continue;
         }
@@ -2344,6 +2358,8 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
     : `AUTO-${randomUUID()}`;
   const fullName = string(req.body.full_name, 'full_name', 150);
   const qrCode = req.body.qr_code === undefined ? `SAAS-${randomUUID()}` : string(req.body.qr_code, 'qr_code', 160);
+  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, participantCode);
+  await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode);
   const [participantCodeMatches] = await pool.execute(
     'SELECT id FROM participants WHERE sekolah_id = ? AND participant_code = ? LIMIT 1',
     [req.schoolUser.sekolah_id, participantCode],
@@ -2466,6 +2482,9 @@ const updateParticipant = asyncRoute(async (req, res) => {
   if (incomingParticipantCode !== undefined) {
     const normalizedCode = String(incomingParticipantCode).replace(/\D/g, '');
     if (normalizedCode) {
+      await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, normalizedCode, {
+        participantId,
+      });
       const [codeMatches] = await pool.execute(
         'SELECT id FROM participants WHERE sekolah_id = ? AND participant_code = ? AND id <> ? LIMIT 1',
         [req.schoolUser.sekolah_id, normalizedCode, participantId],
@@ -2476,6 +2495,9 @@ const updateParticipant = asyncRoute(async (req, res) => {
   if (req.body.qr_code !== undefined) {
     const qrCode = String(req.body.qr_code).trim();
     if (qrCode) {
+      await assertScanCodeAvailable(pool, req.schoolUser.sekolah_id, qrCode, {
+        participantId,
+      });
       const [qrMatches] = await pool.execute(
         'SELECT id FROM participants WHERE sekolah_id = ? AND qr_code = ? AND id <> ? LIMIT 1',
         [req.schoolUser.sekolah_id, qrCode, participantId],

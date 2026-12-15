@@ -149,6 +149,9 @@ test('creating a staff record does not create a login account', async (t) => {
   t.mock.method(pool, 'execute', async (sql, parameters = []) => {
     statements.push({ sql, parameters });
     if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.includes("SELECT 'siswa' AS person_type")) {
+      return [parameters.includes('DUPLICATE') ? [{ person_type: 'siswa' }] : []];
+    }
     if (sql.includes('FROM school_academic_years ay') && sql.includes('school_academic_year_data_state')) return [[]];
     if (sql.startsWith('INSERT INTO employees')) return [{ affectedRows: 1 }];
     if (sql.includes('FROM employees WHERE sekolah_id = ? AND id = ?')) {
@@ -191,6 +194,25 @@ test('creating a staff record does not create a login account', async (t) => {
     assert.equal(payload.employee.name, 'Pegawai Uji');
     assert.ok(statements.some(({ sql }) => sql.startsWith('INSERT INTO employees')));
     assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO users')));
+
+    const duplicateResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/employees`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: 'Pegawai Duplikat',
+          position: 'Guru',
+          qr_code: 'DUPLICATE',
+        }),
+      },
+    );
+    assert.equal(duplicateResponse.status, 409);
+    assert.match((await duplicateResponse.json()).error.message, /QR\/Barcode sudah digunakan oleh siswa/);
+    assert.equal(statements.filter(({ sql }) => sql.startsWith('INSERT INTO employees')).length, 1);
   } finally {
     await closeServer(server);
   }

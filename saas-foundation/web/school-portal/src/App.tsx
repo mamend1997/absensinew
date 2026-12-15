@@ -1016,6 +1016,11 @@ function normalizeScanCode(value: unknown) {
   return String(value ?? '').normalize('NFKC').trim();
 }
 
+function sameScanCode(left: unknown, right: unknown) {
+  return normalizeScanCode(left).toLocaleUpperCase('id-ID') ===
+    normalizeScanCode(right).toLocaleUpperCase('id-ID');
+}
+
 function isActiveParticipant(participant: { is_active?: boolean | number | string }) {
   const active = participant.is_active;
   return active == null || active === true || active === 1 ||
@@ -5519,10 +5524,21 @@ export default function App() {
     }
     const duplicateQr = participants.find((participant) =>
       String(participant.id) !== editingParticipantId &&
-      String(participant.qr_code ?? '').trim() === qrCode &&
+      [participant.qr_code, participant.participant_code].some((code) => sameScanCode(code, qrCode)) &&
       Boolean(qrCode));
     if (duplicateQr) {
       setMessage(`QR/Barcode ${qrCode} sudah digunakan oleh ${duplicateQr.full_name}.`, true);
+      return;
+    }
+    const duplicateStaffQr = allStaffRows.find((staff) => sameScanCode(staff.qr_code, qrCode) && Boolean(qrCode));
+    if (duplicateStaffQr) {
+      setMessage(`QR/Barcode ${qrCode} sudah digunakan oleh pegawai ${duplicateStaffQr.name}.`, true);
+      return;
+    }
+    const duplicateStaffCode = allStaffRows.find((staff) =>
+      sameScanCode(staff.qr_code, nisn) && Boolean(nisn));
+    if (duplicateStaffCode) {
+      setMessage(`NISN ${nisn} sudah digunakan sebagai QR/Barcode pegawai ${duplicateStaffCode.name}.`, true);
       return;
     }
     setBusy(true);
@@ -6801,10 +6817,17 @@ export default function App() {
     const qrCode = staffForm.qr_code.trim();
     const duplicateQr = allStaffRows.find((staff) =>
       String(staff.id) !== staffForm.id &&
-      staff.qr_code.trim() === qrCode &&
+      sameScanCode(staff.qr_code, qrCode) &&
       Boolean(qrCode));
     if (duplicateQr) {
       setMessage(`QR/Barcode ${qrCode} sudah digunakan oleh ${duplicateQr.name}.`, true);
+      return;
+    }
+    const duplicateParticipantQr = participants.find((participant) =>
+      [participant.qr_code, participant.participant_code].some((code) => sameScanCode(code, qrCode)) &&
+      Boolean(qrCode));
+    if (duplicateParticipantQr) {
+      setMessage(`QR/Barcode ${qrCode} sudah digunakan oleh siswa ${duplicateParticipantQr.full_name}.`, true);
       return;
     }
     setBusy(true);
