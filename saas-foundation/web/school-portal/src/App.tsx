@@ -695,6 +695,16 @@ const extracurricularCategories = [
   'Seni dan Budaya',
 ];
 const initialDate = new Date().toISOString().slice(0, 10);
+function dateInTimeZone(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
 const customEventsStorageKey = (schoolId: string | number) =>
   `ruang_hadir_custom_events_${schoolId}`;
 const academicYearsStorageKey = (schoolId: string) => `ruang_hadir_academic_years_${schoolId}`;
@@ -1768,6 +1778,8 @@ export default function App() {
   const [reportRows, setReportRows] = useState<ReportRow[]>([]);
   const [employeeReportRows, setEmployeeReportRows] = useState<ReportRow[]>([]);
   const [permissionReportRows, setPermissionReportRows] = useState<PermissionReportRow[]>([]);
+  const [dashboardReportRows, setDashboardReportRows] = useState<ReportRow[]>([]);
+  const [dashboardPermissionReportRows, setDashboardPermissionReportRows] = useState<PermissionReportRow[]>([]);
   const [reportView, setReportView] = useState<'attendance' | 'permissions'>('attendance');
   const [reportPeriod, setReportPeriod] = useState<'daily' | 'monthly'>('monthly');
   const [reportDate, setReportDate] = useState(initialDate);
@@ -2161,6 +2173,7 @@ export default function App() {
   const displayApplicationName = session
     ? schoolBranding?.application_name || session.school.name
     : applicationName;
+  const dashboardTodayDate = dateInTimeZone(scanClock, settings.timezone);
   const monthlyReportRows = useMemo(() => aggregateMonthlyReport(reportRows), [reportRows]);
   const monthlyPermissionReportRows = useMemo(
     () => aggregateMonthlyPermissionReport(permissionReportRows),
@@ -2171,8 +2184,12 @@ export default function App() {
     [participants],
   );
   const todayReportRows = useMemo(
-    () => reportRows.filter((row) => row.attendance_date === initialDate),
-    [reportRows],
+    () => dashboardReportRows.filter((row) => row.attendance_date === dashboardTodayDate),
+    [dashboardReportRows, dashboardTodayDate],
+  );
+  const todayPermissionReportRows = useMemo(
+    () => dashboardPermissionReportRows.filter((row) => row.attendance_date === dashboardTodayDate),
+    [dashboardPermissionReportRows, dashboardTodayDate],
   );
   const todayPresentParticipantIds = useMemo(
     () => new Set(todayReportRows.filter((row) => row.check_in_at).map((row) => String(row.participant_id))),
@@ -5006,27 +5023,24 @@ export default function App() {
     if (!session || page !== 'dashboard' ||
         !hasPermission(session.user.permissions, 'attendance.view')) return;
     let active = true;
-    const query = new URLSearchParams({ from: initialDate, to: initialDate });
-    Promise.all([
-      request<unknown>(`/school/attendance/report?${query}`, session.token).catch(() => null),
-      request<unknown>(`/school/attendance/permissions/report?${query}`, session.token).catch(() => null),
-    ]).then(([attendanceResult, permissionResult]) => {
-      if (!active) return;
-      if (attendanceResult) setReportRows(unwrapArray<ReportRow>(attendanceResult, 'attendance'));
-      if (permissionResult) setPermissionReportRows(unwrapArray<PermissionReportRow>(permissionResult, 'permissions'));
-    });
-    const timer = window.setInterval(() => {
+    const query = new URLSearchParams({ from: dashboardTodayDate, to: dashboardTodayDate });
+    const loadDashboardReport = () => {
       void Promise.all([
-        request<unknown>(`/school/attendance/report?${query}`, session.token).catch(() => null),
-        request<unknown>(`/school/attendance/permissions/report?${query}`, session.token).catch(() => null),
+        request<unknown>(`/school/attendance/report?${query}`, session.token),
+        request<unknown>(`/school/attendance/permissions/report?${query}`, session.token),
       ]).then(([attendanceResult, permissionResult]) => {
         if (!active) return;
-        if (attendanceResult) setReportRows(unwrapArray<ReportRow>(attendanceResult, 'attendance'));
-        if (permissionResult) setPermissionReportRows(unwrapArray<PermissionReportRow>(permissionResult, 'permissions'));
+        setDashboardReportRows(unwrapArray<ReportRow>(attendanceResult, 'attendance'));
+        setDashboardPermissionReportRows(unwrapArray<PermissionReportRow>(permissionResult, 'permissions'));
+      }).catch((reason: unknown) => {
+        if (!active) return;
+        console.error('Ringkasan kehadiran hari ini gagal dimuat.', reason);
       });
-    }, 30000);
+    };
+    loadDashboardReport();
+    const timer = window.setInterval(loadDashboardReport, 30000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [page, session?.token, session?.user.permissions]);
+  }, [dashboardTodayDate, page, session?.token, session?.user.permissions]);
 
   useEffect(() => {
     setSelectedReportEntries(new Set());
@@ -8908,9 +8922,9 @@ export default function App() {
                 <article className="panel dashboard-attendance-card">
                   <div className="section-title"><div><h2>Kehadiran Hari Ini</h2></div></div>
                   <div className="dashboard-attendance-grid">
-                    <div><span>Clock-in</span><strong>{reportRows.filter((row) => row.attendance_date === initialDate && row.check_in_at).length}</strong><small>{reportRows.filter((row) => row.attendance_date === initialDate && row.check_out_at).length} sudah clock-out</small></div>
-                    <div><span>Terlambat</span><strong>{reportRows.filter((row) => row.attendance_date === initialDate && ((row.late_minutes ?? row.menit_terlambat ?? 0) > 0)).length}</strong><small>Peserta terlambat hari ini</small></div>
-                    <div><span>Izin / Sakit</span><strong>{permissionReportRows.filter((row) => row.attendance_date === initialDate).length}</strong><small>{permissionReportRows.filter((row) => row.attendance_date === initialDate && row.permission_in_at).length} sudah kembali</small></div>
+                    <div><span>Clock-in</span><strong>{todayReportRows.filter((row) => row.check_in_at).length}</strong><small>{todayReportRows.filter((row) => row.check_out_at).length} sudah clock-out</small></div>
+                    <div><span>Terlambat</span><strong>{todayReportRows.filter((row) => (row.late_minutes ?? row.menit_terlambat ?? 0) > 0).length}</strong><small>Peserta terlambat hari ini</small></div>
+                    <div><span>Izin / Sakit</span><strong>{todayPermissionReportRows.length}</strong><small>{todayPermissionReportRows.filter((row) => row.permission_in_at).length} sudah kembali</small></div>
                   </div>
                   <div className="dashboard-actions">
                     <button type="button" className="button primary" onClick={() => setPage('scanner')}>Buka Absensi</button>
