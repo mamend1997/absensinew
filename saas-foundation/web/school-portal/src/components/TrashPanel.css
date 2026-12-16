@@ -133,8 +133,13 @@
     bottom: calc(12px + env(safe-area-inset-bottom));
     left: 12px;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     border-radius: 16px;
     padding: 8px 10px;
+    white-space: normal;
   }
+
+  .trash-selection-bar > span { min-width: 0; overflow-wrap: anywhere; }
+  .trash-selection-bar button { min-width: 0; max-width: 100%; padding-right: 9px; padding-left: 9px; }
 }

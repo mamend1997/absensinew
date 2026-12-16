@@ -128,7 +128,7 @@
   animation: page-enter 220ms cubic-bezier(.22, 1, .36, 1) both;
 }
 .attendance-filter-panel label { font-size: 12px; font-weight: 500; }
-.attendance-table-scroll { width: 100%; border: 1px solid #e5e8f0; border-radius: 15px; }
+.attendance-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid #e5e8f0; border-radius: 15px; }
 .attendance-schedule-table { min-width: 780px; }
 .attendance-schedule-table th { background: #e9edff; color: #203052; font-weight: 600; }
 .attendance-schedule-table td { min-height: 60px; padding: 13px 10px; font-size: 14px; }
@@ -328,7 +328,9 @@
   .attendance-toolbar-controls { width: 100%; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .attendance-search { min-width: 0; flex: 1; }
   .attendance-toolbar-actions { width: 100%; }
-  .attendance-toolbar-actions .button { flex: 1; justify-content: center; padding: 0 10px; }
+  .attendance-toolbar-actions { flex-wrap: wrap; }
+  .attendance-toolbar-actions .button { min-width: 0; flex: 1 1 auto; justify-content: center; padding: 0 10px; }
+  .attendance-toolbar-actions .attendance-add-button { flex-basis: 100%; }
   .attendance-filter-panel { grid-template-columns: 1fr; }
   .attendance-modal-backdrop { place-items: center; padding: 8px; }
   .attendance-modal { height: calc(100dvh - 16px); max-height: calc(100dvh - 16px); border-radius: 13px; }
