@@ -408,6 +408,7 @@
   border-bottom: 0;
   border-radius: 13px 13px 0 0;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-y pinch-zoom;
   scrollbar-color: #315cf4 #e8efff;
   scrollbar-width: thin;
 }

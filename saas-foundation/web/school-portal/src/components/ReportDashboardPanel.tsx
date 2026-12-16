@@ -618,6 +618,13 @@ export default function ReportDashboardPanel({
   const [matrixScrollableWidth, setMatrixScrollableWidth] = useState(0);
   const matrixScrollRef = useRef<HTMLDivElement>(null);
   const matrixScrollbarRef = useRef<HTMLDivElement>(null);
+  const matrixPointerStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    scrollLeft: number;
+  } | null>(null);
+  const matrixWasDraggedRef = useRef(false);
 
   const dates = useMemo(() => eventMode?.dates ?? dateList(reportRangeFrom, reportRangeTo),
     [eventMode?.dates, reportRangeFrom, reportRangeTo]);
@@ -2167,6 +2174,38 @@ export default function ReportDashboardPanel({
       <div
         className="report-matrix-scroll"
         ref={matrixScrollRef}
+        onPointerDown={(event) => {
+          if (event.pointerType !== 'touch') return;
+          matrixWasDraggedRef.current = false;
+          matrixPointerStartRef.current = {
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            scrollLeft: event.currentTarget.scrollLeft,
+          };
+        }}
+        onPointerMove={(event) => {
+          const start = matrixPointerStartRef.current;
+          if (!start || start.pointerId !== event.pointerId) return;
+          const deltaX = event.clientX - start.x;
+          const deltaY = event.clientY - start.y;
+          if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > 8) {
+            matrixPointerStartRef.current = null;
+            return;
+          }
+          if (Math.abs(deltaX) > 8) {
+            matrixWasDraggedRef.current = true;
+            event.currentTarget.scrollLeft = start.scrollLeft - deltaX;
+          }
+        }}
+        onPointerUp={() => { matrixPointerStartRef.current = null; }}
+        onPointerCancel={() => { matrixPointerStartRef.current = null; }}
+        onClickCapture={(event) => {
+          if (!matrixWasDraggedRef.current) return;
+          matrixWasDraggedRef.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
         onScroll={(event) => {
           const scrollbar = matrixScrollbarRef.current;
           if (scrollbar && scrollbar.scrollLeft !== event.currentTarget.scrollLeft) {

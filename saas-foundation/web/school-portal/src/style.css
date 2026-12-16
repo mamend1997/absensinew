@@ -999,8 +999,14 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .extracurricular-toolbar { align-items: stretch; flex-wrap: wrap; }
   .classroom-toolbar { align-items: stretch; flex-wrap: wrap; }
   .staff-toolbar { flex-wrap: wrap; }
+  .staff-toolbar-actions { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; margin-left: 0; }
+  .staff-toolbar-actions > .button { flex: 1 1 auto; }
   .participant-toolbar { flex-wrap: wrap; }
   .participant-search, .staff-search, .classroom-search, .extracurricular-search { width: 100%; flex: 1 1 100%; }
+  .account-users-toolbar { flex-wrap: wrap; }
+  .account-users-search { width: 100%; flex: 1 1 100%; }
+  .account-users-actions { flex: 1 1 100%; flex-wrap: wrap; margin-left: 0; }
+  .account-users-actions > .button { flex: 1 1 auto; }
   .toolbar-filter-dropdown { flex: 0 0 130px; }
   .classroom-add { width: 100%; margin-left: 0; }
   .classroom-modal-grid { grid-template-columns: 1fr; }
@@ -1012,6 +1018,13 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .extracurricular-detail-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 620px) {
+  .staff-page,
+  .account-users-page { padding: 12px; }
+  .staff-toolbar-actions,
+  .account-users-actions { gap: 7px; }
+  .staff-toolbar-actions > .button,
+  .account-users-actions > .button { min-width: 0; padding-right: 9px; padding-left: 9px; font-size: 12px; }
+  .staff-toolbar-actions > .button.primary { flex-basis: 100%; }
   .extracurricular-form-fields { grid-template-columns: 1fr; }
   .extracurricular-form-fields label.full { grid-column: auto; }
   .extracurricular-instructor-type { grid-template-columns: 1fr; }
@@ -2473,6 +2486,13 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .dashboard-attendance-grid { grid-template-columns: 1fr; }
   .dashboard-status-list > div { grid-template-columns: 1fr; gap: 3px; }
   .dashboard-status-list strong { text-align: left; }
+  .portal-shell:not(.scanner-active) .page-heading { flex-wrap: wrap; }
+  .portal-shell:not(.scanner-active) .page-heading > * { min-width: 0; max-width: 100%; }
+  .portal-shell:not(.scanner-active) .page-heading > .heading-actions { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; }
+  .portal-shell:not(.scanner-active) .heading-actions > .button { max-width: 100%; }
+  .portal-shell:not(.scanner-active) .content input:not([type="checkbox"]):not([type="radio"]),
+  .portal-shell:not(.scanner-active) .content select,
+  .portal-shell:not(.scanner-active) .content textarea { max-width: 100%; }
   .topbar-page-copy strong { max-width: 22vw; font-size: 16px; }
   .topbar-notification { width: 36px; height: 36px; flex-basis: 36px; }
   .topbar-year-button small { display: none; }
