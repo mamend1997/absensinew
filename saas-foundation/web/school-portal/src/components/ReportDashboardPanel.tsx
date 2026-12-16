@@ -662,7 +662,7 @@ export default function ReportDashboardPanel({
     if (!matrix || !table || !scrollbar) return;
 
     const updateWidth = () => {
-      setMatrixScrollableWidth(Math.max(0, table.scrollWidth - 426));
+      setMatrixScrollableWidth(table.scrollWidth);
       scrollbar.scrollLeft = matrix.scrollLeft;
     };
     updateWidth();

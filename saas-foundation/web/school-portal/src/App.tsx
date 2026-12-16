@@ -9118,8 +9118,9 @@ export default function App() {
                       type="button"
                       className="camera-controls-toggle"
                       aria-expanded={cameraControlsExpanded}
+                      aria-label={cameraControlsExpanded ? 'Tutup kontrol kamera' : 'Buka kontrol kamera'}
                       onClick={() => setCameraControlsExpanded((expanded) => !expanded)}
-                    >{cameraControlsExpanded ? 'Tutup' : 'Kamera'}</button>
+                    >Kamera</button>
                     {scannerAttendanceMode === 'regular' && <SearchableDropdown
                       className="camera-session-dropdown"
                       ariaLabel="Sesi absensi"

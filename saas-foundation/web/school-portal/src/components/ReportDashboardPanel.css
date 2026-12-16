@@ -391,6 +391,8 @@
   stroke-linejoin: round;
 }
 .report-matrix-search input {
+  width: 100%;
+  min-width: 0;
   min-height: 40px;
   border: 0;
   box-shadow: none;
@@ -400,11 +402,12 @@
 .report-matrix-scroll {
   width: 100%;
   max-height: min(68vh, 680px);
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: auto;
   border: 1px solid #e1e7f2;
   border-bottom: 0;
   border-radius: 13px 13px 0 0;
+  -webkit-overflow-scrolling: touch;
   scrollbar-color: #315cf4 #e8efff;
   scrollbar-width: thin;
 }
@@ -420,7 +423,7 @@
   border-radius: 0 0 13px 13px;
   margin-top: -14px;
   background: #fff;
-  padding: 0 112px 0 314px;
+  padding: 0;
   box-sizing: border-box;
 }
 .report-matrix-horizontal-scrollbar {
@@ -1048,7 +1051,7 @@
   .report-analysis-heading,
   .report-matrix-toolbar { align-items: stretch; flex-direction: column; }
   .report-matrix-toolbar > div { display: grid; grid-template-columns: 1fr; }
-  .report-matrix-search { min-width: 0; }
+  .report-matrix-search { width: 100%; min-width: 0; flex: 0 1 auto; }
   .report-donut-layout { grid-template-columns: 1fr; justify-items: center; }
   .report-donut-legend { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .report-range-control { width: 100%; min-width: 0; }
@@ -1175,10 +1178,13 @@
 }
 .report-recap-table-scroll {
   width: 100%;
+  max-width: 100%;
   max-height: min(68vh, 680px);
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: auto;
   border: 1px solid #e1e7f2;
   border-radius: 12px;
+  -webkit-overflow-scrolling: touch;
 }
 .report-recap-table {
   width: 100%;
