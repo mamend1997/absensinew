@@ -1940,6 +1940,7 @@ export default function App() {
   const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraRotation, setCameraRotation] = useState(initialScannerPreferences.cameraManualRotation);
   const [cameraControlsExpanded, setCameraControlsExpanded] = useState(false);
+  const [cameraControlsActivity, setCameraControlsActivity] = useState(0);
   const [attendanceSessionMode, setAttendanceSessionMode] = useState<
     'auto' | 'check_in' | 'check_out' | 'permission_check_out' | 'permission_out' | 'permission_in'
   >('auto');
@@ -1977,6 +1978,11 @@ export default function App() {
   const scanInFlightParticipantRef = useRef(new Set<string>());
   const confirmationResolverRef = useRef<((accepted: boolean) => void) | null>(null);
   const reportAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!cameraControlsExpanded) return;
+    const timeout = window.setTimeout(() => setCameraControlsExpanded(false), 10_000);
+    return () => window.clearTimeout(timeout);
+  }, [cameraControlsExpanded, cameraControlsActivity]);
   useEffect(() => {
     setLocalEmployeeTrash(session ? readLocalEmployeeTrash(String(session.school.id)) : []);
   }, [session?.school.id]);
@@ -9113,7 +9119,12 @@ export default function App() {
                       transform: `translate(-50%, -50%) scaleX(${scannerPreferences.cameraFacing === 'user' && scannerPreferences.cameraMirror ? -1 : 1}) rotate(${cameraRotation}deg)`,
                     }}
                   />
-                  <div className={`camera-control-panel${cameraControlsExpanded ? ' is-expanded' : ''}`} aria-label="Kontrol kamera">
+                  <div
+                    className={`camera-control-panel${cameraControlsExpanded ? ' is-expanded' : ''}`}
+                    aria-label="Kontrol kamera"
+                    onPointerDownCapture={() => setCameraControlsActivity((activity) => activity + 1)}
+                    onKeyDownCapture={() => setCameraControlsActivity((activity) => activity + 1)}
+                  >
                     <button
                       type="button"
                       className="camera-controls-toggle"
@@ -9136,15 +9147,18 @@ export default function App() {
                       placeholder="Pilih sesi"
                       searchPlaceholder="Cari sesi absensi"
                       showSearch={false}
-                      onChange={(value) => setAttendanceSessionMode(
-                        value === 'check_in' ||
-                        value === 'check_out' ||
-                        value === 'permission_check_out' ||
-                        value === 'permission_out' ||
-                        value === 'permission_in'
-                          ? value
-                          : 'auto',
-                      )}
+                      onChange={(value) => {
+                        setCameraControlsActivity((activity) => activity + 1);
+                        setAttendanceSessionMode(
+                          value === 'check_in' ||
+                          value === 'check_out' ||
+                          value === 'permission_check_out' ||
+                          value === 'permission_out' ||
+                          value === 'permission_in'
+                            ? value
+                            : 'auto',
+                        );
+                      }}
                     />}
                     {cameraControlsExpanded && <>
                       <SearchableDropdown
@@ -9158,10 +9172,13 @@ export default function App() {
                         placeholder="Pilih kamera"
                         searchPlaceholder="Cari kamera"
                         showSearch={false}
-                        onChange={(value) => void updateScannerPreferences({
-                          ...scannerPreferencesRef.current,
-                          cameraFacing: value === 'user' ? 'user' : 'environment',
-                        })}
+                        onChange={(value) => {
+                          setCameraControlsActivity((activity) => activity + 1);
+                          void updateScannerPreferences({
+                            ...scannerPreferencesRef.current,
+                            cameraFacing: value === 'user' ? 'user' : 'environment',
+                          });
+                        }}
                       />
                       <div className="camera-rotation-mode" role="group" aria-label="Mode rotasi kamera">
                         <button
