@@ -370,8 +370,6 @@ export default function CustomSchedulePanel({
     ? scheduledDates(statisticsEvent, statisticsRange.from, statisticsRange.to).reverse()
     : [], [statisticsEvent, statisticsRange]);
   const attendanceDateSet = useMemo(() => new Set(statisticsDates), [statisticsDates]);
-  const eventTargetIds = useMemo(() => new Set(eventTargetParticipants.map((participant) => String(participant.id))),
-    [eventTargetParticipants]);
   const participantsById = useMemo(() => new Map(
     participants.map((participant) => [String(participant.id), participant]),
   ), [participants]);
@@ -384,19 +382,35 @@ export default function CustomSchedulePanel({
     if (!attendanceDateSet.has(String(row.attendance_date).slice(0, 10))) return [];
     const matchedParticipant = participantsById.get(String(row.participant_id)) ??
       participantsByCode.get(String(row.participant_code ?? '').trim().toLocaleLowerCase('id'));
-    if (!matchedParticipant || !eventTargetIds.has(String(matchedParticipant.id))) return [];
     return [{
       ...row,
-      participant_id: String(matchedParticipant.id),
-      participant_code: matchedParticipant.participant_code || row.participant_code,
-      participant_name: matchedParticipant.full_name,
-      classroom_name: matchedParticipant.classroom_name || row.classroom_name,
+      participant_id: String(matchedParticipant?.id ?? row.participant_id),
+      participant_code: matchedParticipant?.participant_code || row.participant_code,
+      participant_name: matchedParticipant?.full_name || row.participant_name,
+      classroom_name: matchedParticipant?.classroom_name || row.classroom_name,
       attendance_date: String(row.attendance_date).slice(0, 10),
     }];
-  }), [attendanceDateSet, eventTargetIds, participantsByCode, participantsById, statisticsAttendance]);
+  }), [attendanceDateSet, participantsByCode, participantsById, statisticsAttendance]);
   const attendanceByParticipantDate = useMemo(() => new Map(
     eventAttendanceRows.map((row) => [`${row.participant_id}:${String(row.attendance_date).slice(0, 10)}`, row]),
   ), [eventAttendanceRows]);
+  const eventReportParticipants = useMemo(() => {
+    const reportParticipants = new Map(
+      eventTargetParticipants.map((participant) => [String(participant.id), participant]),
+    );
+    for (const row of eventAttendanceRows) {
+      if (reportParticipants.has(row.participant_id)) continue;
+      reportParticipants.set(row.participant_id, {
+        id: row.participant_id,
+        full_name: row.participant_name,
+        participant_code: row.participant_code,
+        classroom_id: '',
+        classroom_name: row.classroom_name,
+        is_active: true,
+      });
+    }
+    return [...reportParticipants.values()];
+  }, [eventAttendanceRows, eventTargetParticipants]);
   const dashboardDates = useMemo(() => statisticsDates.slice().reverse(), [statisticsDates]);
   const timeParts = new Intl.DateTimeFormat('en-GB', {
     timeZone,
@@ -415,7 +429,7 @@ export default function CustomSchedulePanel({
       (date === today && Boolean(eventEndTime) && localTime >= eventEndTime));
   }, [dashboardDates, eventAttendanceRows, localTime, statisticsEvent, today]);
   const eventCompletedDateSet = useMemo(() => new Set(eventCompletedDates), [eventCompletedDates]);
-  const eventDashboardRows = useMemo(() => eventTargetParticipants.flatMap((participant) =>
+  const eventDashboardRows = useMemo(() => eventReportParticipants.flatMap((participant) =>
     dashboardDates.flatMap((date) => {
       const attendance = attendanceByParticipantDate.get(`${participant.id}:${date}`);
       if (!attendance && !eventCompletedDateSet.has(date)) return [];
@@ -432,7 +446,7 @@ export default function CustomSchedulePanel({
         note: attendance?.scan_method === 'MANUAL_INPUT' ? 'Input manual' : attendance ? 'Scan' : null,
       }];
     })),
-  [attendanceByParticipantDate, dashboardDates, eventCompletedDateSet, eventTargetParticipants]);
+  [attendanceByParticipantDate, dashboardDates, eventCompletedDateSet, eventReportParticipants]);
   const eventDashboardMode = useMemo(() => statisticsEvent ? {
     name: statisticsEvent.name,
     dates: dashboardDates,
@@ -444,7 +458,7 @@ export default function CustomSchedulePanel({
         to: statisticsRange.to,
         dates: dashboardDates,
         completedDates: eventCompletedDates,
-        participants: eventTargetParticipants,
+        participants: eventReportParticipants,
         attendanceRows: eventAttendanceRows,
       });
     },
@@ -452,7 +466,7 @@ export default function CustomSchedulePanel({
     dashboardDates,
     eventCompletedDates,
     eventAttendanceRows,
-    eventTargetParticipants,
+    eventReportParticipants,
     onExportAttendance,
     statisticsEvent,
     statisticsRange.from,
@@ -604,7 +618,7 @@ export default function CustomSchedulePanel({
                   reportRows={eventDashboardRows}
                   employeeReportRows={[]}
                   permissionRows={[]}
-                  participants={eventTargetParticipants.map((participant) => ({
+                  participants={eventReportParticipants.map((participant) => ({
                     id: String(participant.id),
                     full_name: participant.full_name,
                     classroom_id: participant.classroom_id,

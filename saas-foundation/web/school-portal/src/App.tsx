@@ -4327,10 +4327,15 @@ export default function App() {
     if (!value) return false;
     const now = Date.now();
     const previous = lastScanAtRef.current.get(value) ?? 0;
-    if (now - previous < 3000) return false;
-    lastScanAtRef.current.set(value, now);
+    const rapidRepeat = now - previous < 3000;
+    if (!rapidRepeat) lastScanAtRef.current.set(value, now);
     const speechGeneration = interruptAttendanceSpeech();
     const scanTimestamp = new Date(now).toISOString();
+    const announceAlreadySaved = (name: string) => {
+      const message = `${name} sudah tersimpan, silahkan tunggu 0 detik untuk scan lagi.`;
+      showScanFeedback(message, true);
+      announceAttendance(message, true, speechGeneration);
+    };
     let participant: Participant | undefined;
     let employee: ScannableEmployee | undefined;
     let lockedParticipantId: string | null = null;
@@ -4400,13 +4405,29 @@ export default function App() {
       };
       const personType = employee ? 'employee' : undefined;
       const participantKey = String(matchedParticipant.id);
+      const allScans = await db.getAll('queue');
+      const scanDate = schoolDateAt(new Date(scanTimestamp), scanSettings.timezone || 'Asia/Jakarta');
+      const recentSavedScan = rapidRepeat && allScans.some((record) =>
+        String(record.id_peserta) === participantKey &&
+        (record.person_type ?? 'participant') === (personType ?? 'participant') &&
+        record.attendance_date === scanDate &&
+        Date.parse(record.client_timestamp) <= now &&
+        now - Date.parse(record.client_timestamp) < 3000 &&
+        (scannerAttendanceMode === 'event'
+          ? record.jenis_absen === 'custom_event' &&
+            record.custom_event_id === attendanceEventId
+          : record.jenis_absen !== 'custom_event'),
+      );
+      if (recentSavedScan) {
+        announceAlreadySaved(matchedParticipant.full_name);
+        return true;
+      }
       const attendanceIdentityKey = `${personType ?? 'participant'}:${participantKey}`;
       if (scanInFlightParticipantRef.current.has(attendanceIdentityKey)) {
         throw new Error(`Scan ${employee ? 'pegawai' : 'peserta'} ini sedang diproses.`);
       }
       scanInFlightParticipantRef.current.add(attendanceIdentityKey);
       lockedParticipantId = attendanceIdentityKey;
-      const allScans = await db.getAll('queue');
       if (scannerAttendanceMode === 'event') {
         if (employee) throw new Error('Absensi event khusus saat ini hanya tersedia untuk siswa.');
         const eventDate = schoolDateAt(new Date(scanTimestamp), scanSettings.timezone || 'Asia/Jakarta');
@@ -4436,7 +4457,8 @@ export default function App() {
           record.custom_event_id === event.id &&
           String(record.id_peserta) === participantKey &&
           record.attendance_date === eventDate)) {
-          throw new Error(`Absensi ${matchedParticipant.full_name} untuk event ${event.name} sudah tercatat hari ini.`);
+          announceAlreadySaved(matchedParticipant.full_name);
+          return true;
         }
         const scan: QueuedScan = {
           id_unik: crypto.randomUUID(),
@@ -4463,20 +4485,19 @@ export default function App() {
           try {
             const syncResult = await syncPending();
             if (syncResult.ignored_ids.includes(scan.id_unik)) {
-              showScanFeedback(
-                `Absensi ${matchedParticipant.full_name} untuk event ${event.name} sudah tercatat.`,
-                false,
-              );
-              return false;
+              announceAlreadySaved(matchedParticipant.full_name);
+              return true;
             }
             if (syncResult.rejected_ids.includes(scan.id_unik)) {
               const reason = syncResult.rejected_details.find(
                 (item: { id_unik: string; reason: string }) => item.id_unik === scan.id_unik,
               )?.reason;
+              if (reason === 'event_already_recorded') {
+                announceAlreadySaved(matchedParticipant.full_name);
+                return true;
+              }
               showScanFeedback(
-                reason === 'event_already_recorded'
-                  ? `Absensi ${matchedParticipant.full_name} untuk event ${event.name} sudah tercatat.`
-                  : 'Server menolak absensi event. Coba sinkronkan kembali setelah memeriksa koneksi.',
+                'Server menolak absensi event. Coba sinkronkan kembali setelah memeriksa koneksi.',
                 false,
               );
               return false;
