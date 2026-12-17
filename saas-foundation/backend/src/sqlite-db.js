@@ -431,6 +431,16 @@ export function createSqlitePool(sqlitePath) {
         }
       }
 
+      const paymentOrderColumns = database.prepare(
+        "SELECT name FROM pragma_table_info('subscription_payment_orders')",
+      ).all();
+      if (paymentOrderColumns.length &&
+          !paymentOrderColumns.some((column) => column.name === 'hidden_at')) {
+        database.exec(
+          'ALTER TABLE subscription_payment_orders ADD COLUMN hidden_at TEXT DEFAULT NULL',
+        );
+      }
+
       const reference = new DatabaseSync(':memory:');
       try {
         reference.exec(schema);

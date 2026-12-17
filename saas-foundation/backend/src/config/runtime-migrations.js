@@ -10,6 +10,10 @@ export async function ensureRuntimeMigrations(pool) {
     if (!academicYearColumns.some((column) => column.column_name === 'end_date')) {
       await pool.execute('ALTER TABLE school_academic_years ADD COLUMN end_date TEXT DEFAULT NULL');
     }
+    const paymentOrderColumns = await pool.getTableColumns('subscription_payment_orders');
+    if (!paymentOrderColumns.some((column) => column.column_name === 'hidden_at')) {
+      await pool.execute('ALTER TABLE subscription_payment_orders ADD COLUMN hidden_at TEXT DEFAULT NULL');
+    }
     return;
   }
 
@@ -868,6 +872,16 @@ export async function ensureRuntimeMigrations(pool) {
   );
   if (paymentMethodColumn && Number(paymentMethodColumn.CHARACTER_MAXIMUM_LENGTH) < 32) {
     await pool.execute('ALTER TABLE subscription_payment_orders MODIFY payment_method VARCHAR(32) NULL');
+  }
+  const [[paymentOrderHiddenAtColumn]] = await pool.execute(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'subscription_payment_orders'
+        AND COLUMN_NAME = 'hidden_at'`,
+  );
+  if (!paymentOrderHiddenAtColumn) {
+    await pool.execute(
+      'ALTER TABLE subscription_payment_orders ADD COLUMN hidden_at DATETIME(3) NULL AFTER paid_at',
+    );
   }
 
   await pool.execute(`

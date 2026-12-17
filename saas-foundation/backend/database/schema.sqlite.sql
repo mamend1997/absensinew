@@ -509,6 +509,7 @@ CREATE TABLE IF NOT EXISTS "subscription_payment_orders" (
   "checkout_url" TEXT DEFAULT NULL,
   "expires_at" TEXT DEFAULT NULL,
   "paid_at" TEXT DEFAULT NULL,
+  "hidden_at" TEXT DEFAULT NULL,
   "created_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY ("id"),

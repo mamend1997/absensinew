@@ -1760,6 +1760,7 @@ export default function App() {
   const [billingPlan, setBillingPlan] = useState<'monthly' | 'lifetime'>('monthly');
   const [billingEmail, setBillingEmail] = useState('');
   const [billingEmailBusy, setBillingEmailBusy] = useState(false);
+  const [billingOrderDeleteBusy, setBillingOrderDeleteBusy] = useState('');
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [paymentMethod, setPaymentMethod] = useState('');
   const [billingBusy, setBillingBusy] = useState(false);
@@ -8159,6 +8160,30 @@ export default function App() {
     }
   }
 
+  async function hideBillingOrder(orderId: string) {
+    if (!session || !await requestConfirmation({
+      title: 'Hapus tagihan dari riwayat?',
+      message: `Tagihan ${orderId} akan dihapus dari daftar riwayat. Catatan transaksi tetap disimpan dan pembayaran yang masih berlangsung tetap dapat diproses.`,
+      confirmLabel: 'Hapus dari riwayat',
+    })) return;
+    setBillingOrderDeleteBusy(orderId);
+    setError('');
+    setNotice('');
+    try {
+      await request(`/school/billing/orders/${encodeURIComponent(orderId)}`, session.token, {
+        method: 'DELETE',
+      });
+      setBillingData((current) => current
+        ? { ...current, orders: current.orders.filter((order) => order.order_id !== orderId) }
+        : current);
+      setNotice('Tagihan dihapus dari daftar riwayat.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Tagihan gagal dihapus dari riwayat.');
+    } finally {
+      setBillingOrderDeleteBusy('');
+    }
+  }
+
   async function saveBillingEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session) return;
@@ -8749,9 +8774,9 @@ export default function App() {
           )}
           <div className="panel">
             <div className="section-title"><div><h2>Riwayat tagihan</h2></div><button className="button secondary" onClick={() => void loadBillingData()}>Muat ulang</button></div>
-            <div className="table-scroll"><table><thead><tr><th>Order</th><th>Paket</th><th>Provider</th><th>Jumlah</th><th>Status</th><th>Tanggal</th><th>Link</th></tr></thead><tbody>
-              {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}</td><td>{formatSyncDateTime(order.created_at, settings.timezone)}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td></tr>)}
-              {!billingData.orders.length && <tr><td colSpan={7} className="empty">Belum ada tagihan.</td></tr>}
+            <div className="table-scroll"><table><thead><tr><th>Order</th><th>Paket</th><th>Provider</th><th>Jumlah</th><th>Status</th><th>Tanggal</th><th>Link</th><th>Aksi</th></tr></thead><tbody>
+              {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}</td><td>{formatSyncDateTime(order.created_at, settings.timezone)}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td><td><button type="button" className="button danger small" aria-label={`Hapus tagihan ${order.order_id} dari riwayat`} data-tooltip="Hapus dari riwayat" disabled={billingOrderDeleteBusy !== ''} onClick={() => void hideBillingOrder(order.order_id)}><TableActionIcon kind="delete" /></button></td></tr>)}
+              {!billingData.orders.length && <tr><td colSpan={8} className="empty">Belum ada tagihan.</td></tr>}
             </tbody></table></div>
           </div>
         </>

@@ -3459,7 +3459,8 @@ router.get('/billing', requireSchoolUser, asyncRoute(async (req, res) => {
     `SELECT order_id, provider, plan, amount, payment_method, status,
             checkout_url, expires_at, paid_at, created_at
        FROM subscription_payment_orders
-      WHERE sekolah_id = ? ORDER BY created_at DESC LIMIT 10`,
+      WHERE sekolah_id = ? AND hidden_at IS NULL
+      ORDER BY created_at DESC LIMIT 10`,
     [req.schoolUser.sekolah_id],
   );
   const paymentSettings = await getPlatformPaymentSettings();
@@ -3482,6 +3483,19 @@ router.get('/billing', requireSchoolUser, asyncRoute(async (req, res) => {
     },
     orders: orders.map((order) => ({ ...order, amount: Number(order.amount) })),
   });
+}));
+
+router.delete('/billing/orders/:orderId', requireSchoolUser, asyncRoute(async (req, res) => {
+  requireBillingAdmin(req);
+  const orderId = string(req.params.orderId, 'order_id', 50);
+  const [result] = await pool.execute(
+    `UPDATE subscription_payment_orders
+        SET hidden_at = CURRENT_TIMESTAMP
+      WHERE sekolah_id = ? AND order_id = ? AND hidden_at IS NULL`,
+    [req.schoolUser.sekolah_id, orderId],
+  );
+  if (!result.affectedRows) throw fail(404, 'Tagihan tidak ditemukan.', 'NOT_FOUND');
+  res.status(204).end();
 }));
 
 router.put('/billing/email', requireSchoolUser, asyncRoute(async (req, res) => {
