@@ -402,7 +402,7 @@
 .report-matrix-scroll {
   width: 100%;
   max-height: min(68vh, 680px);
-  overflow-x: auto;
+  overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid #e1e7f2;
   border-bottom: 0;
