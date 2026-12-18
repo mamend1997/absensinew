@@ -1975,7 +1975,6 @@ export default function App() {
   const wedgeTimerRef = useRef<number | undefined>(undefined);
   const scanFeedbackTimerRef = useRef<number | undefined>(undefined);
   const scanPopupTimerRef = useRef<number | undefined>(undefined);
-  const lastScanAtRef = useRef(new Map<string, number>());
   const scanInFlightParticipantRef = useRef(new Set<string>());
   const confirmationResolverRef = useRef<((accepted: boolean) => void) | null>(null);
   const reportAbortRef = useRef<AbortController | null>(null);
@@ -4326,14 +4325,12 @@ export default function App() {
     const value = normalizeScanCode(rawValue);
     if (!value) return false;
     const now = Date.now();
-    const previous = lastScanAtRef.current.get(value) ?? 0;
-    const rapidRepeat = now - previous < 3000;
-    if (!rapidRepeat) lastScanAtRef.current.set(value, now);
     const speechGeneration = interruptAttendanceSpeech();
     const scanTimestamp = new Date(now).toISOString();
-    const announceAlreadySaved = (name: string) => {
-      const message = `${name} sudah tersimpan, silahkan tunggu 0 detik untuk scan lagi.`;
-      showScanFeedback(message, true);
+    const announceAlreadySaved = (name: string, waitSeconds = 0) => {
+      const message =
+        `${name} sudah berhasil tercatat, tunggu ${waitSeconds} detik untuk scan kembali.`;
+      showScanFeedback(message, true, false);
       announceAttendance(message, true, speechGeneration);
     };
     let participant: Participant | undefined;
@@ -4406,22 +4403,6 @@ export default function App() {
       const personType = employee ? 'employee' : undefined;
       const participantKey = String(matchedParticipant.id);
       const allScans = await db.getAll('queue');
-      const scanDate = schoolDateAt(new Date(scanTimestamp), scanSettings.timezone || 'Asia/Jakarta');
-      const recentSavedScan = rapidRepeat && allScans.some((record) =>
-        String(record.id_peserta) === participantKey &&
-        (record.person_type ?? 'participant') === (personType ?? 'participant') &&
-        record.attendance_date === scanDate &&
-        Date.parse(record.client_timestamp) <= now &&
-        now - Date.parse(record.client_timestamp) < 3000 &&
-        (scannerAttendanceMode === 'event'
-          ? record.jenis_absen === 'custom_event' &&
-            record.custom_event_id === attendanceEventId
-          : record.jenis_absen !== 'custom_event'),
-      );
-      if (recentSavedScan) {
-        announceAlreadySaved(matchedParticipant.full_name);
-        return true;
-      }
       const attendanceIdentityKey = `${personType ?? 'participant'}:${participantKey}`;
       if (scanInFlightParticipantRef.current.has(attendanceIdentityKey)) {
         throw new Error(`Scan ${employee ? 'pegawai' : 'peserta'} ini sedang diproses.`);
@@ -4574,6 +4555,10 @@ export default function App() {
         ? remainingScanCooldownMs(lastScanAt || null, now, cooldownMinutes)
         : 0;
       if (remainingCooldown > 0) {
+        if (lastScanAt) {
+          announceAlreadySaved(matchedParticipant.full_name, Math.ceil(remainingCooldown / 1000));
+          return true;
+        }
         const totalSeconds = Math.ceil(remainingCooldown / 1000);
         const minutes = Math.floor(totalSeconds / 60);
         const seconds = totalSeconds % 60;
@@ -4773,18 +4758,26 @@ export default function App() {
 
   handleScanRef.current = handleScan;
 
-  function showScanFeedback(message: string, success: boolean) {
+  function showScanFeedback(message: string, success: boolean, showBanner = true) {
     resetScannerIdleTimerRef.current();
     setError('');
     setNotice('');
-    setLastScan(message);
-    if (scanFeedbackTimerRef.current !== undefined) {
-      window.clearTimeout(scanFeedbackTimerRef.current);
-    }
-    scanFeedbackTimerRef.current = window.setTimeout(() => {
+    if (showBanner) {
+      setLastScan(message);
+      if (scanFeedbackTimerRef.current !== undefined) {
+        window.clearTimeout(scanFeedbackTimerRef.current);
+      }
+      scanFeedbackTimerRef.current = window.setTimeout(() => {
+        setLastScan('');
+        scanFeedbackTimerRef.current = undefined;
+      }, 5000);
+    } else {
       setLastScan('');
-      scanFeedbackTimerRef.current = undefined;
-    }, 5000);
+      if (scanFeedbackTimerRef.current !== undefined) {
+        window.clearTimeout(scanFeedbackTimerRef.current);
+        scanFeedbackTimerRef.current = undefined;
+      }
+    }
     setScanPopup((current) => ({ message, success, id: (current?.id ?? 0) + 1 }));
     if (scanPopupTimerRef.current !== undefined) {
       window.clearTimeout(scanPopupTimerRef.current);
