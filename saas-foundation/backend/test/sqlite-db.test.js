@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSqlitePool, translateMysqlSql } from '../src/sqlite-db.js';
 import { ensureRuntimeMigrations } from '../src/config/runtime-migrations.js';
+import { provisionSchool } from '../src/core/school-provision.js';
 
 process.env.JWT_SECRET ??= randomBytes(48).toString('base64url');
 const { createPlatformDatabaseBackup, restoreDatabaseBackup } =
@@ -42,6 +43,40 @@ test('SQLite adapter initializes the SaaS schema without overwriting existing ro
   assert.ok(tables.some(({ table_name: name }) => name === 'custom_event_attendance'));
   assert.equal(branding[0].application_name, 'Preserved name');
   assert.equal(backupSettings.length, 1);
+});
+
+test('SQLite binds booleans as integers and provisions the initial roles and schedules', async (t) => {
+  const pool = createTestPool(t);
+  await pool.initializeSchema();
+
+  const [values] = await pool.execute('SELECT ? AS enabled, ? AS disabled', [true, false]);
+  assert.equal(values[0].enabled, 1);
+  assert.equal(values[0].disabled, 0);
+
+  const schoolId = await pool.transaction((connection) => provisionSchool(connection, {
+    slug: 'cibaduyu',
+    schoolCode: '4321',
+    name: 'SMKN 2 Cibaduyut',
+    adminUsername: 'admin',
+    adminName: 'Admin Sekolah',
+    passwordHash: 'test-hash',
+    status: 'lifetime',
+    quota: 500,
+    timezone: 'Asia/Jakarta',
+  }));
+  const [roles] = await pool.execute(
+    'SELECT role_key, is_system FROM roles WHERE sekolah_id = ? ORDER BY role_key',
+    [schoolId],
+  );
+  const [schedules] = await pool.execute(
+    'SELECT weekday, is_working_day FROM weekly_operational_schedules WHERE sekolah_id = ? ORDER BY weekday',
+    [schoolId],
+  );
+
+  assert.equal(roles.length, 4);
+  assert.ok(roles.some((role) => role.role_key === 'admin-sekolah' && role.is_system === 1));
+  assert.equal(schedules.length, 7);
+  assert.deepEqual(schedules.map((schedule) => schedule.is_working_day), [0, 1, 1, 1, 1, 1, 0]);
 });
 
 test('SQLite adapter adds the profile photo column to existing users tables', async (t) => {

@@ -281,7 +281,9 @@ function executeSql(database, sql, params) {
     const statement = database.prepare(translated);
     const values = isAdvisoryLockQuery
       ? []
-      : params.map((value) => value === undefined ? null : value);
+      : params.map((value) => value === undefined ? null
+        : typeof value === 'boolean' ? Number(value)
+          : value);
     if (statement.columns().length) return [statement.all(...values), undefined];
     const result = statement.run(...values);
     return [{
