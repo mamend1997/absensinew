@@ -87,6 +87,43 @@ test('SQLite adapter adds missing employee sync cursors to existing databases', 
   ));
 });
 
+test('SQLite adapter upgrades existing platform WhatsApp and payment gateway settings', async (t) => {
+  const pool = createTestPool(t);
+  await pool.initializeSchema();
+  await pool.execute('ALTER TABLE whatsapp_gateway_config DROP COLUMN last_test_message');
+  await pool.execute('ALTER TABLE whatsapp_gateway_config DROP COLUMN last_test_status');
+  await pool.execute('ALTER TABLE whatsapp_gateway_config DROP COLUMN last_test_at');
+  await pool.execute('ALTER TABLE platform_payment_gateway_settings DROP COLUMN public_api_url');
+  await pool.execute('ALTER TABLE platform_payment_gateway_settings DROP COLUMN public_web_url');
+  await pool.execute('ALTER TABLE platform_payment_gateway_settings DROP COLUMN kasera_enabled');
+
+  await pool.initializeSchema();
+
+  await pool.execute(
+    `UPDATE whatsapp_gateway_config
+        SET last_test_at = ?, last_test_status = ?, last_test_message = ?
+      WHERE id = 1`,
+    ['2026-12-18 00:00:00', 'success', 'Gateway siap'],
+  );
+  await pool.execute(
+    `UPDATE platform_payment_gateway_settings
+        SET kasera_enabled = ?, public_web_url = ?, public_api_url = ?
+      WHERE id = 1`,
+    [0, 'https://web.example', 'https://api.example'],
+  );
+
+  const [whatsapp] = await pool.execute(
+    'SELECT last_test_at, last_test_status, last_test_message FROM whatsapp_gateway_config WHERE id = 1',
+  );
+  const [payment] = await pool.execute(
+    'SELECT kasera_enabled, public_web_url, public_api_url FROM platform_payment_gateway_settings WHERE id = 1',
+  );
+  assert.equal(whatsapp[0].last_test_status, 'success');
+  assert.equal(whatsapp[0].last_test_message, 'Gateway siap');
+  assert.equal(payment[0].public_web_url, 'https://web.example');
+  assert.equal(payment[0].public_api_url, 'https://api.example');
+});
+
 test('MySQL runtime migrations upgrade operational settings for online saves', async () => {
   const statements = [];
   const pool = {

@@ -441,6 +441,36 @@ export function createSqlitePool(sqlitePath) {
         );
       }
 
+      const platformGatewayColumns = new Set(database.prepare(
+        'PRAGMA table_info("whatsapp_gateway_config")',
+      ).all().map((column) => column.name));
+      for (const [name, definition] of [
+        ['last_test_at', 'TEXT DEFAULT NULL'],
+        ['last_test_status', 'TEXT DEFAULT NULL'],
+        ['last_test_message', 'TEXT DEFAULT NULL'],
+      ]) {
+        if (platformGatewayColumns.size && !platformGatewayColumns.has(name)) {
+          database.exec(
+            `ALTER TABLE whatsapp_gateway_config ADD COLUMN "${name}" ${definition}`,
+          );
+        }
+      }
+
+      const paymentGatewayColumns = new Set(database.prepare(
+        'PRAGMA table_info("platform_payment_gateway_settings")',
+      ).all().map((column) => column.name));
+      for (const [name, definition] of [
+        ['kasera_enabled', 'INTEGER DEFAULT NULL'],
+        ['public_web_url', 'TEXT DEFAULT NULL'],
+        ['public_api_url', 'TEXT DEFAULT NULL'],
+      ]) {
+        if (paymentGatewayColumns.size && !paymentGatewayColumns.has(name)) {
+          database.exec(
+            `ALTER TABLE platform_payment_gateway_settings ADD COLUMN "${name}" ${definition}`,
+          );
+        }
+      }
+
       const reference = new DatabaseSync(':memory:');
       try {
         reference.exec(schema);
