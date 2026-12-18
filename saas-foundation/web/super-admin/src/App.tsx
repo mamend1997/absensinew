@@ -4,6 +4,7 @@ import DatePicker from '../../school-portal/src/components/DatePicker';
 import SearchableDropdown from '../../school-portal/src/components/SearchableDropdown';
 
 const TOKEN_KEY = 'saas_super_admin_token';
+const SESSION_EXPIRED_EVENT = 'super-admin-session-expired';
 const DEFAULT_API_BASE = 'https://saas-backend-production-82a0b10c.up.railway.app/api';
 const API_BASE = (
   import.meta.env.VITE_API_BASE_URL ||
@@ -343,6 +344,7 @@ async function request<T>(
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   });
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  notifyExpiredSuperAdminSession(response, token, payload);
   if (!response.ok) {
     const apiError = payload.error;
     const message = typeof apiError === 'string'
@@ -354,6 +356,15 @@ async function request<T>(
     throw new Error(message);
   }
   return payload as T;
+}
+
+function notifyExpiredSuperAdminSession(response: Response, token: string, payload: unknown) {
+  if (!token || response.status !== 401 || !payload || typeof payload !== 'object') return;
+  const apiError = (payload as { error?: unknown }).error;
+  if (apiError && typeof apiError === 'object' && 'code' in apiError &&
+      apiError.code === 'UNAUTHENTICATED') {
+    window.dispatchEvent(new CustomEvent<string>(SESSION_EXPIRED_EVENT, { detail: token }));
+  }
 }
 
 function slugify(value: string) {
@@ -523,6 +534,19 @@ export default function App() {
   }, [error, notice, auditError]);
 
   useEffect(() => {
+    const handleExpiredSession = (event: Event) => {
+      const expiredToken = (event as CustomEvent<string>).detail;
+      if (!expiredToken || sessionStorage.getItem(TOKEN_KEY) !== expiredToken) return;
+      sessionStorage.removeItem(TOKEN_KEY);
+      setToken('');
+      setSchools([]);
+      setError('Sesi Super Admin telah berakhir. Silakan masuk kembali.');
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpiredSession);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpiredSession);
+  }, []);
+
+  useEffect(() => {
     if (!confirmationDialog) return;
     const bodyOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -591,10 +615,6 @@ export default function App() {
       setError('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Daftar sekolah gagal dimuat.');
-      if (reason instanceof Error && /token|sesi|auth|unauthorized/i.test(reason.message)) {
-        sessionStorage.removeItem(TOKEN_KEY);
-        setToken('');
-      }
     }
   }, [token]);
 
@@ -1243,8 +1263,9 @@ export default function App() {
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({})) as {
-          error?: string | { message?: string };
+          error?: string | { code?: string; message?: string };
         };
+        notifyExpiredSuperAdminSession(response, token, payload);
         const message = typeof payload.error === 'string'
           ? payload.error
           : payload.error?.message;
@@ -1255,7 +1276,7 @@ export default function App() {
       link.href = url;
       link.download = 'ruang-hadir-saas-backup-encrypted.json.enc';
       link.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice('Backup platform terenkripsi berhasil diunduh.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Backup platform gagal diunduh.');
@@ -1274,7 +1295,10 @@ export default function App() {
         headers: { authorization: `Bearer ${token}` },
       });
       if (!response.ok) {
-        const payload = await response.json().catch(() => ({})) as { error?: string | { message?: string } };
+        const payload = await response.json().catch(() => ({})) as {
+          error?: string | { code?: string; message?: string };
+        };
+        notifyExpiredSuperAdminSession(response, token, payload);
         const message = typeof payload.error === 'string' ? payload.error : payload.error?.message;
         throw new Error(message || `Unduhan gagal (${response.status}).`);
       }
@@ -1283,7 +1307,7 @@ export default function App() {
       link.href = url;
       link.download = `ruang-hadir-platform-backup-${dateInTimeZone(backupSettings.backup_timezone)}.json`;
       link.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice('File backup JSON berhasil diunduh. Simpan di tempat yang aman.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Backup JSON gagal diunduh.');
@@ -1314,8 +1338,9 @@ export default function App() {
       });
       const payload = await response.json().catch(() => ({})) as {
         message?: string;
-        error?: string | { message?: string };
+        error?: string | { code?: string; message?: string };
       };
+      notifyExpiredSuperAdminSession(response, token, payload);
       if (!response.ok) {
         const message = typeof payload.error === 'string' ? payload.error : payload.error?.message;
         throw new Error(message || `Restore gagal (${response.status}).`);
@@ -1656,10 +1681,11 @@ export default function App() {
         <section className="panel billing-prices-panel" hidden={activeModule !== 'billing-prices'}>
           <div>
             <h2>Harga perpanjangan</h2>
-            <span className={`gateway-status ${billingPrices.providers?.xendit || billingPrices.providers?.duitku ? 'ready' : ''}`}>
+            <span className={`gateway-status ${billingPrices.providers?.xendit || billingPrices.providers?.duitku || billingPrices.providers?.kasera ? 'ready' : ''}`}>
               Provider tersedia: {[
                 billingPrices.providers?.xendit && 'Xendit',
                 billingPrices.providers?.duitku && 'Duitku',
+                billingPrices.providers?.kasera && 'Kasera',
               ].filter(Boolean).join(', ') || 'belum dikonfigurasi'}
             </span>
           </div>

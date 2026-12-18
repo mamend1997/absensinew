@@ -149,3 +149,64 @@ test('Super Admin audit log supports a bounded cursor page', async (t) => {
     await closeServer(server);
   }
 });
+
+test('deleting a school removes custom event scans before their referenced tenant records', async (t) => {
+  const statements = [];
+  const connection = {
+    beginTransaction: async () => {},
+    execute: async (sql) => {
+      statements.push(sql);
+      if (sql.includes('SELECT name FROM schools')) {
+        return [[{ name: 'Test School' }], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    },
+    commit: async () => {},
+    rollback: async () => {},
+    release: () => {},
+  };
+  if (pool.dialect === 'sqlite') {
+    t.mock.method(pool, 'transaction', async (work) => work(connection));
+  } else {
+    t.mock.method(pool, 'getConnection', async () => connection);
+  }
+  t.mock.method(pool, 'execute', async (sql) => {
+    if (sql.includes('FROM super_admins WHERE id = ? AND is_active = TRUE')) {
+      return [[{
+        id: 1,
+        username: 'operator',
+        display_name: 'Operator',
+        whatsapp_phone: null,
+        auth_version: 0,
+      }], []];
+    }
+    if (sql.includes('INSERT INTO platform_audit_logs')) return [{ affectedRows: 1 }, []];
+    throw new Error(`Unexpected SQL in test: ${sql}`);
+  });
+
+  const server = await startServer();
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/super-admin/schools/1`,
+      {
+        method: 'DELETE',
+        headers: {
+          authorization: `Bearer ${adminToken()}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ confirm_school_name: 'Test School' }),
+      },
+    );
+    assert.equal(response.status, 200, await response.clone().text());
+    const eventScans = statements.findIndex((sql) => sql.includes('DELETE FROM `custom_event_attendance`'));
+    const devices = statements.findIndex((sql) => sql.includes('DELETE FROM `scanner_devices`'));
+    const participants = statements.findIndex((sql) => sql.includes('DELETE FROM `participants`'));
+    const users = statements.findIndex((sql) => sql.includes('DELETE FROM `users`'));
+    assert.ok(eventScans >= 0);
+    assert.ok(eventScans < devices);
+    assert.ok(eventScans < participants);
+    assert.ok(eventScans < users);
+  } finally {
+    await closeServer(server);
+  }
+});

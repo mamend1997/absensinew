@@ -919,6 +919,7 @@ router.delete('/schools/:id', asyncRoute(async (req, res) => {
       throw fail(400, 'Nama konfirmasi tidak cocok. Tidak ada data yang dihapus.', 'VALIDATION_ERROR');
     }
     const tenantTables = [
+      'custom_event_attendance',
       'attendance_logs',
       'attendance_exceptions',
       'activity_logs',
