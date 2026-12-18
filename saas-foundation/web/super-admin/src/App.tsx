@@ -4,7 +4,11 @@ import DatePicker from '../../school-portal/src/components/DatePicker';
 import SearchableDropdown from '../../school-portal/src/components/SearchableDropdown';
 
 const TOKEN_KEY = 'saas_super_admin_token';
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+const DEFAULT_API_BASE = 'https://saas-backend-production-82a0b10c.up.railway.app/api';
+const API_BASE = (
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD ? DEFAULT_API_BASE : '/api')
+).replace(/\/$/, '');
 type SubscriptionStatus = 'trial' | 'aktif' | 'suspend' | 'lifetime';
 
 interface School {
@@ -447,6 +451,17 @@ export default function App() {
   const [showCustomAdminPassword, setShowCustomAdminPassword] = useState(false);
   const [confirmationDialog, setConfirmationDialog] = useState<ConfirmationDialog | null>(null);
   const confirmationResolverRef = useRef<((accepted: boolean) => void) | null>(null);
+  const toastMessage = error || auditError || notice;
+
+  useEffect(() => {
+    if (!error && !notice && !auditError) return;
+    const timeout = window.setTimeout(() => {
+      setError('');
+      setNotice('');
+      setAuditError('');
+    }, 2000);
+    return () => window.clearTimeout(timeout);
+  }, [error, notice, auditError]);
 
   useEffect(() => {
     if (!confirmationDialog) return;
@@ -1447,13 +1462,10 @@ export default function App() {
   if (!token) {
     return (
       <main className="login-shell">
+        {toastMessage && <div className={`floating-notification${error || auditError ? ' error' : ' success'}`} role={error || auditError ? 'alert' : 'status'} aria-live={error || auditError ? 'assertive' : 'polite'}>{toastMessage}</div>}
         {loginView === 'login' && <form className="login-card" onSubmit={(event) => void login(event)}>
           <div className="brand-mark">RH</div>
-          <p className="eyebrow">{applicationName.toLocaleUpperCase('id-ID')} · PLATFORM</p>
           <h1>Super Admin SaaS</h1>
-          <p className="muted">Kelola tenant sekolah dan status langganan platform.</p>
-          {error && <div className="alert error">{error}</div>}
-          {notice && <div className="alert success">{notice}</div>}
           <label>Username<input autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
           <label>Password
             <span className="password-input-wrap">
@@ -1467,11 +1479,7 @@ export default function App() {
         {loginView === 'forgot-password' && <form className="login-card" onSubmit={(event) => void startPasswordReset(event)}>
           <button className="text-button back-link" type="button" onClick={() => { setLoginView('login'); setError(''); setNotice(''); }}>← Kembali ke login</button>
           <div className="brand-mark">RH</div>
-          <p className="eyebrow">PEMULIHAN AKUN</p>
           <h1>Lupa kata sandi?</h1>
-          <p className="muted">Jika username dan nomor WhatsApp cocok dengan akun Super Admin aktif, OTP akan dikirim ke nomor tersebut.</p>
-          {error && <div className="alert error">{error}</div>}
-          {notice && <div className="alert success">{notice}</div>}
           <label>Username<input autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
           <label>Nomor WhatsApp pemulihan
             <span className="phone-input-wrap">
@@ -1484,10 +1492,7 @@ export default function App() {
         {loginView === 'reset-password' && <form className="login-card" onSubmit={(event) => void verifyPasswordReset(event)}>
           <button className="text-button back-link" type="button" onClick={() => { setLoginView('forgot-password'); setError(''); setNotice(''); }}>← Kembali</button>
           <div className="brand-mark">RH</div>
-          <p className="eyebrow">PEMULIHAN AKUN</p>
           <h1>Buat kata sandi baru</h1>
-          {error && <div className="alert error">{error}</div>}
-          {notice && <div className="alert success">{notice}</div>}
           <label>Kode OTP<input autoComplete="one-time-code" inputMode="numeric" pattern="\d{6}" maxLength={6} required value={resetOtp} onChange={(event) => setResetOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} /></label>
           <label>Kata sandi baru
             <span className="password-input-wrap">
@@ -1513,11 +1518,9 @@ export default function App() {
         </div>
         <div className="top-actions"><span className="role-pill">Super Admin</span><button className="button secondary" onClick={signOut}>Keluar</button></div>
       </header>
+      {toastMessage && <div className={`floating-notification${error || auditError ? ' error' : ' success'}`} role={error || auditError ? 'alert' : 'status'} aria-live={error || auditError ? 'assertive' : 'polite'}>{toastMessage}</div>}
       <div className="admin-layout">
         <nav className={`admin-sidebar${mobileNavOpen ? ' is-mobile-open' : ''}`} aria-label="Menu Super Admin">
-          <div className="admin-sidebar-heading">
-            <span className="eyebrow">MENU UTAMA</span>
-          </div>
           {adminNavGroups.map((group) => (
             <div className="admin-nav-group" key={group.label}>
               <span className="admin-nav-group-label">{group.label}</span>
@@ -1542,18 +1545,13 @@ export default function App() {
         <div className="content admin-content">
         <section className="page-heading">
           <div>
-            <p className="eyebrow">KONSOL PLATFORM</p>
             <h1>{adminNavGroups.flatMap((group) => group.items).find((item) => item.id === activeModule)?.label}</h1>
-            <p className="muted">Kelola pengaturan platform pada halaman modul yang sedang dipilih.</p>
           </div>
           {activeModule === 'school-list' && <div className="metric"><strong>{schools.length}</strong><span>Tenant terdaftar</span></div>}
         </section>
-        {error && <div className="alert error">{error}</div>}
-        {notice && <div className="alert success">{notice}</div>}
         <section id="security-profile" className="panel" hidden={activeModule !== 'profile-security'}>
           <div>
             <h2>Profil dan keamanan akun</h2>
-            <p className="muted">Ubah kata sandi Super Admin. Setelah berhasil, sesi ini dan sesi lain akan berakhir sehingga Anda harus masuk kembali.</p>
           </div>
           <form className="recovery-phone-form" onSubmit={(event) => void changeSuperAdminPassword(event)}>
             <label>Kata sandi saat ini
@@ -1565,14 +1563,12 @@ export default function App() {
             <label>Konfirmasi kata sandi baru
               <input type="password" autoComplete="new-password" minLength={8} required value={changePasswordForm.confirm_password} onChange={(event) => setChangePasswordForm((current) => ({ ...current, confirm_password: event.target.value }))} />
             </label>
-            <small className="muted">Minimal 8 karakter, huruf besar, angka, dan simbol.</small>
             <button className="button primary" disabled={changePasswordBusy}>{changePasswordBusy ? 'Mengubah…' : 'Ubah kata sandi'}</button>
           </form>
         </section>
         <section className="panel branding-panel" hidden={activeModule !== 'branding'}>
           <div>
             <h2>Logo dan favicon platform</h2>
-            <p className="muted">Logo ini menjadi favicon portal Super Admin dan portal sekolah. Format PNG, JPEG, atau WebP; maksimal 1 MB.</p>
           </div>
           <form className="branding-form" onSubmit={(event) => void uploadLogo(event)}>
             <div className="branding-preview">
@@ -1590,7 +1586,6 @@ export default function App() {
         <section className="panel name-panel" hidden={activeModule !== 'application-name'}>
           <div>
             <h2>Nama aplikasi</h2>
-            <p className="muted">Nama ini ditampilkan di portal Super Admin dan halaman sekolah.</p>
           </div>
           <form className="name-form" onSubmit={(event) => void saveApplicationName(event)}>
             <label>Nama aplikasi
@@ -1602,7 +1597,6 @@ export default function App() {
         <section className="panel billing-prices-panel" hidden={activeModule !== 'billing-prices'}>
           <div>
             <h2>Harga perpanjangan</h2>
-            <p className="muted">Harga digunakan server saat membuat tagihan baru. Perubahan tidak mengubah tagihan yang sudah dibuat.</p>
             <span className={`gateway-status ${billingPrices.providers?.xendit || billingPrices.providers?.duitku ? 'ready' : ''}`}>
               Provider tersedia: {[
                 billingPrices.providers?.xendit && 'Xendit',
@@ -1619,8 +1613,6 @@ export default function App() {
         <section id="payment-gateways" className="panel payment-gateways-panel" hidden={activeModule !== 'payment-gateways'}>
           <div>
             <h2>Pengaturan payment gateway</h2>
-            <p className="muted">Atur kredensial Xendit, Duitku, dan Kasera untuk tagihan sekolah. Kredensial dienkripsi saat disimpan dan tidak pernah ditampilkan kembali.</p>
-            <p className="muted">Kredensial kosong akan mempertahankan nilai tersimpan. URL publik untuk callback dan halaman kembali disimpan otomatis dari alamat portal serta API saat pengaturan disimpan; environment backend tetap menjadi fallback.</p>
             {paymentGatewaySettings && <span className="gateway-status">
               Sumber kredensial: {paymentGatewaySettings.credential_source === 'database' ? 'pengaturan platform' : 'environment backend'}
             </span>}
@@ -1628,16 +1620,16 @@ export default function App() {
           <form className="payment-gateways-form" onSubmit={(event) => void savePaymentGateways(event)}>
             <fieldset>
               <legend>Xendit</legend>
-              <small className="payment-callback-url">Callback URL: {paymentGatewaySettings?.callback_urls.xendit || 'Simpan pengaturan untuk menetapkan URL callback'}</small>
+              {paymentGatewaySettings?.callback_urls.xendit && <small className="payment-callback-url">Callback URL: {paymentGatewaySettings.callback_urls.xendit}</small>}
               <label className="gateway-toggle">
                 <input type="checkbox" checked={paymentGatewayForm.xendit_enabled} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, xendit_enabled: event.target.checked }))} />
                 Aktifkan Xendit
               </label>
               <label>Secret API key
-                <input type="password" autoComplete="new-password" value={paymentGatewayForm.xendit_secret_key} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, xendit_secret_key: event.target.value }))} placeholder={paymentGatewaySettings?.xendit.secret_key_hint ? `Tersimpan (${paymentGatewaySettings.xendit.secret_key_hint}); kosongkan untuk mempertahankan` : 'Masukkan secret API key Xendit'} />
+                <input type="password" autoComplete="new-password" value={paymentGatewayForm.xendit_secret_key} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, xendit_secret_key: event.target.value }))} />
               </label>
               <label>Callback verification token
-                <input type="password" autoComplete="new-password" value={paymentGatewayForm.xendit_callback_token} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, xendit_callback_token: event.target.value }))} placeholder={paymentGatewaySettings?.xendit.callback_token_hint ? `Tersimpan (${paymentGatewaySettings.xendit.callback_token_hint}); kosongkan untuk mempertahankan` : 'Masukkan callback token Xendit'} />
+                <input type="password" autoComplete="new-password" value={paymentGatewayForm.xendit_callback_token} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, xendit_callback_token: event.target.value }))} />
               </label>
               <span className={`gateway-status ${paymentGatewaySettings?.xendit.configured && paymentGatewaySettings.xendit.enabled ? 'ready' : ''}`}>
                 {paymentGatewaySettings?.xendit.configured && paymentGatewaySettings.xendit.enabled ? '● Aktif dan siap' : '○ Belum aktif/terkonfigurasi'}
@@ -1645,7 +1637,7 @@ export default function App() {
             </fieldset>
             <fieldset>
               <legend>Duitku</legend>
-              <small className="payment-callback-url">Callback URL: {paymentGatewaySettings?.callback_urls.duitku || 'Simpan pengaturan untuk menetapkan URL callback'}</small>
+              {paymentGatewaySettings?.callback_urls.duitku && <small className="payment-callback-url">Callback URL: {paymentGatewaySettings.callback_urls.duitku}</small>}
               <label className="gateway-toggle">
                 <input type="checkbox" checked={paymentGatewayForm.duitku_enabled} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, duitku_enabled: event.target.checked }))} />
                 Aktifkan Duitku
@@ -1662,10 +1654,10 @@ export default function App() {
                 />
               </label>
               <label>Merchant code
-                <input autoComplete="off" value={paymentGatewayForm.duitku_merchant_code} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, duitku_merchant_code: event.target.value }))} placeholder={paymentGatewaySettings?.duitku.merchant_code_hint ? `Tersimpan (${paymentGatewaySettings.duitku.merchant_code_hint}); kosongkan untuk mempertahankan` : 'Masukkan merchant code Duitku'} />
+                <input autoComplete="off" value={paymentGatewayForm.duitku_merchant_code} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, duitku_merchant_code: event.target.value }))} />
               </label>
               <label>API key
-                <input type="password" autoComplete="new-password" value={paymentGatewayForm.duitku_api_key} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, duitku_api_key: event.target.value }))} placeholder={paymentGatewaySettings?.duitku.api_key_hint ? `Tersimpan (${paymentGatewaySettings.duitku.api_key_hint}); kosongkan untuk mempertahankan` : 'Masukkan API key Duitku'} />
+                <input type="password" autoComplete="new-password" value={paymentGatewayForm.duitku_api_key} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, duitku_api_key: event.target.value }))} />
               </label>
               <span className={`gateway-status ${paymentGatewaySettings?.duitku.configured && paymentGatewaySettings.duitku.enabled ? 'ready' : ''}`}>
                 {paymentGatewaySettings?.duitku.configured && paymentGatewaySettings.duitku.enabled ? '● Aktif dan siap' : '○ Belum aktif/terkonfigurasi'}
@@ -1673,17 +1665,16 @@ export default function App() {
             </fieldset>
             <fieldset>
               <legend>Kasera</legend>
-              <small className="payment-callback-url">Webhook URL: {paymentGatewaySettings?.callback_urls.kasera || 'Simpan pengaturan untuk menetapkan URL webhook'}</small>
-              <p className="muted">Pasang URL ini sebagai webhook Kasera untuk event payment.paid, lalu masukkan signing secret yang diberikan Kasera. Tagihan produksi memerlukan API key live.</p>
+              {paymentGatewaySettings?.callback_urls.kasera && <small className="payment-callback-url">Webhook URL: {paymentGatewaySettings.callback_urls.kasera}</small>}
               <label className="gateway-toggle">
                 <input type="checkbox" checked={paymentGatewayForm.kasera_enabled} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, kasera_enabled: event.target.checked }))} />
                 Aktifkan Kasera
               </label>
               <label>API key Kasera
-                <input type="password" autoComplete="new-password" value={paymentGatewayForm.kasera_api_key} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, kasera_api_key: event.target.value }))} placeholder={paymentGatewaySettings?.kasera.api_key_hint ? `Tersimpan (${paymentGatewaySettings.kasera.api_key_hint}); kosongkan untuk mempertahankan` : 'Masukkan API key kp_live_…'} />
+                <input type="password" autoComplete="new-password" value={paymentGatewayForm.kasera_api_key} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, kasera_api_key: event.target.value }))} />
               </label>
               <label>Webhook signing secret
-                <input type="password" autoComplete="new-password" value={paymentGatewayForm.kasera_webhook_secret} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, kasera_webhook_secret: event.target.value }))} placeholder={paymentGatewaySettings?.kasera.webhook_secret_hint ? `Tersimpan (${paymentGatewaySettings.kasera.webhook_secret_hint}); kosongkan untuk mempertahankan` : 'Masukkan signing secret webhook Kasera'} />
+                <input type="password" autoComplete="new-password" value={paymentGatewayForm.kasera_webhook_secret} onChange={(event) => setPaymentGatewayForm((current) => ({ ...current, kasera_webhook_secret: event.target.value }))} />
               </label>
               <span className={`gateway-status ${paymentGatewaySettings?.kasera.configured && paymentGatewaySettings.kasera.enabled ? 'ready' : ''}`}>
                 {paymentGatewaySettings?.kasera.configured && paymentGatewaySettings.kasera.enabled ? '● Aktif dan siap' : '○ Belum aktif/terkonfigurasi'}
@@ -1697,7 +1688,6 @@ export default function App() {
         <section id="account-recovery" className="panel recovery-phone-panel" hidden={activeModule !== 'recovery-phone'}>
           <div>
             <h2>Nomor WhatsApp pemulihan Super Admin</h2>
-            <p className="muted">Nomor ini digunakan untuk mengirim OTP saat lupa kata sandi. Pastikan akses ke nomor tetap aktif.</p>
             <span className={`gateway-status ${recoveryPhone ? 'ready' : ''}`}>
               {recoveryPhone ? `● Terdaftar: ${recoveryPhone}` : '○ Nomor pemulihan belum didaftarkan'}
             </span>
@@ -1715,10 +1705,9 @@ export default function App() {
         </section>
         <section id="platform-audit-logs" className="panel" hidden={activeModule !== 'audit-logs'}>
           <div className="section-title">
-            <div><h2>Audit log Super Admin</h2><p className="muted">Mencatat metode, endpoint, hasil, dan waktu setiap aksi perubahan setelah autentikasi. Isi request dan kata sandi tidak disimpan.</p></div>
+            <div><h2>Audit log Super Admin</h2></div>
             <button className="button secondary" disabled={auditBusy} onClick={() => void loadAuditLogs()}>{auditBusy ? 'Memuat…' : 'Muat ulang'}</button>
           </div>
-          {auditError && <div className="alert error">{auditError}</div>}
           <div className="table-scroll">
             <table className="tenant-table">
               <thead><tr><th>Waktu</th><th>Akun</th><th>Aksi</th><th>Hasil</th><th>Alamat IP</th><th>User agent</th></tr></thead>
@@ -1742,7 +1731,6 @@ export default function App() {
         <section id="automatic-backup" className="panel platform-backup-panel" hidden={activeModule !== 'backup-schedule'}>
           <div>
             <h2>Backup otomatis platform</h2>
-            <p className="muted">Backup mencakup database seluruh sekolah. File terenkripsi disimpan pada volume privat; Telegram hanya menerima notifikasi status.</p>
             <span className={`gateway-status ${backupSettings.enabled && backupSettings.bot_configured ? 'ready' : ''}`}>
               {backupSettings.enabled && backupSettings.bot_configured ? '● Backup aktif' : '○ Backup belum aktif'}
             </span>
@@ -1758,9 +1746,8 @@ export default function App() {
               Aktifkan backup harian
             </label>
             <label>Waktu backup<ClockTimePicker ariaLabel="Waktu backup platform" required value={backupSettings.backup_time} onChange={(backup_time) => setBackupSettings((current) => ({ ...current, backup_time }))} /></label>
-            <label>Token Telegram Bot<input type="password" autoComplete="new-password" value={backupBotToken} onChange={(event) => setBackupBotToken(event.target.value)} placeholder={backupSettings.bot_configured ? 'Tersimpan terenkripsi; kosongkan untuk mempertahankan' : 'Token dari BotFather'} /></label>
-            <label>Chat ID / channel<input value={backupChatId} onChange={(event) => setBackupChatId(event.target.value)} placeholder={backupSettings.chat_id_hint || 'Chat ID tujuan notifikasi'} /></label>
-            <p className="muted">Waktu mengikuti zona waktu BACKUP_TIMEZONE pada backend. Backup manual berjalan langsung di luar jadwal; file terenkripsi disimpan pada volume privat dan Telegram hanya menerima notifikasi.</p>
+            <label>Token Telegram Bot<input type="password" autoComplete="new-password" value={backupBotToken} onChange={(event) => setBackupBotToken(event.target.value)} /></label>
+            <label>Chat ID / channel<input value={backupChatId} onChange={(event) => setBackupChatId(event.target.value)} /></label>
             <div className="backup-actions">
               <button className="button primary" disabled={backupBusy}>{backupAction === 'save' ? 'Menyimpan…' : 'Simpan jadwal backup'}</button>
               <button className="button secondary" type="button" disabled={backupBusy || !backupSettings.bot_configured} onClick={() => void runBackupNow()}>{backupAction === 'run' ? 'Membuat backup…' : 'Backup sekarang'}</button>
@@ -1771,7 +1758,6 @@ export default function App() {
         <section id="backup-restore" className="panel backup-restore-panel" hidden={activeModule !== 'backup-restore'}>
           <div>
             <h2>Backup manual platform</h2>
-            <p className="muted">Unduh snapshot seluruh database dalam JSON bertanda tangan. File mencakup data semua sekolah dan harus disimpan secara aman. Telegram hanya menerima notifikasi, bukan file berisi data sekolah.</p>
             <button className="button secondary" type="button" disabled={backupBusy} onClick={() => void downloadPlatformJsonBackup()}>
               {backupBusy && backupAction === 'download' ? 'Membuat JSON…' : 'Unduh backup JSON'}
             </button>
@@ -1796,17 +1782,15 @@ export default function App() {
         <section className="panel gateway-panel" hidden={activeModule !== 'whatsapp-gateway'}>
           <div>
             <h2>Gateway WhatsApp untuk OTP</h2>
-            <p className="muted">Gateway harus menerima POST JSON <code>{'{ phone, message }'}</code> dengan autentikasi Bearer dan membalas status HTTP 2xx. Simpan konfigurasi sebelum menguji; hasil 2xx berarti gateway menerima permintaan, bukan bukti pesan sudah diterima ponsel.</p>
             <span className={`gateway-status ${gatewaySettings.is_enabled && gatewaySettings.is_configured ? 'ready' : ''}`}>
               {gatewaySettings.is_enabled && gatewaySettings.is_configured ? '● Aktif dan siap' : '○ Belum aktif'}
             </span>
           </div>
           <form className="gateway-form" onSubmit={(event) => void saveWhatsappGateway(event)}>
-            <label>URL HTTPS gateway<input type="url" required placeholder="https://gateway.example/api/send" value={gatewaySettings.endpoint_url} onChange={(event) => setGatewaySettings((current) => ({ ...current, endpoint_url: event.target.value }))} /></label>
+            <label>URL HTTPS gateway<input type="url" required value={gatewaySettings.endpoint_url} onChange={(event) => setGatewaySettings((current) => ({ ...current, endpoint_url: event.target.value }))} /></label>
             <label>Bearer token
-              <input type="password" autoComplete="new-password" placeholder={gatewaySettings.is_configured ? 'Tersimpan — kosongkan untuk mempertahankan' : 'Masukkan token gateway'} value={gatewayToken} onChange={(event) => setGatewayToken(event.target.value)} />
+              <input type="password" autoComplete="new-password" value={gatewayToken} onChange={(event) => setGatewayToken(event.target.value)} />
             </label>
-            {gatewaySettings.is_configured && <small className="gateway-hint">{gatewaySettings.token_hint}</small>}
             <label>Nomor WhatsApp untuk tes
               <span className="phone-input-wrap">
                 <span className="phone-prefix">+62</span>
@@ -1829,7 +1813,6 @@ export default function App() {
         <section id="otp-rate-limit" className="panel otp-rate-limit-panel" hidden={activeModule !== 'otp-limit'}>
           <div>
             <h2>Batas permintaan OTP</h2>
-            <p className="muted">Berlaku untuk OTP pendaftaran sekolah dan reset kata sandi. Perlindungan tambahan tetap membatasi 20 permintaan per alamat jaringan per jam.</p>
           </div>
           <form className="otp-rate-limit-form" onSubmit={(event) => void saveOtpRateLimit(event)}>
             <label>Maksimal permintaan per nomor telepon
@@ -1844,14 +1827,13 @@ export default function App() {
         <section className="panel apk-panel" hidden={activeModule !== 'apk-download'}>
           <div>
             <h2>Distribusi aplikasi Android</h2>
-            <p className="muted">Masukkan link berbagi file APK Google Drive. Setelah disimpan, menu “Unduh APK” tampil untuk akun sekolah. Atur akses Drive agar pemilik link dapat mengunduh.</p>
             <span className={`gateway-status ${apkDriveUrl ? 'ready' : ''}`}>
               {apkDriveUrl ? '● Link APK tersedia' : '○ Belum ada link APK'}
             </span>
           </div>
           <form className="apk-form" onSubmit={(event) => void saveApkDownload(event)}>
             <label>Link file APK di Google Drive
-              <input type="url" placeholder="https://drive.google.com/file/d/…/view" value={apkDriveUrl} onChange={(event) => setApkDriveUrl(event.target.value)} />
+              <input type="url" value={apkDriveUrl} onChange={(event) => setApkDriveUrl(event.target.value)} />
             </label>
             <div className="gateway-actions">
               <button className="button primary" disabled={apkBusy}>{apkBusy ? 'Menyimpan…' : 'Simpan link'}</button>
@@ -1859,7 +1841,7 @@ export default function App() {
           </form>
         </section>
         <section className="panel create-panel" hidden={activeModule !== 'school-create'}>
-          <div><h2>Tambah sekolah</h2><p className="muted">Kode 4 digit dibuat acak dan harus unik.</p></div>
+          <div><h2>Tambah sekolah</h2></div>
           <form className="create-form" onSubmit={(event) => void createSchool(event)}>
             <label>Nama sekolah<input required maxLength={180} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value, slug: current.slug || slugify(event.target.value) }))} /></label>
             <label>Slug unik<input required maxLength={100} pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => setForm((current) => ({ ...current, slug: slugify(event.target.value) }))} /></label>
@@ -1923,7 +1905,6 @@ export default function App() {
                         <input
                           inputMode="numeric"
                           maxLength={4}
-                          placeholder="Acak"
                           aria-label={`Kode manual baru ${school.name}`}
                           value={manualCodes[school.id] ?? ''}
                           onChange={(event) => setManualCodes((current) => ({ ...current, [school.id]: event.target.value.replace(/\D/g, '').slice(0, 4) }))}
@@ -1978,7 +1959,7 @@ export default function App() {
         <div className="modal-backdrop" role="presentation">
           <form className="modal-card" onSubmit={(event) => void saveSchoolEdit(event)}>
             <h2>Edit sekolah</h2>
-            <p className="muted">Perbarui informasi sekolah dan akun Admin untuk {editingSchool.name}. Perubahan akun akan mengeluarkan sesi login yang aktif.</p>
+            <p className="muted">Perubahan akun akan mengeluarkan sesi login yang aktif.</p>
             <label>Nama sekolah<input required maxLength={180} value={schoolEditForm.name} onChange={(event) => setSchoolEditForm((current) => ({ ...current, name: event.target.value }))} /></label>
             <label>Username Admin<input required={Boolean(editingSchool.admin_username)} maxLength={80} pattern="[A-Za-z0-9._-]{3,80}" value={schoolEditForm.admin_username} onChange={(event) => setSchoolEditForm((current) => ({ ...current, admin_username: event.target.value }))} /></label>
             <label>Nomor WhatsApp Admin
@@ -2029,7 +2010,6 @@ export default function App() {
             <label>Kuota peserta<input type="number" min={1} max={1000000} required value={schoolEditForm.participant_quota} onChange={(event) => setSchoolEditForm((current) => ({ ...current, participant_quota: Number(event.target.value) }))} /></label>
             <div className="edit-school-password">
               <strong>Akun Admin sekolah</strong>
-              <p className="muted">Atur kata sandi baru atau buat otomatis. Kata sandi lama langsung dinonaktifkan.</p>
               <button className="button secondary" type="button" disabled={busy} onClick={() => openSchoolPasswordReset(editingSchool)}>
                 Reset kata sandi login Admin
               </button>
@@ -2061,7 +2041,6 @@ export default function App() {
           <form className="modal-card" onSubmit={(event) => void resetSchoolPassword(event)}>
             <h2>Reset kata sandi Admin</h2>
             <p className="muted">{passwordResetTarget.name}{passwordResetTarget.admin_username ? ` · ${passwordResetTarget.admin_username}` : ''}. Kata sandi lama langsung dinonaktifkan.</p>
-            {error && <div className="alert error">{error}</div>}
             <label>Metode pembuatan kata sandi
               <SearchableDropdown
                 value={passwordResetMode}
@@ -2077,7 +2056,7 @@ export default function App() {
               />
             </label>
             {passwordResetMode === 'generate'
-              ? <p className="muted">Sistem membuat sandi acak 18 karakter yang selalu berisi huruf besar, angka, dan simbol.</p>
+              ? null
               : <>
                 <label>Kata sandi baru
                   <span className="password-input-wrap">
