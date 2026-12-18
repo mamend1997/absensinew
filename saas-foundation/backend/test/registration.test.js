@@ -16,6 +16,8 @@ process.env.JWT_SECRET ??= randomBytes(48).toString('base64url');
 const {
   createPinnedGatewayLookup,
   decryptGatewayToken,
+  createFonnteGatewayFormData,
+  createFonnteGatewayPayload,
   createWhatsappGatewayPayload,
   encryptGatewayToken,
   extractGatewayResponseFailure,
@@ -99,6 +101,21 @@ test('WhatsApp gateway payload matches the send-message API contract', () => {
   );
 });
 
+test('Fonnte gateway uses its target format and multipart form contract', () => {
+  const payload = createFonnteGatewayPayload('+628123456789', 'Pesan uji');
+  assert.deepEqual(payload, {
+    target: '628123456789',
+    message: 'Pesan uji',
+    countryCode: '0',
+  });
+
+  const form = createFonnteGatewayFormData(payload);
+  assert.match(form.contentType, /^multipart\/form-data; boundary=/);
+  assert.match(form.body, /Content-Disposition: form-data; name="target"\r\n\r\n628123456789/);
+  assert.match(form.body, /Content-Disposition: form-data; name="message"\r\n\r\nPesan uji/);
+  assert.match(form.body, /Content-Disposition: form-data; name="countryCode"\r\n\r\n0/);
+});
+
 test('WhatsApp gateway diagnostics redact secrets and bound error details', () => {
   assert.equal(
     extractGatewayResponseDetail(
@@ -109,6 +126,14 @@ test('WhatsApp gateway diagnostics redact secrets and bound error details', () =
     'Invalid [redacted] token [redacted]',
   );
   assert.equal(extractGatewayResponseDetail('not JSON', 'token', 'phone'), '');
+  assert.equal(
+    extractGatewayResponseDetail(
+      JSON.stringify({ detail: 'success! message in queue' }),
+      'token',
+      'phone',
+    ),
+    'success! message in queue',
+  );
   assert.equal(
     extractGatewayResponseDetail(JSON.stringify({ message: 'x'.repeat(500) }), 'token', 'phone').length,
     240,
@@ -126,6 +151,14 @@ test('WhatsApp gateway rejects explicit delivery failures in successful HTTP res
       '+628123456789',
     ),
     'Gateway melaporkan pengiriman gagal: Nomor [redacted] token [redacted] gagal dikirim.',
+  );
+  assert.equal(
+    extractGatewayResponseFailure(
+      JSON.stringify({ Status: false, reason: 'token invalid' }),
+      'private-test-token',
+      '+628123456789',
+    ),
+    'Gateway melaporkan pengiriman gagal: token invalid',
   );
   assert.equal(
     extractGatewayResponseFailure(JSON.stringify({ status: 'queued' }), 'token', 'phone'),

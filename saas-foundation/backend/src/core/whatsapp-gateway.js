@@ -26,6 +26,28 @@ export function createWhatsappGatewayPayload(phone, message) {
   return { phone, message };
 }
 
+export function createFonnteGatewayPayload(phone, message) {
+  return {
+    target: phone.startsWith('+') ? phone.slice(1) : phone,
+    message,
+    countryCode: '0',
+  };
+}
+
+export function createFonnteGatewayFormData(fields) {
+  const boundary = `----RuangHadir-${randomBytes(18).toString('hex')}`;
+  const parts = Object.entries(fields).map(([name, value]) => [
+    `--${boundary}`,
+    `Content-Disposition: form-data; name="${name}"`,
+    '',
+    String(value),
+  ].join('\r\n'));
+  return {
+    body: `${parts.join('\r\n')}\r\n--${boundary}--\r\n`,
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
 export function encryptGatewayToken(token) {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
@@ -80,11 +102,15 @@ export function extractGatewayResponseDetail(body, token, phone) {
   if (!payload || typeof payload !== 'object') return '';
   const detail = typeof payload.message === 'string'
     ? payload.message
-    : typeof payload.error === 'string'
-      ? payload.error
-      : payload.error && typeof payload.error.message === 'string'
-        ? payload.error.message
-        : '';
+    : typeof payload.detail === 'string'
+      ? payload.detail
+      : typeof payload.reason === 'string'
+        ? payload.reason
+        : typeof payload.error === 'string'
+          ? payload.error
+          : payload.error && typeof payload.error.message === 'string'
+            ? payload.error.message
+            : '';
   if (!detail) return '';
   let safeDetail = detail.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
   for (const secret of [token, phone]) {
@@ -97,8 +123,9 @@ export function extractGatewayResponseFailure(body, token, phone) {
   let payload;
   try { payload = JSON.parse(body); } catch { return ''; }
   if (!payload || typeof payload !== 'object') return '';
-  const status = typeof payload.status === 'string' ? payload.status.toLowerCase() : '';
-  const failed = payload.ok === false || payload.success === false || payload.status === false ||
+  const responseStatus = payload.status ?? payload.Status;
+  const status = typeof responseStatus === 'string' ? responseStatus.toLowerCase() : '';
+  const failed = payload.ok === false || payload.success === false || responseStatus === false ||
     ['error', 'failed', 'failure'].includes(status);
   if (!failed) return '';
   const detail = extractGatewayResponseDetail(body, token, phone);
@@ -120,6 +147,7 @@ export function isGatewayDeliveryConfirmed(body) {
 
 export async function sendWhatsappMessage(urlValue, token, phone, message) {
   const url = validateGatewayUrl(urlValue);
+  const isFonnte = url.hostname.toLowerCase() === 'api.fonnte.com';
   let addresses;
   try {
     addresses = await lookup(url.hostname, { all: true, verbatim: true });
@@ -130,7 +158,11 @@ export async function sendWhatsappMessage(urlValue, token, phone, message) {
   if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
     throw fail(503, 'Host gateway tidak dapat digunakan.', 'GATEWAY_UNAVAILABLE');
   }
-  const body = JSON.stringify(createWhatsappGatewayPayload(phone, message));
+  const fonnteForm = isFonnte
+    ? createFonnteGatewayFormData(createFonnteGatewayPayload(phone, message))
+    : null;
+  const body = fonnteForm?.body ?? JSON.stringify(createWhatsappGatewayPayload(phone, message));
+  const contentType = fonnteForm?.contentType ?? 'application/json';
   const address = addresses[0];
   return new Promise((resolve, reject) => {
     const request = httpsRequest({
@@ -142,8 +174,8 @@ export async function sendWhatsappMessage(urlValue, token, phone, message) {
       servername: url.hostname,
       lookup: createPinnedGatewayLookup(addresses),
       headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
+        authorization: isFonnte ? token : `Bearer ${token}`,
+        'content-type': contentType,
         'content-length': Buffer.byteLength(body),
       },
       timeout: 10000,
@@ -176,11 +208,11 @@ export async function sendWhatsappMessage(urlValue, token, phone, message) {
           const detail = extractGatewayResponseDetail(responseBody, token, phone);
           const diagnostic = detail ? ` Detail: ${detail}` : '';
           const hint = status === 401 || status === 403
-            ? ' Periksa Bearer token gateway.'
+            ? isFonnte ? ' Periksa token API Fonnte.' : ' Periksa Bearer token gateway.'
             : status === 404
-              ? ' Pastikan URL berakhir dengan /api/send-message.'
+              ? isFonnte ? ' Pastikan URL menggunakan /send.' : ' Pastikan URL berakhir dengan /api/send-message.'
               : status === 400
-                ? ' Periksa format nomor dan payload gateway (phone, message).'
+                ? isFonnte ? ' Periksa format nomor target dan token Fonnte.' : ' Periksa format nomor dan payload gateway (phone, message).'
                 : '';
           reject(fail(
             502,

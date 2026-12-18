@@ -387,6 +387,13 @@ export default function App() {
   const [gatewayBusy, setGatewayBusy] = useState(false);
   const [gatewayTestPhone, setGatewayTestPhone] = useState('');
   const [gatewayTestBusy, setGatewayTestBusy] = useState(false);
+  const gatewayUsesFonnte = (() => {
+    try {
+      return new URL(gatewaySettings.endpoint_url).hostname.toLowerCase() === 'api.fonnte.com';
+    } catch {
+      return false;
+    }
+  })();
   const [apkDriveUrl, setApkDriveUrl] = useState('');
   const [apkBusy, setApkBusy] = useState(false);
   const [billingPrices, setBillingPrices] = useState<BillingPrices>({
@@ -1788,7 +1795,7 @@ export default function App() {
           </div>
           <form className="gateway-form" onSubmit={(event) => void saveWhatsappGateway(event)}>
             <label>URL HTTPS gateway<input type="url" required value={gatewaySettings.endpoint_url} onChange={(event) => setGatewaySettings((current) => ({ ...current, endpoint_url: event.target.value }))} /></label>
-            <label>Bearer token
+            <label>{gatewayUsesFonnte ? 'Token API Fonnte' : 'Bearer token'}
               <input type="password" autoComplete="new-password" value={gatewayToken} onChange={(event) => setGatewayToken(event.target.value)} />
             </label>
             <label>Nomor WhatsApp untuk tes
