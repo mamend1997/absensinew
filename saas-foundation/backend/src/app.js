@@ -89,6 +89,25 @@ app.use('/api/super-admin', (req, res, next) => {
   });
   next();
 });
+app.use('/api/payments', (req, res, next) => {
+  const route = (req.originalUrl ?? req.url).split('?')[0];
+  const providers = {
+    '/api/payments/xendit/callback': 'xendit',
+    '/api/payments/duitku/callback': 'duitku',
+    '/api/payments/kasera/webhook': 'kasera',
+  };
+  const provider = providers[route];
+  if (provider) {
+    res.once('finish', () => {
+      void pool.execute(
+        `INSERT INTO platform_payment_webhook_events (provider, route, status_code)
+         VALUES (?, ?, ?)`,
+        [provider, route, res.statusCode],
+      ).catch((error) => console.error('Gagal menyimpan status payment webhook:', error));
+    });
+  }
+  next();
+});
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/school', schoolRoutes);
 app.use('/api/payments', paymentRoutes);

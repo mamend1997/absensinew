@@ -29,7 +29,7 @@ import {
   validateRegistrationUsername,
 } from '../core/school-registration.js';
 import { generateUniqueSchoolCode } from '../core/school-code.js';
-import { parseLogoDataUrl } from '../core/branding.js';
+import { parseImageDataUrl, parseLogoDataUrl } from '../core/branding.js';
 import { provisionSchool } from '../core/school-provision.js';
 import { enforceOtpRequestLimit } from '../core/otp-rate-limit.js';
 import {
@@ -3456,14 +3456,20 @@ router.get('/billing', requireSchoolUser, asyncRoute(async (req, res) => {
     'SELECT monthly_price, lifetime_price FROM platform_billing_settings WHERE id = 1',
   );
   const [orders] = await pool.execute(
-    `SELECT order_id, provider, plan, amount, payment_method, status,
-            checkout_url, expires_at, paid_at, created_at
-       FROM subscription_payment_orders
-      WHERE sekolah_id = ? AND hidden_at IS NULL
-      ORDER BY created_at DESC LIMIT 10`,
+    `SELECT o.order_id, o.provider, o.plan, o.amount, o.payment_method, o.status,
+            o.checkout_url, o.expires_at, o.paid_at, o.created_at,
+            p.status AS proof_status, p.review_note
+       FROM subscription_payment_orders o
+       LEFT JOIN qris_payment_proofs p ON p.order_id = o.order_id
+      WHERE o.sekolah_id = ? AND o.hidden_at IS NULL
+      ORDER BY o.created_at DESC LIMIT 10`,
     [req.schoolUser.sekolah_id],
   );
   const paymentSettings = await getPlatformPaymentSettings();
+  const [[qrisSettings]] = await pool.execute(
+    'SELECT image_mime_type, image_data FROM platform_qris_settings WHERE id = 1',
+  );
+  const qrisImage = qrisSettings?.image_data ? Buffer.from(qrisSettings.image_data) : null;
   res.json({
     billing_email: school.billing_email,
     subscription: {
@@ -3480,7 +3486,11 @@ router.get('/billing', requireSchoolUser, asyncRoute(async (req, res) => {
       xendit: paymentSettings.xendit.active,
       duitku: paymentSettings.duitku.active,
       kasera: paymentSettings.kasera.active,
+      qris: Boolean(qrisImage?.length),
     },
+    qris_image_data_url: qrisImage?.length
+      ? `data:${qrisSettings.image_mime_type};base64,${qrisImage.toString('base64')}`
+      : '',
     orders: orders.map((order) => ({ ...order, amount: Number(order.amount) })),
   });
 }));
@@ -3538,7 +3548,7 @@ router.get('/billing/payment-methods', requireSchoolUser, asyncRoute(async (req,
 router.post('/billing/orders', requireSchoolUser, asyncRoute(async (req, res) => {
   requireBillingAdmin(req);
   const { provider, plan, payment_method: paymentMethod, email } = req.body ?? {};
-  if (!['xendit', 'duitku', 'kasera'].includes(provider) ||
+  if (!['xendit', 'duitku', 'kasera', 'qris'].includes(provider) ||
       !['monthly', 'lifetime'].includes(plan) ||
       typeof email !== 'string' || email.length > 255 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
@@ -3556,6 +3566,18 @@ router.post('/billing/orders', requireSchoolUser, asyncRoute(async (req, res) =>
   }
   if (provider !== 'duitku' && paymentMethod !== undefined) {
     throw fail(400, 'Metode pembayaran hanya berlaku untuk Duitku.', 'VALIDATION_ERROR');
+  }
+  let qrisImage = null;
+  let qrisMimeType = null;
+  if (provider === 'qris') {
+    const [[qrisSettings]] = await pool.execute(
+      'SELECT image_mime_type, image_data FROM platform_qris_settings WHERE id = 1',
+    );
+    qrisImage = qrisSettings?.image_data ? Buffer.from(qrisSettings.image_data) : null;
+    qrisMimeType = qrisSettings?.image_mime_type ?? null;
+    if (!qrisImage?.length) {
+      throw fail(409, 'Pembayaran QRIS belum tersedia.', 'PAYMENT_METHOD_UNAVAILABLE');
+    }
   }
   const [[prices]] = await pool.execute(
     'SELECT monthly_price, lifetime_price FROM platform_billing_settings WHERE id = 1',
@@ -3589,6 +3611,18 @@ router.post('/billing/orders', requireSchoolUser, asyncRoute(async (req, res) =>
      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
     [id, req.schoolUser.sekolah_id, orderId, provider, plan, amount, order.payment_method],
   );
+  if (provider === 'qris') {
+    res.status(201).json({
+      order_id: orderId,
+      provider,
+      plan,
+      amount,
+      checkout_url: null,
+      expires_at: null,
+      qris_image_data_url: `data:${qrisMimeType};base64,${qrisImage.toString('base64')}`,
+    });
+    return;
+  }
   try {
     const payment = await createProviderPayment({
       order,
@@ -3620,6 +3654,40 @@ router.post('/billing/orders', requireSchoolUser, asyncRoute(async (req, res) =>
     );
     throw error;
   }
+}));
+
+router.post('/billing/orders/:orderId/qris-proof', requireSchoolUser, asyncRoute(async (req, res) => {
+  requireBillingAdmin(req);
+  const orderId = string(req.params.orderId, 'order_id', 50);
+  const { mimeType, data } = parseImageDataUrl(req.body?.image_data_url, 'Bukti pembayaran');
+  await inTransaction(async (connection) => {
+    const [[order]] = await connection.execute(
+      `SELECT provider, status FROM subscription_payment_orders
+        WHERE order_id = ? AND sekolah_id = ? FOR UPDATE`,
+      [orderId, req.schoolUser.sekolah_id],
+    );
+    if (!order) throw fail(404, 'Tagihan tidak ditemukan.', 'NOT_FOUND');
+    if (order.provider !== 'qris') {
+      throw fail(400, 'Tagihan ini bukan pembayaran QRIS.', 'VALIDATION_ERROR');
+    }
+    if (order.status !== 'pending') {
+      throw fail(409, 'Tagihan ini sudah tidak dapat menerima bukti pembayaran.', 'PAYMENT_ORDER_CONFLICT');
+    }
+    const [[existingProof]] = await connection.execute(
+      'SELECT status FROM qris_payment_proofs WHERE order_id = ? FOR UPDATE',
+      [orderId],
+    );
+    if (existingProof) {
+      throw fail(409, 'Bukti pembayaran sudah dikirim untuk tagihan ini.', 'QRIS_PROOF_CONFLICT');
+    }
+    await connection.execute(
+      `INSERT INTO qris_payment_proofs
+        (order_id, sekolah_id, proof_mime_type, proof_data, status)
+       VALUES (?, ?, ?, ?, 'pending')`,
+      [orderId, req.schoolUser.sekolah_id, mimeType, data],
+    );
+  });
+  res.status(201).json({ status: 'pending', message: 'Bukti pembayaran berhasil dikirim untuk ditinjau.' });
 }));
 
 router.get('/devices', requireSchoolUser, requirePermission('scanner.use'), asyncRoute(async (req, res) => {

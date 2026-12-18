@@ -770,6 +770,29 @@ export async function ensureRuntimeMigrations(pool) {
   if (!paymentGatewayColumns.some((column) => column.COLUMN_NAME === 'public_api_url')) {
     await pool.execute('ALTER TABLE platform_payment_gateway_settings ADD COLUMN public_api_url VARCHAR(1000) NULL');
   }
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS platform_qris_settings (
+      id TINYINT UNSIGNED NOT NULL,
+      image_mime_type VARCHAR(32) NULL,
+      image_data MEDIUMBLOB NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      CONSTRAINT chk_platform_qris_singleton CHECK (id = 1)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.execute('INSERT IGNORE INTO platform_qris_settings (id) VALUES (1)');
+
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS platform_payment_webhook_events (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      provider ENUM('xendit', 'duitku', 'kasera') NOT NULL,
+      route VARCHAR(120) NOT NULL,
+      status_code SMALLINT UNSIGNED NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      KEY idx_webhook_provider_created (provider, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS platform_backup_settings (
@@ -836,7 +859,7 @@ export async function ensureRuntimeMigrations(pool) {
       id CHAR(36) NOT NULL,
       sekolah_id BIGINT UNSIGNED NOT NULL,
       order_id VARCHAR(50) NOT NULL,
-      provider ENUM('xendit', 'duitku', 'kasera') NOT NULL,
+      provider ENUM('xendit', 'duitku', 'kasera', 'qris') NOT NULL,
       plan ENUM('monthly', 'lifetime') NOT NULL,
       amount BIGINT UNSIGNED NOT NULL,
       payment_method VARCHAR(20) NULL,
@@ -860,9 +883,9 @@ export async function ensureRuntimeMigrations(pool) {
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'subscription_payment_orders'
         AND COLUMN_NAME = 'provider'`,
   );
-  if (paymentOrderProvider && !paymentOrderProvider.COLUMN_TYPE.includes('kasera')) {
+  if (paymentOrderProvider && !paymentOrderProvider.COLUMN_TYPE.includes('qris')) {
     await pool.execute(
-      "ALTER TABLE subscription_payment_orders MODIFY provider ENUM('xendit', 'duitku', 'kasera') NOT NULL",
+      "ALTER TABLE subscription_payment_orders MODIFY provider ENUM('xendit', 'duitku', 'kasera', 'qris') NOT NULL",
     );
   }
   const [[paymentMethodColumn]] = await pool.execute(
@@ -883,6 +906,27 @@ export async function ensureRuntimeMigrations(pool) {
       'ALTER TABLE subscription_payment_orders ADD COLUMN hidden_at DATETIME(3) NULL AFTER paid_at',
     );
   }
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS qris_payment_proofs (
+      order_id VARCHAR(50) NOT NULL,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      proof_mime_type VARCHAR(32) NOT NULL,
+      proof_data MEDIUMBLOB NOT NULL,
+      status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+      review_note VARCHAR(500) NULL,
+      reviewed_by BIGINT UNSIGNED NULL,
+      submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME NULL,
+      PRIMARY KEY (order_id),
+      KEY idx_qris_school_submitted (sekolah_id, submitted_at),
+      CONSTRAINT fk_qris_proof_order FOREIGN KEY (order_id)
+        REFERENCES subscription_payment_orders (order_id) ON DELETE CASCADE,
+      CONSTRAINT fk_qris_proof_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE,
+      CONSTRAINT fk_qris_proof_reviewer FOREIGN KEY (reviewed_by)
+        REFERENCES super_admins (id) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS platform_download_settings (

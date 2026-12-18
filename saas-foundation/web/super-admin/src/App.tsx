@@ -32,12 +32,63 @@ interface SubscriptionPayment {
   school_id: string;
   school_name: string;
   school_timezone: string | null;
-  provider: 'xendit' | 'duitku' | 'kasera';
+  provider: 'xendit' | 'duitku' | 'kasera' | 'qris';
   plan: 'monthly' | 'lifetime';
   amount: number;
+  status: 'pending' | 'paid' | 'expired' | 'failed';
   provider_reference: string | null;
   paid_at: string | null;
   created_at: string;
+  proof_status: 'pending' | 'approved' | 'rejected' | null;
+  review_note: string | null;
+}
+
+interface PageResult {
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+interface PlatformDashboard {
+  metrics: {
+    schools_total: number;
+    schools_active: number;
+    schools_trial: number;
+    schools_suspended: number;
+    schools_expiring_soon: number;
+    payments_this_month: number;
+    revenue_this_month: number;
+    qris_pending_review: number;
+  };
+  integrations: {
+    whatsapp: {
+      configured: boolean;
+      enabled: boolean;
+      last_test_at: string | null;
+      last_test_status: string | null;
+      last_test_message: string | null;
+    };
+    payments: {
+      provider: string;
+      configured: boolean;
+      enabled: boolean;
+      last_webhook_at: string | null;
+      last_webhook_status: number | null;
+    }[];
+    qris: { enabled: boolean };
+    backup: {
+      enabled: boolean;
+      last_status: string;
+      last_run_at: string | null;
+      last_error: string | null;
+    };
+  };
+  webhooks: {
+    provider: string;
+    route: string;
+    status_code: number;
+    created_at: string;
+  }[];
 }
 
 interface WhatsappGatewaySettings {
@@ -195,6 +246,7 @@ function formatSchoolDate(value: string, timeZone: string): string {
 type LoginView = 'login' | 'forgot-password' | 'reset-password';
 
 type AdminModule =
+  | 'dashboard'
   | 'school-list'
   | 'school-create'
   | 'subscription-payments'
@@ -213,6 +265,10 @@ type AdminModule =
 
 const adminNavGroups: { label: string; items: { id: AdminModule; label: string }[] }[] = [
   {
+    label: 'Ringkasan',
+    items: [{ id: 'dashboard', label: 'Dashboard' }],
+  },
+  {
     label: 'Sekolah',
     items: [
       { id: 'school-list', label: 'Daftar sekolah' },
@@ -224,7 +280,7 @@ const adminNavGroups: { label: string; items: { id: AdminModule; label: string }
     items: [
       { id: 'subscription-payments', label: 'Pembayaran' },
       { id: 'billing-prices', label: 'Harga langganan' },
-      { id: 'payment-gateways', label: 'Payment gateway' },
+      { id: 'payment-gateways', label: 'Metode pembayaran' },
     ],
   },
   {
@@ -275,6 +331,9 @@ function PasswordEye({ visible }: { visible: boolean }) {
 function AdminNavIcon({ module }: { module: AdminModule }) {
   let glyph: ReactNode;
   switch (module) {
+    case 'dashboard':
+      glyph = <><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="5" rx="1.5" /><rect x="13" y="10" width="8" height="11" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /></>;
+      break;
     case 'school-list':
       glyph = <path d="M3 21h18M5 21V7l7-4 7 4v14M9 10h1m4 0h1m-6 4h1m4 0h1m-5 7v-4h2v4" />;
       break;
@@ -402,10 +461,25 @@ function utcDateTimeInput(value: string | null) {
 
 export default function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '');
-  const [activeModule, setActiveModule] = useState<AdminModule>('school-list');
+  const [activeModule, setActiveModule] = useState<AdminModule>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [schools, setSchools] = useState<School[]>([]);
   const [subscriptionPayments, setSubscriptionPayments] = useState<SubscriptionPayment[]>([]);
+  const [dashboard, setDashboard] = useState<PlatformDashboard | null>(null);
+  const [schoolSearchInput, setSchoolSearchInput] = useState('');
+  const [schoolSearch, setSchoolSearch] = useState('');
+  const [schoolPage, setSchoolPage] = useState(1);
+  const [schoolPagination, setSchoolPagination] = useState<PageResult>({ page: 1, page_size: 25, total: 0 });
+  const [paymentSearchInput, setPaymentSearchInput] = useState('');
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [paymentStatus, setPaymentStatus] = useState('all');
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentPagination, setPaymentPagination] = useState<PageResult>({ page: 1, page_size: 25, total: 0 });
+  const [qrisImageDataUrl, setQrisImageDataUrl] = useState('');
+  const [qrisBusy, setQrisBusy] = useState(false);
+  const [qrisProofs, setQrisProofs] = useState<Record<string, string>>({});
+  const [qrisReviewNotes, setQrisReviewNotes] = useState<Record<string, string>>({});
+  const [backupHistory, setBackupHistory] = useState<{ filename: string; size: number; last_modified: string }[]>([]);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loginView, setLoginView] = useState<LoginView>('login');
@@ -610,21 +684,56 @@ export default function App() {
   const loadSchools = useCallback(async () => {
     if (!token) return;
     try {
-      const result = await request<{ schools: School[] }>('/super-admin/schools', token);
+      const query = new URLSearchParams({ page: String(schoolPage), q: schoolSearch });
+      const result = await request<{ schools: School[]; pagination: PageResult }>(
+        `/super-admin/schools?${query.toString()}`,
+        token,
+      );
       setSchools(result.schools);
+      setSchoolPagination(result.pagination);
       setError('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Daftar sekolah gagal dimuat.');
     }
-  }, [token]);
+  }, [schoolPage, schoolSearch, token]);
 
   const loadSubscriptionPayments = useCallback(async () => {
     if (!token) return;
     try {
-      const result = await request<{ payments: SubscriptionPayment[] }>('/super-admin/subscription-payments', token);
+      const query = new URLSearchParams({
+        page: String(paymentPage),
+        q: paymentSearch,
+        status: paymentStatus,
+      });
+      const result = await request<{ payments: SubscriptionPayment[]; pagination: PageResult }>(
+        `/super-admin/subscription-payments?${query.toString()}`,
+        token,
+      );
       setSubscriptionPayments(result.payments);
+      setPaymentPagination(result.pagination);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Daftar pembayaran langganan gagal dimuat.');
+    }
+  }, [paymentPage, paymentSearch, paymentStatus, token]);
+
+  const loadDashboard = useCallback(async () => {
+    if (!token) return;
+    try {
+      setDashboard(await request<PlatformDashboard>('/super-admin/dashboard', token));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Ringkasan Super Admin gagal dimuat.');
+    }
+  }, [token]);
+
+  const loadBackupHistory = useCallback(async () => {
+    if (!token) return;
+    try {
+      const result = await request<{
+        files: { filename: string; size: number; last_modified: string }[];
+      }>('/super-admin/settings/backup/history', token);
+      setBackupHistory(result.files);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Riwayat backup gagal dimuat.');
     }
   }, [token]);
 
@@ -653,6 +762,10 @@ export default function App() {
   }, [loadSchools]);
 
   useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  useEffect(() => {
     if (!token) {
       setAuditLogs([]);
       setAuditCursor(null);
@@ -667,10 +780,24 @@ export default function App() {
   }, [loadSubscriptionPayments]);
 
   useEffect(() => {
+    void loadBackupHistory();
+  }, [loadBackupHistory]);
+
+  useEffect(() => {
     if (!token) return;
     request<{ settings: WhatsappGatewaySettings }>('/super-admin/settings/whatsapp-gateway', token)
       .then((result) => setGatewaySettings(result.settings))
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Pengaturan WhatsApp gagal dimuat.'));
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) {
+      setQrisImageDataUrl('');
+      return;
+    }
+    request<{ image_data_url: string }>('/super-admin/settings/qris', token)
+      .then(({ image_data_url }) => setQrisImageDataUrl(image_data_url))
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'QRIS gagal dimuat.'));
   }, [token]);
 
   useEffect(() => {
@@ -1176,6 +1303,109 @@ export default function App() {
     }
   }
 
+  async function saveQrisImage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!qrisImageDataUrl) {
+      setError('Pilih gambar QRIS terlebih dahulu.');
+      return;
+    }
+    setQrisBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await request('/super-admin/settings/qris', token, {
+        method: 'PUT',
+        body: { image_data_url: qrisImageDataUrl },
+      });
+      setNotice('QRIS pembayaran berhasil disimpan.');
+      void loadDashboard();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'QRIS gagal disimpan.');
+    } finally {
+      setQrisBusy(false);
+    }
+  }
+
+  async function removeQrisImage() {
+    setQrisBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await request('/super-admin/settings/qris', token, { method: 'DELETE' });
+      setQrisImageDataUrl('');
+      setNotice('QRIS pembayaran dinonaktifkan.');
+      void loadDashboard();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'QRIS gagal dihapus.');
+    } finally {
+      setQrisBusy(false);
+    }
+  }
+
+  async function loadQrisProof(orderId: string) {
+    try {
+      const result = await request<{ image_data_url: string }>(
+        `/super-admin/subscription-payments/${encodeURIComponent(orderId)}/qris-proof`,
+        token,
+      );
+      setQrisProofs((current) => ({ ...current, [orderId]: result.image_data_url }));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Bukti pembayaran gagal dimuat.');
+    }
+  }
+
+  async function reviewQrisProof(orderId: string, decision: 'approved' | 'rejected') {
+    const note = qrisReviewNotes[orderId]?.trim() ?? '';
+    if (decision === 'rejected' && note.length < 3) {
+      setError('Isi catatan minimal 3 karakter sebelum menolak bukti pembayaran.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await request<{ message: string }>(
+        `/super-admin/subscription-payments/${encodeURIComponent(orderId)}/qris-review`,
+        token,
+        { method: 'POST', body: { decision, note } },
+      );
+      setNotice(result.message);
+      await Promise.all([loadSubscriptionPayments(), loadDashboard()]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Verifikasi pembayaran QRIS gagal.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadBackupHistoryFile(filename: string) {
+    setBackupBusy(true);
+    setError('');
+    try {
+      const response = await fetch(
+        `${API_BASE}/super-admin/settings/backup/history/${encodeURIComponent(filename)}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as {
+          error?: string | { message?: string };
+        };
+        notifyExpiredSuperAdminSession(response, token, payload);
+        throw new Error(typeof payload.error === 'string' ? payload.error : payload.error?.message || `Unduhan gagal (${response.status}).`);
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'File backup gagal diunduh.');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
   async function savePlatformBackup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBackupBusy(true);
@@ -1631,7 +1861,58 @@ export default function App() {
           <div>
             <h1>{adminNavGroups.flatMap((group) => group.items).find((item) => item.id === activeModule)?.label}</h1>
           </div>
-          {activeModule === 'school-list' && <div className="metric"><strong>{schools.length}</strong><span>Tenant terdaftar</span></div>}
+          {activeModule === 'school-list' && <div className="metric"><strong>{schoolPagination.total}</strong><span>Tenant terdaftar</span></div>}
+        </section>
+        <section className="panel platform-dashboard" hidden={activeModule !== 'dashboard'}>
+          <div className="section-title">
+            <div><h2>Ringkasan platform</h2><p className="muted">Status sekolah, pembayaran, dan integrasi</p></div>
+            <button className="button secondary" onClick={() => void loadDashboard()}>Muat ulang</button>
+          </div>
+          <div className="dashboard-metrics">
+            {[
+              ['Total sekolah', dashboard?.metrics.schools_total ?? 0],
+              ['Sekolah aktif', dashboard?.metrics.schools_active ?? 0],
+              ['Masa uji coba', dashboard?.metrics.schools_trial ?? 0],
+              ['Ditangguhkan', dashboard?.metrics.schools_suspended ?? 0],
+              ['Akan berakhir ≤ 7 hari', dashboard?.metrics.schools_expiring_soon ?? 0],
+              ['Pembayaran bulan ini', dashboard?.metrics.payments_this_month ?? 0],
+              ['Pendapatan bulan ini', `Rp${(dashboard?.metrics.revenue_this_month ?? 0).toLocaleString('id-ID')}`],
+              ['QRIS menunggu tinjauan', dashboard?.metrics.qris_pending_review ?? 0],
+            ].map(([label, value]) => <div className="metric" key={label}><strong>{value}</strong><span>{label}</span></div>)}
+          </div>
+          <div className="dashboard-integrations">
+            <section>
+              <h3>Status integrasi</h3>
+              <ul>
+                <li>WhatsApp OTP: {dashboard?.integrations.whatsapp.enabled && dashboard.integrations.whatsapp.configured ? 'Aktif' : 'Belum siap'}</li>
+                {dashboard?.integrations.payments.map((provider) => (
+                  <li key={provider.provider}>
+                    {provider.provider}: {provider.enabled && provider.configured ? 'Aktif' : 'Belum siap'}
+                    {provider.last_webhook_at ? ` · webhook HTTP ${provider.last_webhook_status ?? '—'} · ${formatPlatformTimestamp(provider.last_webhook_at, 'Asia/Jakarta')}` : ' · belum ada webhook'}
+                  </li>
+                ))}
+                <li>QRIS: {dashboard?.integrations.qris.enabled ? 'Aktif' : 'Belum diunggah'}</li>
+                <li>Backup otomatis: {dashboard?.integrations.backup.enabled ? dashboard.integrations.backup.last_status : 'Nonaktif'}</li>
+              </ul>
+            </section>
+            <section>
+              <h3>Webhook terbaru</h3>
+              <div className="table-scroll">
+                <table className="tenant-table">
+                  <thead><tr><th>Provider</th><th>Status HTTP</th><th>Waktu</th></tr></thead>
+                  <tbody>
+                    {dashboard?.webhooks.map((event, index) => (
+                      <tr key={`${event.provider}-${event.created_at}-${index}`}>
+                        <td>{event.provider}</td><td>{event.status_code}</td>
+                        <td>{formatPlatformTimestamp(event.created_at, 'Asia/Jakarta')}</td>
+                      </tr>
+                    ))}
+                    {!dashboard?.webhooks.length && <tr><td colSpan={3} className="empty">Belum ada callback tercatat.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         </section>
         <section id="security-profile" className="panel" hidden={activeModule !== 'profile-security'}>
           <div>
@@ -1697,7 +1978,7 @@ export default function App() {
         </section>
         <section id="payment-gateways" className="panel payment-gateways-panel" hidden={activeModule !== 'payment-gateways'}>
           <div>
-            <h2>Pengaturan payment gateway</h2>
+            <h2>Metode pembayaran</h2>
             {paymentGatewaySettings && <span className="gateway-status">
               Sumber kredensial: {paymentGatewaySettings.credential_source === 'database' ? 'pengaturan platform' : 'environment backend'}
             </span>}
@@ -1768,6 +2049,28 @@ export default function App() {
             <button className="button primary" disabled={paymentGatewayBusy || !paymentGatewaySettings}>
               {paymentGatewayBusy ? 'Menyimpan…' : 'Simpan pengaturan gateway'}
             </button>
+          </form>
+          <form className="qris-settings-form" onSubmit={(event) => void saveQrisImage(event)}>
+            <div>
+              <h3>QRIS transfer manual</h3>
+              <p className="muted">Berlaku untuk paket Bulanan dan Lifetime. Bukti transfer akan ditinjau Super Admin.</p>
+            </div>
+            {qrisImageDataUrl && <img className="qris-preview" src={qrisImageDataUrl} alt="QRIS pembayaran saat ini" />}
+            <label>Unggah gambar QRIS (PNG, JPEG, WebP, maksimal 1 MB)
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void readLogoFile(file).then(setQrisImageDataUrl).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'File QRIS gagal dibaca.'));
+                  event.currentTarget.value = '';
+                }}
+              />
+            </label>
+            <div className="gateway-actions">
+              <button className="button primary" disabled={qrisBusy || !qrisImageDataUrl}>{qrisBusy ? 'Menyimpan…' : 'Simpan QRIS'}</button>
+              <button className="button danger" type="button" disabled={qrisBusy || !qrisImageDataUrl} onClick={() => void removeQrisImage()}>Hapus QRIS</button>
+            </div>
           </form>
         </section>
         <section id="account-recovery" className="panel recovery-phone-panel" hidden={activeModule !== 'recovery-phone'}>
@@ -1863,6 +2166,28 @@ export default function App() {
               {backupBusy && backupAction === 'restore' ? 'Memulihkan…' : 'Pulihkan seluruh platform'}
             </button>
           </form>
+          <section className="backup-history">
+            <div className="section-title">
+              <div><h3>Riwayat backup terenkripsi</h3><p className="muted">{backupHistory.length} file tersedia</p></div>
+              <button className="button secondary" type="button" disabled={backupBusy} onClick={() => void loadBackupHistory()}>Muat ulang</button>
+            </div>
+            <div className="table-scroll">
+              <table className="tenant-table">
+                <thead><tr><th>File</th><th>Ukuran</th><th>Terakhir diubah</th><th>Aksi</th></tr></thead>
+                <tbody>
+                  {backupHistory.map((file) => (
+                    <tr key={file.filename}>
+                      <td><code>{file.filename}</code></td>
+                      <td>{(file.size / 1024).toLocaleString('id-ID', { maximumFractionDigits: 1 })} KB</td>
+                      <td>{formatPlatformTimestamp(file.last_modified, 'Asia/Jakarta')}</td>
+                      <td><button className="button secondary small" disabled={backupBusy} onClick={() => void downloadBackupHistoryFile(file.filename)}>Unduh</button></td>
+                    </tr>
+                  ))}
+                  {!backupHistory.length && <tr><td colSpan={4} className="empty">Belum ada file backup otomatis.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </section>
         <section className="panel gateway-panel" hidden={activeModule !== 'whatsapp-gateway'}>
           <div>
@@ -1954,7 +2279,15 @@ export default function App() {
           </form>
         </section>
         <section id="school-tenants" className="panel" hidden={activeModule !== 'school-list'}>
-          <div className="section-title"><div><h2>Daftar tenant</h2><p className="muted">{schools.length} sekolah</p></div><button className="button secondary" onClick={() => void loadSchools()}>Muat ulang</button></div>
+          <div className="section-title"><div><h2>Daftar tenant</h2><p className="muted">{schoolPagination.total} sekolah</p></div><button className="button secondary" onClick={() => void loadSchools()}>Muat ulang</button></div>
+          <form className="list-filter" onSubmit={(event) => {
+            event.preventDefault();
+            setSchoolPage(1);
+            setSchoolSearch(schoolSearchInput.trim());
+          }}>
+            <input aria-label="Cari sekolah" placeholder="Cari nama, slug, kode, admin, atau WhatsApp" value={schoolSearchInput} onChange={(event) => setSchoolSearchInput(event.target.value)} />
+            <button className="button secondary">Cari</button>
+          </form>
           <div className="table-scroll">
             <table className="tenant-table">
               <thead><tr><th>Sekolah</th><th>Kode 4 digit</th><th>Status langganan</th><th>Kuota</th><th>Masa berlaku</th><th>Aksi kode</th><th>Aksi sekolah</th></tr></thead>
@@ -2011,16 +2344,36 @@ export default function App() {
               </tbody>
             </table>
           </div>
+          <div className="table-pagination">
+            <span>Halaman {schoolPage} dari {Math.max(1, Math.ceil(schoolPagination.total / schoolPagination.page_size))}</span>
+            <button className="button secondary small" disabled={schoolPage <= 1} onClick={() => setSchoolPage((page) => page - 1)}>Sebelumnya</button>
+            <button className="button secondary small" disabled={schoolPage >= Math.ceil(schoolPagination.total / schoolPagination.page_size)} onClick={() => setSchoolPage((page) => page + 1)}>Berikutnya</button>
+          </div>
           <p className="fine-print">Perubahan kode membatalkan login sekolah yang memakai kode lama. Sampaikan kode terbaru ke operator sekolah.</p>
         </section>
         <section id="subscription-payments" className="panel" hidden={activeModule !== 'subscription-payments'}>
           <div className="section-title">
-            <div><h2>Pembayaran dan perpanjangan</h2><p className="muted">{subscriptionPayments.length} pembayaran berhasil</p></div>
+            <div><h2>Pembayaran dan perpanjangan</h2><p className="muted">{paymentPagination.total} transaksi</p></div>
             <button className="button secondary" onClick={() => void loadSubscriptionPayments()}>Muat ulang</button>
           </div>
+          <form className="list-filter" onSubmit={(event) => {
+            event.preventDefault();
+            setPaymentPage(1);
+            setPaymentSearch(paymentSearchInput.trim());
+          }}>
+            <input aria-label="Cari pembayaran" placeholder="Cari sekolah, order, atau referensi" value={paymentSearchInput} onChange={(event) => setPaymentSearchInput(event.target.value)} />
+            <select aria-label="Filter status pembayaran" value={paymentStatus} onChange={(event) => { setPaymentPage(1); setPaymentStatus(event.target.value); }}>
+              <option value="all">Semua status</option>
+              <option value="pending">Menunggu</option>
+              <option value="paid">Berhasil</option>
+              <option value="expired">Kedaluwarsa</option>
+              <option value="failed">Gagal / ditolak</option>
+            </select>
+            <button className="button secondary">Cari</button>
+          </form>
           <div className="table-scroll">
             <table className="tenant-table">
-              <thead><tr><th>Sekolah</th><th>Paket</th><th>Provider</th><th>Nominal</th><th>Referensi</th><th>Dibayar</th></tr></thead>
+              <thead><tr><th>Sekolah</th><th>Paket</th><th>Provider</th><th>Nominal</th><th>Status</th><th>Bukti QRIS / review</th><th>Dibayar</th></tr></thead>
               <tbody>
                 {subscriptionPayments.map((payment) => (
                   <tr key={payment.order_id}>
@@ -2028,15 +2381,35 @@ export default function App() {
                     <td>{payment.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td>
                     <td>{payment.provider}</td>
                     <td>Rp{payment.amount.toLocaleString('id-ID')}</td>
-                    <td>{payment.provider_reference ?? '—'}</td>
+                    <td>{payment.status === 'paid' ? 'Berhasil' : payment.status === 'pending' ? 'Menunggu' : payment.status === 'expired' ? 'Kedaluwarsa' : 'Gagal'}</td>
+                    <td>
+                      {payment.provider === 'qris' && payment.proof_status === 'pending' ? (
+                        <div className="qris-review">
+                          {qrisProofs[payment.order_id]
+                            ? <img src={qrisProofs[payment.order_id]} alt={`Bukti transfer ${payment.school_name}`} />
+                            : <button className="button secondary small" onClick={() => void loadQrisProof(payment.order_id)}>Lihat bukti</button>}
+                          <textarea aria-label={`Catatan penolakan ${payment.school_name}`} placeholder="Catatan jika ditolak" value={qrisReviewNotes[payment.order_id] ?? ''} onChange={(event) => setQrisReviewNotes((current) => ({ ...current, [payment.order_id]: event.target.value }))} />
+                          <div>
+                            <button className="button primary small" disabled={busy} onClick={() => void reviewQrisProof(payment.order_id, 'approved')}>Setujui</button>
+                            <button className="button danger small" disabled={busy} onClick={() => void reviewQrisProof(payment.order_id, 'rejected')}>Tolak</button>
+                          </div>
+                        </div>
+                      ) : payment.provider === 'qris'
+                        ? payment.review_note ?? payment.proof_status ?? 'Belum ada bukti'
+                        : payment.provider_reference ?? '—'}
+                    </td>
                     <td>{payment.paid_at ? formatPlatformTimestamp(payment.paid_at, payment.school_timezone || 'Asia/Jakarta') : '—'}</td>
                   </tr>
                 ))}
-                {!subscriptionPayments.length && <tr><td colSpan={6} className="empty">Belum ada pembayaran berhasil.</td></tr>}
+                {!subscriptionPayments.length && <tr><td colSpan={7} className="empty">Belum ada transaksi pembayaran.</td></tr>}
               </tbody>
             </table>
           </div>
-          <p className="fine-print">Pembayaran terverifikasi otomatis memperpanjang masa aktif sesuai paket. Tidak diperlukan persetujuan manual.</p>
+          <div className="table-pagination">
+            <span>Halaman {paymentPage} dari {Math.max(1, Math.ceil(paymentPagination.total / paymentPagination.page_size))}</span>
+            <button className="button secondary small" disabled={paymentPage <= 1} onClick={() => setPaymentPage((page) => page - 1)}>Sebelumnya</button>
+            <button className="button secondary small" disabled={paymentPage >= Math.ceil(paymentPagination.total / paymentPagination.page_size)} onClick={() => setPaymentPage((page) => page + 1)}>Berikutnya</button>
+          </div>
         </section>
       </div>
       </div>

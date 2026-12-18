@@ -318,16 +318,19 @@ interface BillingData {
   billing_email: string | null;
   subscription: { status: string; trial_ends_at: string | null; expires_at: string | null; expired: boolean };
   prices: { monthly: number; lifetime: number };
-  providers: { xendit: boolean; duitku: boolean; kasera: boolean };
+  providers: { xendit: boolean; duitku: boolean; kasera: boolean; qris: boolean };
+  qris_image_data_url: string;
   orders: Array<{
     order_id: string;
-    provider: 'xendit' | 'duitku' | 'kasera';
+    provider: 'xendit' | 'duitku' | 'kasera' | 'qris';
     plan: 'monthly' | 'lifetime';
     amount: number;
     payment_method: string | null;
     status: 'pending' | 'paid' | 'expired' | 'failed';
     checkout_url: string | null;
     created_at: string;
+    proof_status: 'pending' | 'approved' | 'rejected' | null;
+    review_note: string | null;
   }>;
 }
 interface PaymentMethod { code: string; name: string; fee: number }
@@ -1756,7 +1759,7 @@ export default function App() {
   const [roleSavingId, setRoleSavingId] = useState('');
   const [apkDriveUrl, setApkDriveUrl] = useState('');
   const [billingData, setBillingData] = useState<BillingData | null>(null);
-  const [billingProvider, setBillingProvider] = useState<'xendit' | 'duitku' | 'kasera'>('xendit');
+  const [billingProvider, setBillingProvider] = useState<'xendit' | 'duitku' | 'kasera' | 'qris'>('xendit');
   const [billingPlan, setBillingPlan] = useState<'monthly' | 'lifetime'>('monthly');
   const [billingEmail, setBillingEmail] = useState('');
   const [billingEmailBusy, setBillingEmailBusy] = useState(false);
@@ -1764,6 +1767,9 @@ export default function App() {
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [paymentMethod, setPaymentMethod] = useState('');
   const [billingBusy, setBillingBusy] = useState(false);
+  const [qrisPayment, setQrisPayment] = useState<{ order_id: string; image_data_url: string } | null>(null);
+  const [qrisProofDataUrl, setQrisProofDataUrl] = useState('');
+  const [qrisProofBusy, setQrisProofBusy] = useState(false);
   const [whatsappSettings, setWhatsappSettings] = useState<SchoolWhatsappGatewaySettings>({
     endpoint_url: DEFAULT_WHATSAPP_GATEWAY_URL,
     is_enabled: false,
@@ -3332,7 +3338,7 @@ export default function App() {
       setBillingData(result);
       setBillingEmail(result.billing_email ?? '');
       if (!result.providers[billingProvider]) {
-        const nextProvider = (['xendit', 'kasera', 'duitku'] as const)
+        const nextProvider = (['xendit', 'kasera', 'duitku', 'qris'] as const)
           .find((provider) => result.providers[provider]);
         if (nextProvider) setBillingProvider(nextProvider);
       }
@@ -8158,7 +8164,11 @@ export default function App() {
     setError('');
     setNotice('');
     try {
-      const result = await request<{ checkout_url: string }>('/school/billing/orders', session.token, {
+      const result = await request<{
+        order_id: string;
+        checkout_url: string | null;
+        qris_image_data_url?: string;
+      }>('/school/billing/orders', session.token, {
         method: 'POST',
         body: {
           provider: billingProvider,
@@ -8167,10 +8177,44 @@ export default function App() {
           ...(billingProvider === 'duitku' ? { payment_method: paymentMethod } : {}),
         },
       });
-      window.location.assign(result.checkout_url);
+      if (billingProvider === 'qris') {
+        if (!result.qris_image_data_url) throw new Error('QRIS pembayaran tidak tersedia.');
+        setQrisPayment({ order_id: result.order_id, image_data_url: result.qris_image_data_url });
+        setQrisProofDataUrl('');
+        setNotice('Tagihan QRIS dibuat. Scan QRIS dan unggah bukti transfer setelah pembayaran.');
+        void loadBillingData();
+      } else if (result.checkout_url) {
+        window.location.assign(result.checkout_url);
+      } else {
+        throw new Error('Link pembayaran tidak tersedia.');
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Tagihan pembayaran gagal dibuat.');
       setBillingBusy(false);
+      return;
+    }
+    setBillingBusy(false);
+  }
+
+  async function submitQrisProof() {
+    if (!session || !qrisPayment || !qrisProofDataUrl) return;
+    setQrisProofBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await request<{ message: string }>(
+        `/school/billing/orders/${encodeURIComponent(qrisPayment.order_id)}/qris-proof`,
+        session.token,
+        { method: 'POST', body: { image_data_url: qrisProofDataUrl } },
+      );
+      setNotice(result.message);
+      setQrisPayment(null);
+      setQrisProofDataUrl('');
+      await loadBillingData();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Bukti transfer QRIS gagal dikirim.');
+    } finally {
+      setQrisProofBusy(false);
     }
   }
 
@@ -8765,12 +8809,13 @@ export default function App() {
                     { value: 'lifetime', label: `Lifetime · ${rupiah(billingData.prices.lifetime)}` },
                   ]} placeholder="Pilih paket" searchPlaceholder="Cari paket" showSearch={false} ariaLabel="Pilih paket" onChange={(value) => setBillingPlan(value as 'monthly' | 'lifetime')} />
                 </label>
-                <label>Payment gateway
+                <label>Metode pembayaran
                   <SearchableDropdown value={billingProvider} options={[
                     ...(billingData.providers.xendit ? [{ value: 'xendit', label: 'Xendit' }] : []),
                     ...(billingData.providers.duitku ? [{ value: 'duitku', label: 'Duitku' }] : []),
                     ...(billingData.providers.kasera ? [{ value: 'kasera', label: 'Kasera' }] : []),
-                  ]} placeholder="Pilih payment gateway" searchPlaceholder="Cari gateway" showSearch={false} ariaLabel="Pilih payment gateway" onChange={(value) => setBillingProvider(value as 'xendit' | 'duitku' | 'kasera')} />
+                    ...(billingData.providers.qris ? [{ value: 'qris', label: 'QRIS · Transfer manual' }] : []),
+                  ]} placeholder="Pilih metode pembayaran" searchPlaceholder="Cari metode pembayaran" showSearch={false} ariaLabel="Pilih metode pembayaran" onChange={(value) => setBillingProvider(value as 'xendit' | 'duitku' | 'kasera' | 'qris')} />
                 </label>
                 <label>Email bukti pembayaran<input type="email" autoComplete="email" required maxLength={255} value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} /></label>
                 {billingProvider === 'duitku' && <label>Metode pembayaran
@@ -8780,16 +8825,35 @@ export default function App() {
                   }))} placeholder="Pilih metode pembayaran" searchPlaceholder="Cari metode pembayaran" ariaLabel="Pilih metode pembayaran" onChange={setPaymentMethod} />
                 </label>}
                 <div className="billing-total"><span>Total</span><strong>{rupiah(billingPlan === 'lifetime' ? billingData.prices.lifetime : billingData.prices.monthly)}</strong></div>
-                <button className="button primary" disabled={billingBusy || (!billingData.providers.xendit && !billingData.providers.duitku && !billingData.providers.kasera) || (billingProvider === 'duitku' && !paymentMethod)}>
+                <button className="button primary" disabled={billingBusy || (!billingData.providers.xendit && !billingData.providers.duitku && !billingData.providers.kasera && !billingData.providers.qris) || (billingProvider === 'duitku' && !paymentMethod)}>
                   {billingBusy ? 'Membuat tagihan…' : 'Lanjutkan pembayaran'}
                 </button>
               </div>
             </form>
           )}
+          {qrisPayment && (
+            <section className="panel qris-school-payment">
+              <h2>Pembayaran QRIS</h2>
+              <p>Order <code>{qrisPayment.order_id}</code> · Scan QRIS berikut, selesaikan transfer sesuai nominal, lalu unggah bukti pembayaran.</p>
+              <img src={qrisPayment.image_data_url} alt="QRIS pembayaran sekolah" />
+              <label>Bukti transfer (PNG, JPEG, WebP; maksimal 1 MB)
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void blobToDataUrl(file).then(setQrisProofDataUrl).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Bukti transfer gagal dibaca.'));
+                  event.currentTarget.value = '';
+                }} />
+              </label>
+              {qrisProofDataUrl && <img className="qris-proof-preview" src={qrisProofDataUrl} alt="Pratinjau bukti transfer" />}
+              <div className="gateway-actions">
+                <button className="button primary" type="button" disabled={qrisProofBusy || !qrisProofDataUrl} onClick={() => void submitQrisProof()}>{qrisProofBusy ? 'Mengirim bukti…' : 'Kirim bukti transfer'}</button>
+                <button className="button secondary" type="button" disabled={qrisProofBusy} onClick={() => setQrisPayment(null)}>Tutup</button>
+              </div>
+            </section>
+          )}
           <div className="panel">
             <div className="section-title"><div><h2>Riwayat tagihan</h2></div><button className="button secondary" onClick={() => void loadBillingData()}>Muat ulang</button></div>
             <div className="table-scroll"><table><thead><tr><th>Order</th><th>Paket</th><th>Provider</th><th>Jumlah</th><th>Status</th><th>Tanggal</th><th>Link</th><th>Aksi</th></tr></thead><tbody>
-              {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}</td><td>{formatSyncDateTime(order.created_at, settings.timezone)}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td><td><button type="button" className="button danger small" aria-label={`Hapus tagihan ${order.order_id} dari riwayat`} data-tooltip="Hapus dari riwayat" disabled={billingOrderDeleteBusy !== ''} onClick={() => void hideBillingOrder(order.order_id)}><TableActionIcon kind="delete" /></button></td></tr>)}
+              {billingData.orders.map((order) => <tr key={order.order_id}><td><code>{order.order_id}</code></td><td>{order.plan === 'lifetime' ? 'Lifetime' : 'Bulanan'}</td><td>{order.provider === 'qris' ? 'QRIS' : order.provider}</td><td>{rupiah(order.amount)}</td><td>{order.status}{order.proof_status === 'pending' ? ' · menunggu verifikasi' : order.proof_status === 'rejected' ? ' · bukti ditolak' : order.proof_status === 'approved' ? ' · terverifikasi' : ''}{order.review_note ? ` · ${order.review_note}` : ''}</td><td>{formatSyncDateTime(order.created_at, settings.timezone)}</td><td>{order.status === 'pending' && order.checkout_url ? <a href={order.checkout_url} target="_blank" rel="noopener noreferrer">Bayar</a> : '—'}</td><td><button type="button" className="button danger small" aria-label={`Hapus tagihan ${order.order_id} dari riwayat`} data-tooltip="Hapus dari riwayat" disabled={billingOrderDeleteBusy !== ''} onClick={() => void hideBillingOrder(order.order_id)}><TableActionIcon kind="delete" /></button></td></tr>)}
               {!billingData.orders.length && <tr><td colSpan={8} className="empty">Belum ada tagihan.</td></tr>}
             </tbody></table></div>
           </div>

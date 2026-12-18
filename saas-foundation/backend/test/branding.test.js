@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseLogoDataUrl } from '../src/core/branding.js';
+import { parseImageDataUrl, parseLogoDataUrl } from '../src/core/branding.js';
 
 function dataUrl(mimeType, bytes) {
   return `data:${mimeType};base64,${bytes.toString('base64')}`;
@@ -24,4 +24,13 @@ test('platform logo rejects mismatched, malformed, and oversized image data', ()
     Buffer.alloc(1024 * 1024),
   ]);
   assert.throws(() => parseLogoDataUrl(dataUrl('image/png', oversized)), { statusCode: 400 });
+});
+
+test('QRIS image validation accepts only supported image data under 1 MB', () => {
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(parseImageDataUrl(dataUrl('image/png', png), 'QRIS').mimeType, 'image/png');
+  assert.throws(
+    () => parseImageDataUrl('data:image/svg+xml;base64,PHN2Zz4=', 'QRIS'),
+    { statusCode: 400 },
+  );
 });

@@ -150,6 +150,132 @@ test('Super Admin audit log supports a bounded cursor page', async (t) => {
   }
 });
 
+test('Super Admin school listing applies search and bounded pagination', async (t) => {
+  let listParams = null;
+  t.mock.method(pool, 'execute', async (sql, params = []) => {
+    if (sql.includes('FROM super_admins WHERE id = ? AND is_active = TRUE')) {
+      return [[{
+        id: 1,
+        username: 'operator',
+        display_name: 'Operator',
+        whatsapp_phone: null,
+        auth_version: 0,
+      }], []];
+    }
+    if (sql.includes('SELECT COUNT(*) AS total FROM schools s')) {
+      assert.deepEqual(params, Array(5).fill('%demo%'));
+      return [[{ total: 11 }], []];
+    }
+    if (sql.includes('FROM schools s') && sql.includes('LIMIT ? OFFSET ?')) {
+      listParams = params;
+      return [[{
+        id: 8,
+        slug: 'demo-school',
+        school_code: '0008',
+        name: 'Demo School',
+        subscription_status: 'trial',
+        trial_ends_at: null,
+        subscription_expires_at: null,
+        participant_quota: 500,
+        timezone: 'Asia/Jakarta',
+        is_active: 1,
+        created_at: '2026-11-21 10:00:00',
+        updated_at: '2026-11-21 10:00:00',
+        admin_username: 'admin',
+        admin_whatsapp_phone: null,
+      }], []];
+    }
+    throw new Error(`Unexpected SQL in test: ${sql}`);
+  });
+
+  const server = await startServer();
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/super-admin/schools?page=2&page_size=10&q=demo`,
+      { headers: { authorization: `Bearer ${adminToken()}` } },
+    );
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.schools[0].name, 'Demo School');
+    assert.deepEqual(result.pagination, { page: 2, page_size: 10, total: 11 });
+    assert.deepEqual(listParams, [...Array(5).fill('%demo%'), 10, 10]);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test('Super Admin dashboard returns aggregated metrics and recent webhook status only', async (t) => {
+  t.mock.method(pool, 'execute', async (sql) => {
+    if (sql.includes('FROM super_admins WHERE id = ? AND is_active = TRUE')) {
+      return [[{
+        id: 1,
+        username: 'operator',
+        display_name: 'Operator',
+        whatsapp_phone: null,
+        auth_version: 0,
+      }], []];
+    }
+    if (sql.includes('FROM schools')) {
+      return [[{
+        total: 3,
+        active: 1,
+        trial: 1,
+        suspended: 1,
+        expiring_soon: 0,
+      }], []];
+    }
+    if (sql.includes('FROM subscription_payment_orders')) {
+      return [[{ count: 2, revenue: 150000 }], []];
+    }
+    if (sql.includes('FROM qris_payment_proofs')) return [[{ count: 1 }], []];
+    if (sql.includes('FROM whatsapp_gateway_config')) return [[{
+      endpoint_url: null,
+      token_ciphertext: null,
+      is_enabled: 0,
+      last_test_at: null,
+      last_test_status: null,
+      last_test_message: null,
+    }], []];
+    if (sql.includes('FROM platform_backup_settings')) return [[{
+      enabled: 0,
+      last_status: 'never',
+      last_run_at: null,
+      last_error: null,
+    }], []];
+    if (sql.includes('FROM platform_qris_settings')) return [[{ image_data: null }], []];
+    if (sql.includes('FROM platform_payment_webhook_events')) return [[{
+      provider: 'xendit',
+      route: '/api/payments/xendit/callback',
+      status_code: 200,
+      created_at: '2026-11-21 10:00:00',
+    }], []];
+    if (sql.includes('FROM platform_payment_gateway_settings')) return [[{}], []];
+    throw new Error(`Unexpected SQL in test: ${sql}`);
+  });
+
+  const server = await startServer();
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/super-admin/dashboard`,
+      { headers: { authorization: `Bearer ${adminToken()}` } },
+    );
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.metrics.schools_total, 3);
+    assert.equal(result.metrics.revenue_this_month, 150000);
+    assert.equal(result.metrics.qris_pending_review, 1);
+    assert.equal(result.integrations.payments.length, 3);
+    assert.deepEqual(result.webhooks, [{
+      provider: 'xendit',
+      route: '/api/payments/xendit/callback',
+      status_code: 200,
+      created_at: '2026-11-21 10:00:00',
+    }]);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test('deleting a school removes custom event scans before their referenced tenant records', async (t) => {
   const statements = [];
   const connection = {

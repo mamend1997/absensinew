@@ -10,12 +10,14 @@ import {
 import {
   decryptPlatformBackupCredentials,
   encryptPlatformBackupCredentials,
+  listPlatformBackupFiles,
   latestPlatformBackupPath,
+  platformBackupFilePath,
   runPlatformBackupNow,
 } from '../core/platform-backup.js';
 import { Router } from 'express';
 import { generateUniqueSchoolCode, isValidSchoolCode } from '../core/school-code.js';
-import { parseLogoDataUrl } from '../core/branding.js';
+import { parseImageDataUrl, parseLogoDataUrl } from '../core/branding.js';
 import { provisionSchool } from '../core/school-provision.js';
 import {
   enforceOtpRequestLimit,
@@ -27,6 +29,7 @@ import {
   getPlatformPaymentSettings,
   savePaymentGatewaySettings,
 } from '../core/platform-payment-settings.js';
+import { reviewQrisPayment } from '../core/qris-payment.js';
 import {
   decryptGatewayToken, encryptGatewayToken, sendWhatsappMessage, validateGatewayUrl,
 } from '../core/whatsapp-gateway.js';
@@ -51,6 +54,22 @@ function validateString(value, name, maxLength) {
     throw fail(400, `${name} tidak valid.`, 'VALIDATION_ERROR');
   }
   return value.trim();
+}
+
+function parsePageQuery(query) {
+  const page = query.page === undefined ? 1 : Number(query.page);
+  const pageSize = query.page_size === undefined ? 25 : Number(query.page_size);
+  const search = query.q === undefined ? '' : query.q;
+  if (!Number.isInteger(page) || page < 1 ||
+      !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
+      typeof search !== 'string' || search.length > 120) {
+    throw fail(400, 'Pencarian atau halaman tidak valid.', 'VALIDATION_ERROR');
+  }
+  return { page, pageSize, search: search.trim() };
+}
+
+function sqlDateTime(date) {
+  return date.toISOString().slice(0, 19).replace('T', ' ');
 }
 
 function validateSchoolCode(value) {
@@ -388,6 +407,107 @@ router.put('/settings/apk-download', requireSuperAdmin, asyncRoute(async (req, r
 
 router.use(requireSuperAdmin);
 
+router.get('/dashboard', asyncRoute(async (req, res) => {
+  const now = new Date();
+  const monthStartDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const nextMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const nowSql = sqlDateTime(now);
+  const expiringCutoff = sqlDateTime(new Date(now.getTime() + 7 * 86400000));
+  const monthStart = sqlDateTime(monthStartDate);
+  const monthEnd = sqlDateTime(nextMonthStart);
+  const [
+    [[schoolMetrics]],
+    [[paymentMetrics]],
+    [[qrisMetrics]],
+    [[whatsapp]],
+    [[backup]],
+    [[qris]],
+    [webhookEvents],
+    paymentSettings,
+  ] = await Promise.all([
+    pool.execute(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN is_active = TRUE AND subscription_status IN ('aktif', 'lifetime') THEN 1 ELSE 0 END) AS active,
+              SUM(CASE WHEN is_active = TRUE AND subscription_status = 'trial' THEN 1 ELSE 0 END) AS trial,
+              SUM(CASE WHEN is_active = FALSE OR subscription_status = 'suspend' THEN 1 ELSE 0 END) AS suspended,
+              SUM(CASE WHEN is_active = TRUE AND (
+                (subscription_status = 'aktif' AND subscription_expires_at >= ? AND subscription_expires_at < ?) OR
+                (subscription_status = 'trial' AND trial_ends_at >= ? AND trial_ends_at < ?)
+              ) THEN 1 ELSE 0 END) AS expiring_soon
+         FROM schools`,
+      [nowSql, expiringCutoff, nowSql, expiringCutoff],
+    ),
+    pool.execute(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS revenue
+         FROM subscription_payment_orders
+        WHERE status = 'paid' AND paid_at >= ? AND paid_at < ?`,
+      [monthStart, monthEnd],
+    ),
+    pool.execute("SELECT COUNT(*) AS count FROM qris_payment_proofs WHERE status = 'pending'"),
+    pool.execute(
+      `SELECT endpoint_url, token_ciphertext, is_enabled, last_test_at,
+              last_test_status, last_test_message
+         FROM whatsapp_gateway_config WHERE id = 1`,
+    ),
+    pool.execute(
+      'SELECT enabled, last_status, last_run_at, last_error FROM platform_backup_settings WHERE id = 1',
+    ),
+    pool.execute('SELECT image_data FROM platform_qris_settings WHERE id = 1'),
+    pool.execute(
+      `SELECT provider, route, status_code, created_at
+         FROM platform_payment_webhook_events
+        ORDER BY id DESC LIMIT 10`,
+    ),
+    getAdminPaymentGatewaySettings(),
+  ]);
+  const lastWebhookByProvider = new Map();
+  for (const event of webhookEvents) {
+    if (!lastWebhookByProvider.has(event.provider)) lastWebhookByProvider.set(event.provider, event);
+  }
+  const qrisImage = qris?.image_data ? Buffer.from(qris.image_data) : null;
+  const integrationHealth = {
+    whatsapp: {
+      configured: Boolean(whatsapp?.endpoint_url && whatsapp?.token_ciphertext),
+      enabled: Boolean(Number(whatsapp?.is_enabled)),
+      last_test_at: whatsapp?.last_test_at ?? null,
+      last_test_status: whatsapp?.last_test_status ?? null,
+      last_test_message: whatsapp?.last_test_message ?? null,
+    },
+    payments: ['xendit', 'duitku', 'kasera'].map((provider) => {
+      const settings = paymentSettings[provider];
+      const webhook = lastWebhookByProvider.get(provider);
+      return {
+        provider,
+        configured: settings.configured,
+        enabled: settings.enabled,
+        last_webhook_at: webhook?.created_at ?? null,
+        last_webhook_status: webhook?.status_code ?? null,
+      };
+    }),
+    qris: { enabled: Boolean(qrisImage?.length) },
+    backup: {
+      enabled: Boolean(Number(backup?.enabled)),
+      last_status: backup?.last_status ?? 'never',
+      last_run_at: backup?.last_run_at ?? null,
+      last_error: backup?.last_error ?? null,
+    },
+  };
+  res.json({
+    metrics: {
+      schools_total: Number(schoolMetrics?.total ?? 0),
+      schools_active: Number(schoolMetrics?.active ?? 0),
+      schools_trial: Number(schoolMetrics?.trial ?? 0),
+      schools_suspended: Number(schoolMetrics?.suspended ?? 0),
+      schools_expiring_soon: Number(schoolMetrics?.expiring_soon ?? 0),
+      payments_this_month: Number(paymentMetrics?.count ?? 0),
+      revenue_this_month: Number(paymentMetrics?.revenue ?? 0),
+      qris_pending_review: Number(qrisMetrics?.count ?? 0),
+    },
+    integrations: integrationHealth,
+    webhooks: webhookEvents,
+  });
+}));
+
 router.post('/auth/change-password', asyncRoute(async (req, res) => {
   requireFields(req.body, ['current_password', 'new_password']);
   if (!validateRegistrationPassword(req.body.new_password)) {
@@ -444,6 +564,38 @@ router.get('/settings/payment-gateways', asyncRoute(async (req, res) => {
 router.put('/settings/payment-gateways', asyncRoute(async (req, res) => {
   const settings = await savePaymentGatewaySettings(req.body ?? {});
   res.json({ settings, message: 'Pengaturan payment gateway berhasil disimpan.' });
+}));
+
+router.get('/settings/qris', asyncRoute(async (req, res) => {
+  const [[settings]] = await pool.execute(
+    'SELECT image_mime_type, image_data FROM platform_qris_settings WHERE id = 1',
+  );
+  const imageData = settings?.image_data ? Buffer.from(settings.image_data) : null;
+  res.json({
+    enabled: Boolean(imageData?.length),
+    image_data_url: imageData?.length
+      ? `data:${settings.image_mime_type};base64,${imageData.toString('base64')}`
+      : '',
+  });
+}));
+
+router.put('/settings/qris', asyncRoute(async (req, res) => {
+  const { mimeType, data } = parseImageDataUrl(req.body?.image_data_url, 'QRIS');
+  await pool.execute(
+    `INSERT INTO platform_qris_settings (id, image_mime_type, image_data)
+     VALUES (1, ?, ?)
+     ON DUPLICATE KEY UPDATE image_mime_type = VALUES(image_mime_type),
+       image_data = VALUES(image_data)`,
+    [mimeType, data],
+  );
+  res.json({ enabled: true, message: 'QRIS pembayaran berhasil diperbarui.' });
+}));
+
+router.delete('/settings/qris', asyncRoute(async (req, res) => {
+  await pool.execute(
+    'UPDATE platform_qris_settings SET image_mime_type = NULL, image_data = NULL WHERE id = 1',
+  );
+  res.json({ enabled: false, message: 'QRIS pembayaran dinonaktifkan.' });
 }));
 
 router.get('/settings/otp-rate-limit', asyncRoute(async (req, res) => {
@@ -642,6 +794,30 @@ router.get('/settings/backup/latest', asyncRoute(async (req, res, next) => {
   stream.pipe(res);
 }));
 
+router.get('/settings/backup/history', asyncRoute(async (req, res) => {
+  res.json({ files: await listPlatformBackupFiles() });
+}));
+
+router.get('/settings/backup/history/:filename', asyncRoute(async (req, res, next) => {
+  const path = platformBackupFilePath(req.params.filename);
+  if (!path) throw fail(404, 'File backup tidak ditemukan.', 'NOT_FOUND');
+  try {
+    const file = await stat(path);
+    if (!file.isFile()) throw fail(404, 'File backup tidak ditemukan.', 'NOT_FOUND');
+  } catch (error) {
+    if (error.code === 'ENOENT') throw fail(404, 'File backup tidak ditemukan.', 'NOT_FOUND');
+    throw error;
+  }
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${req.params.filename}"`);
+  const stream = createReadStream(path);
+  stream.on('error', (error) => {
+    if (res.headersSent) res.destroy(error);
+    else next(error);
+  });
+  stream.pipe(res);
+}));
+
 router.get('/settings/backup/export', asyncRoute(async (req, res) => {
   const backup = await createPlatformDatabaseBackup();
   res.set('Cache-Control', 'no-store');
@@ -667,36 +843,121 @@ router.post(
 );
 
 router.get('/schools', asyncRoute(async (req, res) => {
+  const { page, pageSize, search } = parsePageQuery(req.query);
+  const where = search
+    ? `WHERE (s.slug LIKE ? OR s.school_code LIKE ? OR s.name LIKE ? OR
+        EXISTS (SELECT 1 FROM users su
+                 JOIN roles sr ON sr.sekolah_id = su.sekolah_id AND sr.id = su.role_id
+                WHERE su.sekolah_id = s.id AND sr.role_key = 'admin-sekolah'
+                  AND (su.username LIKE ? OR su.whatsapp_phone LIKE ?)))`
+    : '';
+  const searchValues = search ? Array(5).fill(`%${search}%`) : [];
+  const [[countRow]] = await pool.execute(
+    `SELECT COUNT(*) AS total FROM schools s ${where}`,
+    searchValues,
+  );
   const [rows] = await pool.execute(
-    `SELECT id, slug, school_code, name, subscription_status, trial_ends_at,
-            subscription_expires_at, participant_quota, timezone, is_active, created_at, updated_at,
+    `SELECT s.id, s.slug, s.school_code, s.name, s.subscription_status, s.trial_ends_at,
+            s.subscription_expires_at, s.participant_quota, s.timezone, s.is_active, s.created_at, s.updated_at,
             (SELECT u.username
                FROM users u JOIN roles r ON r.sekolah_id = u.sekolah_id AND r.id = u.role_id
-              WHERE u.sekolah_id = schools.id AND r.role_key = 'admin-sekolah' AND u.is_active = TRUE
+              WHERE u.sekolah_id = s.id AND r.role_key = 'admin-sekolah' AND u.is_active = TRUE
               ORDER BY u.id LIMIT 1) AS admin_username,
             (SELECT u.whatsapp_phone
                 FROM users u JOIN roles r ON r.sekolah_id = u.sekolah_id AND r.id = u.role_id
-               WHERE u.sekolah_id = schools.id AND r.role_key = 'admin-sekolah' AND u.is_active = TRUE
+               WHERE u.sekolah_id = s.id AND r.role_key = 'admin-sekolah' AND u.is_active = TRUE
                ORDER BY u.id LIMIT 1) AS admin_whatsapp_phone
-       FROM schools ORDER BY id DESC`,
+       FROM schools s ${where} ORDER BY s.id DESC LIMIT ? OFFSET ?`,
+    [...searchValues, pageSize, (page - 1) * pageSize],
   );
-  res.json({ schools: rows });
+  res.json({
+    schools: rows,
+    pagination: { page, page_size: pageSize, total: Number(countRow?.total ?? 0) },
+  });
 }));
 
 router.get('/subscription-payments', asyncRoute(async (req, res) => {
+  const { page, pageSize, search } = parsePageQuery(req.query);
+  const status = req.query.status === undefined ? 'all' : req.query.status;
+  if (!['all', 'pending', 'paid', 'expired', 'failed'].includes(status)) {
+    throw fail(400, 'Filter status pembayaran tidak valid.', 'VALIDATION_ERROR');
+  }
+  const conditions = [];
+  const values = [];
+  if (status !== 'all') {
+    conditions.push('o.status = ?');
+    values.push(status);
+  }
+  if (search) {
+    conditions.push(`(o.order_id LIKE ? OR o.provider_reference LIKE ? OR s.name LIKE ? OR
+      s.slug LIKE ? OR CAST(o.sekolah_id AS CHAR) LIKE ?)`);
+    values.push(...Array(5).fill(`%${search}%`));
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const [[countRow]] = await pool.execute(
+    `SELECT COUNT(*) AS total
+       FROM subscription_payment_orders o JOIN schools s ON s.id = o.sekolah_id
+       ${where}`,
+    values,
+  );
   const [rows] = await pool.execute(
     `SELECT o.order_id, o.sekolah_id AS school_id, s.name AS school_name,
             s.timezone AS school_timezone,
             o.provider, o.plan, o.amount, o.status, o.provider_reference,
-            o.paid_at, o.created_at
+            o.paid_at, o.created_at, p.status AS proof_status, p.review_note
        FROM subscription_payment_orders o
        JOIN schools s ON s.id = o.sekolah_id
-      WHERE o.status = 'paid'
-      ORDER BY o.paid_at DESC, o.created_at DESC
-      LIMIT 200`,
+        LEFT JOIN qris_payment_proofs p ON p.order_id = o.order_id
+      ${where}
+      ORDER BY o.created_at DESC, o.paid_at DESC
+      LIMIT ? OFFSET ?`,
+    [...values, pageSize, (page - 1) * pageSize],
   );
   res.json({
     payments: rows.map((row) => ({ ...row, amount: Number(row.amount) })),
+    pagination: { page, page_size: pageSize, total: Number(countRow?.total ?? 0) },
+  });
+}));
+
+router.get('/subscription-payments/:orderId/qris-proof', asyncRoute(async (req, res) => {
+  const orderId = validateString(req.params.orderId, 'orderId', 80);
+  const [[proof]] = await pool.execute(
+    `SELECT p.proof_mime_type, p.proof_data, p.status, p.review_note
+       FROM qris_payment_proofs p
+       JOIN subscription_payment_orders o ON o.order_id = p.order_id
+      WHERE p.order_id = ? AND o.provider = 'qris'`,
+    [orderId],
+  );
+  if (!proof) throw fail(404, 'Bukti pembayaran QRIS tidak ditemukan.', 'NOT_FOUND');
+  const image = Buffer.from(proof.proof_data);
+  res.json({
+    image_data_url: `data:${proof.proof_mime_type};base64,${image.toString('base64')}`,
+    status: proof.status,
+    review_note: proof.review_note,
+  });
+}));
+
+router.post('/subscription-payments/:orderId/qris-review', asyncRoute(async (req, res) => {
+  const orderId = validateString(req.params.orderId, 'orderId', 80);
+  const { decision, note } = req.body ?? {};
+  if (!['approved', 'rejected'].includes(decision)) {
+    throw fail(400, 'Keputusan verifikasi QRIS tidak valid.', 'VALIDATION_ERROR');
+  }
+  if (decision === 'rejected' &&
+      (typeof note !== 'string' || note.trim().length < 3 || note.trim().length > 500)) {
+    throw fail(400, 'Catatan penolakan harus terdiri dari 3-500 karakter.', 'VALIDATION_ERROR');
+  }
+  const result = await inTransaction((connection) => reviewQrisPayment(connection, {
+    orderId,
+    reviewerId: req.superAdmin.id,
+    decision,
+    note: typeof note === 'string' ? note.trim() : null,
+  }));
+  res.json({
+    status: result,
+    message: result === 'approved'
+      ? 'Pembayaran disetujui dan langganan sekolah diperbarui.'
+      : 'Bukti pembayaran ditolak.',
   });
 }));
 

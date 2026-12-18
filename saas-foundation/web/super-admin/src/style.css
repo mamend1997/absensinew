@@ -199,6 +199,26 @@ td small { margin-top: 3px; color: #7d8b84; font-size: 9px; }
 .alert.error { border: 1px solid #f3ceca; background: #fff1ef; color: #8d322a; }
 .alert.success { border: 1px solid #cce7d4; background: #effaf2; color: #21633d; }
 .empty { padding: 24px; color: #78867f; text-align: center; }
+.dashboard-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
+.dashboard-integrations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 20px; }
+.dashboard-integrations > section { min-width: 0; border: 1px solid #e0e8e2; border-radius: 11px; padding: 14px; }
+.dashboard-integrations h3, .backup-history h3, .qris-settings-form h3 { margin: 0 0 8px; font-size: 13px; }
+.dashboard-integrations ul { display: grid; gap: 8px; margin: 0; padding-left: 18px; color: #53665e; font-size: 11px; }
+.list-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.list-filter input { flex: 1 1 260px; }
+.list-filter select { width: auto; min-width: 150px; }
+.table-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 13px; color: #697973; font-size: 10px; }
+.qris-settings-form { display: grid; grid-column: 1 / -1; gap: 10px; border-top: 1px solid #e0e8e2; padding-top: 17px; }
+.qris-settings-form .muted { margin: 0; }
+.qris-preview { width: min(220px, 100%); max-height: 220px; object-fit: contain; border: 1px solid #e0e8e2; border-radius: 10px; padding: 8px; }
+.qris-review { display: grid; min-width: 180px; gap: 7px; }
+.qris-review img { width: min(160px, 100%); max-height: 160px; object-fit: contain; border-radius: 8px; }
+.qris-review textarea { min-height: 55px; border: 1px solid #d8e1da; border-radius: 8px; padding: 7px; font: inherit; font-size: 10px; resize: vertical; }
+.qris-review > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.backup-history { grid-column: 1 / -1; min-width: 0; border-top: 1px solid #e0e8e2; padding-top: 18px; }
+.backup-history .section-title { margin-bottom: 8px; }
+.backup-history code { overflow-wrap: anywhere; }
+@media (max-width: 900px) { .dashboard-integrations { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .create-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .create-form .button { align-self: end; } .branding-panel, .name-panel, .billing-prices-panel, .payment-gateways-panel, .otp-rate-limit-panel, .platform-backup-panel, .backup-restore-panel, .recovery-phone-panel, .gateway-panel, .apk-panel { grid-template-columns: 1fr; } }
 @media (max-width: 600px) {
   .topbar { height: 60px; padding: 0 14px; }

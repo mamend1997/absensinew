@@ -271,6 +271,24 @@ CREATE TABLE IF NOT EXISTS "platform_payment_gateway_settings" (
   CONSTRAINT "chk_platform_payment_gateway_singleton" CHECK (("id" = 1))
 );
 
+CREATE TABLE IF NOT EXISTS "platform_qris_settings" (
+  "id" INTEGER NOT NULL,
+  "image_mime_type" TEXT DEFAULT NULL,
+  "image_data" BLOB DEFAULT NULL,
+  "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "chk_platform_qris_singleton" CHECK (("id" = 1))
+);
+
+CREATE TABLE IF NOT EXISTS "platform_payment_webhook_events" (
+  "id" INTEGER NOT NULL,
+  "provider" TEXT NOT NULL,
+  "route" TEXT NOT NULL,
+  "status_code" INTEGER NOT NULL,
+  "created_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("id")
+);
+
 CREATE TABLE IF NOT EXISTS "roles" (
   "id" INTEGER NOT NULL,
   "sekolah_id" INTEGER NOT NULL,
@@ -517,6 +535,23 @@ CREATE TABLE IF NOT EXISTS "subscription_payment_orders" (
   CONSTRAINT "fk_subscription_payment_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS "qris_payment_proofs" (
+  "order_id" TEXT NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "proof_mime_type" TEXT NOT NULL,
+  "proof_data" BLOB NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'pending',
+  "review_note" TEXT DEFAULT NULL,
+  "reviewed_by" INTEGER DEFAULT NULL,
+  "submitted_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "reviewed_at" TEXT DEFAULT NULL,
+  PRIMARY KEY ("order_id"),
+  CONSTRAINT "chk_qris_proof_status" CHECK (("status" IN ('pending', 'approved', 'rejected'))),
+  CONSTRAINT "fk_qris_proof_order" FOREIGN KEY ("order_id") REFERENCES "subscription_payment_orders" ("order_id") ON DELETE CASCADE,
+  CONSTRAINT "fk_qris_proof_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE,
+  CONSTRAINT "fk_qris_proof_reviewer" FOREIGN KEY ("reviewed_by") REFERENCES "super_admins" ("id") ON DELETE SET NULL
+);
+
 CREATE TABLE IF NOT EXISTS "super_admin_password_reset_challenges" (
   "id" TEXT NOT NULL,
   "super_admin_id" INTEGER DEFAULT NULL,
@@ -706,6 +741,10 @@ CREATE INDEX IF NOT EXISTS "participants_idx_participants_classroom" ON "partici
 
 CREATE INDEX IF NOT EXISTS "platform_audit_logs_idx_platform_audit_admin_created" ON "platform_audit_logs" ("super_admin_id", "id");
 
+CREATE INDEX IF NOT EXISTS "platform_payment_webhook_events_idx_webhook_provider_created" ON "platform_payment_webhook_events" ("provider", "created_at");
+
+CREATE INDEX IF NOT EXISTS "qris_payment_proofs_idx_qris_school_submitted" ON "qris_payment_proofs" ("sekolah_id", "submitted_at");
+
 CREATE INDEX IF NOT EXISTS "school_holidays_fk_holidays_user" ON "school_holidays" ("sekolah_id", "created_by");
 
 CREATE INDEX IF NOT EXISTS "school_password_reset_challenges_fk_password_reset_school" ON "school_password_reset_challenges" ("sekolah_id");
@@ -749,6 +788,8 @@ INSERT OR IGNORE INTO whatsapp_gateway_config (id) VALUES (1);
 INSERT OR IGNORE INTO platform_billing_settings (id) VALUES (1);
 
 INSERT OR IGNORE INTO platform_payment_gateway_settings (id) VALUES (1);
+
+INSERT OR IGNORE INTO platform_qris_settings (id) VALUES (1);
 
 INSERT OR IGNORE INTO platform_backup_settings (id) VALUES (1);
 

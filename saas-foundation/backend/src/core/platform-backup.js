@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
@@ -310,5 +310,45 @@ export async function latestPlatformBackupPath() {
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(settings?.last_run_date ?? '')) return null;
   return resolve(directory, `ruang-hadir-saas-${settings.last_run_date}.json.enc`);
+}
+
+function resolvedBackupDirectory() {
+  if (!config.backupDirectory) return null;
+  return isAbsolute(config.backupDirectory)
+    ? config.backupDirectory
+    : resolve(process.cwd(), config.backupDirectory);
+}
+
+const BACKUP_FILENAME = /^ruang-hadir-saas-\d{4}-\d{2}-\d{2}(?:-manual-[A-Za-z0-9-]+)?\.json\.enc$/;
+
+export async function listPlatformBackupFiles() {
+  const directory = resolvedBackupDirectory();
+  if (!directory) return [];
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+  const files = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !BACKUP_FILENAME.test(entry.name)) continue;
+    const file = await stat(resolve(directory, entry.name));
+    files.push({
+      filename: entry.name,
+      size: file.size,
+      last_modified: file.mtime.toISOString(),
+    });
+  }
+  return files
+    .sort((left, right) => right.last_modified.localeCompare(left.last_modified))
+    .slice(0, 50);
+}
+
+export function platformBackupFilePath(filename) {
+  if (!BACKUP_FILENAME.test(filename)) return null;
+  const directory = resolvedBackupDirectory();
+  return directory ? resolve(directory, filename) : null;
 }
 
