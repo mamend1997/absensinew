@@ -189,6 +189,66 @@ function formatSchoolDate(value: string, timeZone: string): string {
 
 type LoginView = 'login' | 'forgot-password' | 'reset-password';
 
+type AdminModule =
+  | 'school-list'
+  | 'school-create'
+  | 'subscription-payments'
+  | 'billing-prices'
+  | 'payment-gateways'
+  | 'branding'
+  | 'application-name'
+  | 'whatsapp-gateway'
+  | 'recovery-phone'
+  | 'otp-limit'
+  | 'apk-download'
+  | 'profile-security'
+  | 'audit-logs'
+  | 'backup-schedule'
+  | 'backup-restore';
+
+const adminNavGroups: { label: string; items: { id: AdminModule; label: string }[] }[] = [
+  {
+    label: 'Sekolah',
+    items: [
+      { id: 'school-list', label: 'Daftar sekolah' },
+      { id: 'school-create', label: 'Tambah sekolah' },
+    ],
+  },
+  {
+    label: 'Langganan',
+    items: [
+      { id: 'subscription-payments', label: 'Pembayaran' },
+      { id: 'billing-prices', label: 'Harga langganan' },
+      { id: 'payment-gateways', label: 'Payment gateway' },
+    ],
+  },
+  {
+    label: 'Pengaturan platform',
+    items: [
+      { id: 'branding', label: 'Logo dan favicon' },
+      { id: 'application-name', label: 'Nama aplikasi' },
+      { id: 'whatsapp-gateway', label: 'WhatsApp OTP' },
+      { id: 'recovery-phone', label: 'Nomor pemulihan' },
+      { id: 'otp-limit', label: 'Batas permintaan OTP' },
+      { id: 'apk-download', label: 'Distribusi APK' },
+    ],
+  },
+  {
+    label: 'Keamanan',
+    items: [
+      { id: 'profile-security', label: 'Profil dan keamanan' },
+      { id: 'audit-logs', label: 'Audit log' },
+    ],
+  },
+  {
+    label: 'Backup platform',
+    items: [
+      { id: 'backup-schedule', label: 'Backup otomatis' },
+      { id: 'backup-restore', label: 'Unduh dan restore' },
+    ],
+  },
+];
+
 const emptyForm: SchoolForm = {
   name: '',
   slug: '',
@@ -275,6 +335,8 @@ function utcDateTimeInput(value: string | null) {
 
 export default function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '');
+  const [activeModule, setActiveModule] = useState<AdminModule>('school-list');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [schools, setSchools] = useState<School[]>([]);
   const [subscriptionPayments, setSubscriptionPayments] = useState<SubscriptionPayment[]>([]);
   const [username, setUsername] = useState('');
@@ -1441,30 +1503,54 @@ export default function App() {
   }
 
   return (
-    <main className="app-shell">
+    <main className="app-shell super-admin-shell">
       <header className="topbar">
-        <div className="brand"><div className="brand-mark">RH</div><div><strong>{applicationName}</strong><small>Platform SaaS</small></div></div>
+        <div className="admin-topbar-brand">
+          <button className="admin-menu-toggle" type="button" aria-label="Buka atau tutup menu" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen((open) => !open)}>
+            <span aria-hidden="true"><i /><i /><i /></span>
+          </button>
+          <div className="brand"><div className="brand-mark">RH</div><div><strong>{applicationName}</strong><small>Platform SaaS</small></div></div>
+        </div>
         <div className="top-actions"><span className="role-pill">Super Admin</span><button className="button secondary" onClick={signOut}>Keluar</button></div>
       </header>
-      <div className="content">
-        <section className="page-heading">
-          <div><p className="eyebrow">KONSOL PLATFORM</p><h1>Manajemen sekolah</h1><p className="muted">Kelola tenant, kode sekolah, kuota peserta, dan masa langganan.</p></div>
-          <div className="metric"><strong>{schools.length}</strong><span>Tenant terdaftar</span></div>
-        </section>
-        <nav className="section-menu" aria-label="Menu Super Admin">
-          <a href="#security-profile">Profil &amp; keamanan</a>
-          <a href="#platform-audit-logs">Audit log</a>
-          <a href="#payment-gateways">Payment gateway</a>
-          <a href="#account-recovery">Nomor pemulihan</a>
-          <a href="#automatic-backup">Backup otomatis</a>
-          <a href="#backup-restore">Unduh / restore</a>
-          <a href="#otp-rate-limit">Batas OTP</a>
-          <a href="#school-tenants">Akun sekolah</a>
-          <a href="#subscription-payments">Pembayaran</a>
+      <div className="admin-layout">
+        <nav className={`admin-sidebar${mobileNavOpen ? ' is-mobile-open' : ''}`} aria-label="Menu Super Admin">
+          <div className="admin-sidebar-heading">
+            <span className="eyebrow">MENU UTAMA</span>
+          </div>
+          {adminNavGroups.map((group) => (
+            <div className="admin-nav-group" key={group.label}>
+              <span className="admin-nav-group-label">{group.label}</span>
+              {group.items.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={`admin-nav-item${activeModule === item.id ? ' active' : ''}`}
+                  aria-current={activeModule === item.id ? 'page' : undefined}
+                  onClick={() => {
+                    setActiveModule(item.id);
+                    setMobileNavOpen(false);
+                  }}
+                >
+                  <span className="admin-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z" /></svg></span>
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+          ))}
         </nav>
+        <div className="content admin-content">
+        <section className="page-heading">
+          <div>
+            <p className="eyebrow">KONSOL PLATFORM</p>
+            <h1>{adminNavGroups.flatMap((group) => group.items).find((item) => item.id === activeModule)?.label}</h1>
+            <p className="muted">Kelola pengaturan platform pada halaman modul yang sedang dipilih.</p>
+          </div>
+          {activeModule === 'school-list' && <div className="metric"><strong>{schools.length}</strong><span>Tenant terdaftar</span></div>}
+        </section>
         {error && <div className="alert error">{error}</div>}
         {notice && <div className="alert success">{notice}</div>}
-        <section id="security-profile" className="panel">
+        <section id="security-profile" className="panel" hidden={activeModule !== 'profile-security'}>
           <div>
             <h2>Profil dan keamanan akun</h2>
             <p className="muted">Ubah kata sandi Super Admin. Setelah berhasil, sesi ini dan sesi lain akan berakhir sehingga Anda harus masuk kembali.</p>
@@ -1483,7 +1569,7 @@ export default function App() {
             <button className="button primary" disabled={changePasswordBusy}>{changePasswordBusy ? 'Mengubah…' : 'Ubah kata sandi'}</button>
           </form>
         </section>
-        <section className="panel branding-panel">
+        <section className="panel branding-panel" hidden={activeModule !== 'branding'}>
           <div>
             <h2>Logo dan favicon platform</h2>
             <p className="muted">Logo ini menjadi favicon portal Super Admin dan portal sekolah. Format PNG, JPEG, atau WebP; maksimal 1 MB.</p>
@@ -1501,7 +1587,7 @@ export default function App() {
             <button className="button secondary" type="button" disabled={busy} onClick={() => void removeLogo()}>Hapus logo</button>
           </form>
         </section>
-        <section className="panel name-panel">
+        <section className="panel name-panel" hidden={activeModule !== 'application-name'}>
           <div>
             <h2>Nama aplikasi</h2>
             <p className="muted">Nama ini ditampilkan di portal Super Admin dan halaman sekolah.</p>
@@ -1513,7 +1599,7 @@ export default function App() {
             <button className="button primary" disabled={applicationNameBusy}>{applicationNameBusy ? 'Menyimpan…' : 'Simpan nama'}</button>
           </form>
         </section>
-        <section className="panel billing-prices-panel">
+        <section className="panel billing-prices-panel" hidden={activeModule !== 'billing-prices'}>
           <div>
             <h2>Harga perpanjangan</h2>
             <p className="muted">Harga digunakan server saat membuat tagihan baru. Perubahan tidak mengubah tagihan yang sudah dibuat.</p>
@@ -1530,7 +1616,7 @@ export default function App() {
             <button className="button primary" disabled={billingBusy}>{billingBusy ? 'Menyimpan…' : 'Simpan harga'}</button>
           </form>
         </section>
-        <section id="payment-gateways" className="panel payment-gateways-panel">
+        <section id="payment-gateways" className="panel payment-gateways-panel" hidden={activeModule !== 'payment-gateways'}>
           <div>
             <h2>Pengaturan payment gateway</h2>
             <p className="muted">Atur kredensial Xendit, Duitku, dan Kasera untuk tagihan sekolah. Kredensial dienkripsi saat disimpan dan tidak pernah ditampilkan kembali.</p>
@@ -1608,7 +1694,7 @@ export default function App() {
             </button>
           </form>
         </section>
-        <section id="account-recovery" className="panel recovery-phone-panel">
+        <section id="account-recovery" className="panel recovery-phone-panel" hidden={activeModule !== 'recovery-phone'}>
           <div>
             <h2>Nomor WhatsApp pemulihan Super Admin</h2>
             <p className="muted">Nomor ini digunakan untuk mengirim OTP saat lupa kata sandi. Pastikan akses ke nomor tetap aktif.</p>
@@ -1627,7 +1713,7 @@ export default function App() {
             <button className="button primary" disabled={recoveryPhoneBusy}>{recoveryPhoneBusy ? 'Menyimpan…' : 'Simpan nomor pemulihan'}</button>
           </form>
         </section>
-        <section id="platform-audit-logs" className="panel">
+        <section id="platform-audit-logs" className="panel" hidden={activeModule !== 'audit-logs'}>
           <div className="section-title">
             <div><h2>Audit log Super Admin</h2><p className="muted">Mencatat metode, endpoint, hasil, dan waktu setiap aksi perubahan setelah autentikasi. Isi request dan kata sandi tidak disimpan.</p></div>
             <button className="button secondary" disabled={auditBusy} onClick={() => void loadAuditLogs()}>{auditBusy ? 'Memuat…' : 'Muat ulang'}</button>
@@ -1653,7 +1739,7 @@ export default function App() {
           </div>
           {auditCursor && <button className="button secondary" disabled={auditBusy} onClick={() => void loadAuditLogs(auditCursor, true)}>{auditBusy ? 'Memuat…' : 'Muat lebih banyak'}</button>}
         </section>
-        <section id="automatic-backup" className="panel platform-backup-panel">
+        <section id="automatic-backup" className="panel platform-backup-panel" hidden={activeModule !== 'backup-schedule'}>
           <div>
             <h2>Backup otomatis platform</h2>
             <p className="muted">Backup mencakup database seluruh sekolah. File terenkripsi disimpan pada volume privat; Telegram hanya menerima notifikasi status.</p>
@@ -1682,7 +1768,7 @@ export default function App() {
             </div>
           </form>
         </section>
-        <section id="backup-restore" className="panel backup-restore-panel">
+        <section id="backup-restore" className="panel backup-restore-panel" hidden={activeModule !== 'backup-restore'}>
           <div>
             <h2>Backup manual platform</h2>
             <p className="muted">Unduh snapshot seluruh database dalam JSON bertanda tangan. File mencakup data semua sekolah dan harus disimpan secara aman. Telegram hanya menerima notifikasi, bukan file berisi data sekolah.</p>
@@ -1707,7 +1793,7 @@ export default function App() {
             </button>
           </form>
         </section>
-        <section className="panel gateway-panel">
+        <section className="panel gateway-panel" hidden={activeModule !== 'whatsapp-gateway'}>
           <div>
             <h2>Gateway WhatsApp untuk OTP</h2>
             <p className="muted">Gateway harus menerima POST JSON <code>{'{ phone, message }'}</code> dengan autentikasi Bearer dan membalas status HTTP 2xx. Simpan konfigurasi sebelum menguji; hasil 2xx berarti gateway menerima permintaan, bukan bukti pesan sudah diterima ponsel.</p>
@@ -1740,7 +1826,7 @@ export default function App() {
             </div>}
           </form>
         </section>
-        <section id="otp-rate-limit" className="panel otp-rate-limit-panel">
+        <section id="otp-rate-limit" className="panel otp-rate-limit-panel" hidden={activeModule !== 'otp-limit'}>
           <div>
             <h2>Batas permintaan OTP</h2>
             <p className="muted">Berlaku untuk OTP pendaftaran sekolah dan reset kata sandi. Perlindungan tambahan tetap membatasi 20 permintaan per alamat jaringan per jam.</p>
@@ -1755,7 +1841,7 @@ export default function App() {
             <button className="button primary" disabled={otpRateLimitBusy || !otpRateLimitLoaded}>{otpRateLimitBusy ? 'Menyimpan…' : 'Simpan batas OTP'}</button>
           </form>
         </section>
-        <section className="panel apk-panel">
+        <section className="panel apk-panel" hidden={activeModule !== 'apk-download'}>
           <div>
             <h2>Distribusi aplikasi Android</h2>
             <p className="muted">Masukkan link berbagi file APK Google Drive. Setelah disimpan, menu “Unduh APK” tampil untuk akun sekolah. Atur akses Drive agar pemilik link dapat mengunduh.</p>
@@ -1772,7 +1858,7 @@ export default function App() {
             </div>
           </form>
         </section>
-        <section className="panel create-panel">
+        <section className="panel create-panel" hidden={activeModule !== 'school-create'}>
           <div><h2>Tambah sekolah</h2><p className="muted">Kode 4 digit dibuat acak dan harus unik.</p></div>
           <form className="create-form" onSubmit={(event) => void createSchool(event)}>
             <label>Nama sekolah<input required maxLength={180} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value, slug: current.slug || slugify(event.target.value) }))} /></label>
@@ -1800,7 +1886,7 @@ export default function App() {
             <button className="button primary" disabled={busy}>Buat tenant</button>
           </form>
         </section>
-        <section id="school-tenants" className="panel">
+        <section id="school-tenants" className="panel" hidden={activeModule !== 'school-list'}>
           <div className="section-title"><div><h2>Daftar tenant</h2><p className="muted">{schools.length} sekolah</p></div><button className="button secondary" onClick={() => void loadSchools()}>Muat ulang</button></div>
           <div className="table-scroll">
             <table className="tenant-table">
@@ -1861,7 +1947,7 @@ export default function App() {
           </div>
           <p className="fine-print">Perubahan kode membatalkan login sekolah yang memakai kode lama. Sampaikan kode terbaru ke operator sekolah.</p>
         </section>
-        <section id="subscription-payments" className="panel">
+        <section id="subscription-payments" className="panel" hidden={activeModule !== 'subscription-payments'}>
           <div className="section-title">
             <div><h2>Pembayaran dan perpanjangan</h2><p className="muted">{subscriptionPayments.length} pembayaran berhasil</p></div>
             <button className="button secondary" onClick={() => void loadSubscriptionPayments()}>Muat ulang</button>
@@ -1886,6 +1972,7 @@ export default function App() {
           </div>
           <p className="fine-print">Pembayaran terverifikasi otomatis memperpanjang masa aktif sesuai paket. Tidak diperlukan persetujuan manual.</p>
         </section>
+      </div>
       </div>
       {editingSchool && (
         <div className="modal-backdrop" role="presentation">
