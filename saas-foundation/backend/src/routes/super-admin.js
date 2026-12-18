@@ -557,6 +557,26 @@ router.get('/audit-logs', asyncRoute(async (req, res) => {
   });
 }));
 
+router.delete('/audit-logs', asyncRoute(async (req, res) => {
+  const ipAddress = typeof req.ip === 'string' ? req.ip.slice(0, 64) : null;
+  const userAgent = req.get('user-agent')?.slice(0, 512) ?? null;
+  let deleted = 0;
+  await inTransaction(async (connection) => {
+    const [result] = await connection.execute('DELETE FROM platform_audit_logs');
+    deleted = Number(result.affectedRows ?? result.changes ?? 0);
+    await connection.execute(
+      `INSERT INTO platform_audit_logs
+        (super_admin_id, username, method, route, status_code, ip_address, user_agent)
+       VALUES (?, ?, 'DELETE', '/api/super-admin/audit-logs', 200, ?, ?)`,
+      [req.superAdmin.id, req.superAdmin.username, ipAddress, userAgent],
+    );
+  });
+  res.json({
+    deleted,
+    message: `${deleted} riwayat audit dihapus. Aksi penghapusan ini tetap tercatat.`,
+  });
+}));
+
 router.get('/settings/payment-gateways', asyncRoute(async (req, res) => {
   res.json({ settings: await getAdminPaymentGatewaySettings() });
 }));

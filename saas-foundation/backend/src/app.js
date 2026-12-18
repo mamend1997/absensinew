@@ -77,6 +77,7 @@ app.use('/api/super-admin', (req, res, next) => {
   res.once('finish', () => {
     if (!req.superAdmin || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return;
     const route = (req.originalUrl ?? req.url).split('?')[0].slice(0, 255);
+    if (req.method === 'DELETE' && route === '/api/super-admin/audit-logs' && res.statusCode < 400) return;
     const ipAddress = typeof req.ip === 'string' ? req.ip.slice(0, 64) : null;
     const userAgent = req.get('user-agent')?.slice(0, 512) ?? null;
     void pool.execute(

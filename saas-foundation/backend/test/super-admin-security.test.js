@@ -150,6 +150,62 @@ test('Super Admin audit log supports a bounded cursor page', async (t) => {
   }
 });
 
+test('clearing Super Admin audit history records the deletion action', async (t) => {
+  const statements = [];
+  const connection = {
+    beginTransaction: async () => {},
+    execute: async (sql, params = []) => {
+      statements.push({ sql, params });
+      if (sql.includes('DELETE FROM platform_audit_logs')) return [{ affectedRows: 4 }, []];
+      if (sql.includes('INSERT INTO platform_audit_logs')) return [{ affectedRows: 1 }, []];
+      throw new Error(`Unexpected SQL in test: ${sql}`);
+    },
+    commit: async () => {},
+    rollback: async () => {},
+    release: () => {},
+  };
+  if (pool.dialect === 'sqlite') {
+    t.mock.method(pool, 'transaction', async (work) => work(connection));
+  } else {
+    t.mock.method(pool, 'getConnection', async () => connection);
+  }
+  t.mock.method(pool, 'execute', async (sql) => {
+    if (sql.includes('FROM super_admins WHERE id = ? AND is_active = TRUE')) {
+      return [[{
+        id: 1,
+        username: 'operator',
+        display_name: 'Operator',
+        whatsapp_phone: null,
+        auth_version: 0,
+      }], []];
+    }
+    throw new Error(`Unexpected SQL in test: ${sql}`);
+  });
+
+  const server = await startServer();
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/super-admin/audit-logs`,
+      {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${adminToken()}` },
+      },
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      deleted: 4,
+      message: '4 riwayat audit dihapus. Aksi penghapusan ini tetap tercatat.',
+    });
+    assert.equal(statements.length, 2);
+    assert.match(statements[0].sql, /DELETE FROM platform_audit_logs/);
+    assert.match(statements[1].sql, /INSERT INTO platform_audit_logs/);
+    assert.match(statements[1].sql, /'DELETE', '\/api\/super-admin\/audit-logs', 200/);
+    assert.equal(statements[1].params[0], 1);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test('Super Admin school listing applies search and bounded pagination', async (t) => {
   let listParams = null;
   t.mock.method(pool, 'execute', async (sql, params = []) => {

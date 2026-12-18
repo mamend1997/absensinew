@@ -248,14 +248,11 @@ type LoginView = 'login' | 'forgot-password' | 'reset-password';
 type AdminModule =
   | 'dashboard'
   | 'school-list'
-  | 'school-create'
   | 'subscription-payments'
   | 'billing-prices'
   | 'payment-gateways'
   | 'branding'
-  | 'application-name'
   | 'whatsapp-gateway'
-  | 'recovery-phone'
   | 'otp-limit'
   | 'apk-download'
   | 'profile-security'
@@ -270,10 +267,7 @@ const adminNavGroups: { label: string; items: { id: AdminModule; label: string }
   },
   {
     label: 'Sekolah',
-    items: [
-      { id: 'school-list', label: 'Daftar sekolah' },
-      { id: 'school-create', label: 'Tambah sekolah' },
-    ],
+    items: [{ id: 'school-list', label: 'Daftar sekolah' }],
   },
   {
     label: 'Langganan',
@@ -286,10 +280,8 @@ const adminNavGroups: { label: string; items: { id: AdminModule; label: string }
   {
     label: 'Pengaturan platform',
     items: [
-      { id: 'branding', label: 'Logo dan favicon' },
-      { id: 'application-name', label: 'Nama aplikasi' },
-      { id: 'whatsapp-gateway', label: 'WhatsApp OTP' },
-      { id: 'recovery-phone', label: 'Nomor pemulihan' },
+      { id: 'branding', label: 'Branding aplikasi' },
+      { id: 'whatsapp-gateway', label: 'WA Gateway' },
       { id: 'otp-limit', label: 'Batas permintaan OTP' },
       { id: 'apk-download', label: 'Distribusi APK' },
     ],
@@ -337,9 +329,6 @@ function AdminNavIcon({ module }: { module: AdminModule }) {
     case 'school-list':
       glyph = <path d="M3 21h18M5 21V7l7-4 7 4v14M9 10h1m4 0h1m-6 4h1m4 0h1m-5 7v-4h2v4" />;
       break;
-    case 'school-create':
-      glyph = <><path d="M4 20h11M6 20V8l5-3 5 3v12M9 11h.01M13 11h.01" /><path d="M19 11v6m-3-3h6" /></>;
-      break;
     case 'subscription-payments':
       glyph = <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h4" /></>;
       break;
@@ -352,14 +341,8 @@ function AdminNavIcon({ module }: { module: AdminModule }) {
     case 'branding':
       glyph = <><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1.1-2.6H18a3 3 0 0 0 3-3c0-5-4-9-9-9Z" /><circle cx="7.5" cy="11" r=".8" /><circle cx="10" cy="7.5" r=".8" /><circle cx="15" cy="8" r=".8" /></>;
       break;
-    case 'application-name':
-      glyph = <><path d="m4 20 7-16 7 16M7 14h8M18 7h3m-1.5-1.5v3" /><path d="M18 13v7m-2-2 2 2 2-2" /></>;
-      break;
     case 'whatsapp-gateway':
       glyph = <><path d="M20 11.5a7.5 7.5 0 0 1-11 6.7L4 20l1.8-4.5A7.5 7.5 0 1 1 20 11.5Z" /><path d="M9 9c.4 2.2 1.8 3.6 4 4l1-1 2 1c-.4 1.5-1.4 2-2.5 1.8-3-.6-5.7-3.2-6.2-6.2C7 7.5 7.5 6.5 9 6l1 2-1 1Z" /></>;
-      break;
-    case 'recovery-phone':
-      glyph = <><path d="M7 3h10v18H7zM10 6h4m-3 12h2" /><path d="M4 8a8 8 0 0 0 0 8m16-8a8 8 0 0 1 0 8" /></>;
       break;
     case 'otp-limit':
       glyph = <><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6m-3 0v3" /></>;
@@ -381,6 +364,15 @@ function AdminNavIcon({ module }: { module: AdminModule }) {
       break;
   }
   return <svg viewBox="0 0 24 24">{glyph}</svg>;
+}
+
+function SchoolActionIcon({ kind }: { kind: 'edit' | 'reset' | 'delete' }) {
+  const glyph = kind === 'edit'
+    ? <><path d="m14 5 5 5M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" /><path d="M12 20h8" /></>
+    : kind === 'reset'
+      ? <><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8 2 2-2 2 2 2-3 3-2-2-2 2" /></>
+      : <><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" /></>;
+  return <svg viewBox="0 0 24 24" aria-hidden="true">{glyph}</svg>;
 }
 
 function phoneNationalDigits(value: string) {
@@ -432,7 +424,9 @@ function slugify(value: string) {
     .toLowerCase()
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
+    .replace(/^-|-$/g, '')
+    .slice(0, 100)
+    .replace(/-+$/g, '');
 }
 
 function readLogoFile(file: File): Promise<string> {
@@ -464,6 +458,8 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<AdminModule>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [schools, setSchools] = useState<School[]>([]);
+  const [createSchoolOpen, setCreateSchoolOpen] = useState(false);
+  const [showInitialAdminPassword, setShowInitialAdminPassword] = useState(false);
   const [subscriptionPayments, setSubscriptionPayments] = useState<SubscriptionPayment[]>([]);
   const [dashboard, setDashboard] = useState<PlatformDashboard | null>(null);
   const [schoolSearchInput, setSchoolSearchInput] = useState('');
@@ -503,6 +499,7 @@ export default function App() {
   const [auditCursor, setAuditCursor] = useState<string | null>(null);
   const [auditBusy, setAuditBusy] = useState(false);
   const [auditError, setAuditError] = useState('');
+  const [auditDeleteBusy, setAuditDeleteBusy] = useState(false);
   const [form, setForm] = useState<SchoolForm>(emptyForm);
   const [manualCodes, setManualCodes] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
@@ -757,6 +754,31 @@ export default function App() {
     }
   }, [token]);
 
+  async function deleteAuditHistory() {
+    if (!await requestConfirmation({
+      title: 'Hapus riwayat audit?',
+      message: 'Riwayat audit lama akan dihapus permanen. Aksi penghapusan ini tetap dicatat sebagai entri audit baru.',
+      confirmLabel: 'Hapus riwayat',
+    })) return;
+    setAuditDeleteBusy(true);
+    setAuditError('');
+    setError('');
+    setNotice('');
+    try {
+      const result = await request<{ message: string }>('/super-admin/audit-logs', token, {
+        method: 'DELETE',
+      });
+      setAuditLogs([]);
+      setAuditCursor(null);
+      setNotice(result.message);
+      await loadAuditLogs();
+    } catch (reason) {
+      setAuditError(reason instanceof Error ? reason.message : 'Riwayat audit gagal dihapus.');
+    } finally {
+      setAuditDeleteBusy(false);
+    }
+  }
+
   useEffect(() => {
     void loadSchools();
   }, [loadSchools]);
@@ -842,7 +864,7 @@ export default function App() {
           kasera_webhook_secret: '',
         });
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Pengaturan payment gateway gagal dimuat.'));
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Metode pembayaran gagal dimuat.'));
   }, [token]);
 
   useEffect(() => {
@@ -1016,6 +1038,11 @@ export default function App() {
 
   async function createSchool(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const generatedSlug = slugify(form.name);
+    if (!generatedSlug) {
+      setError('Nama sekolah harus berisi huruf atau angka agar slug dapat dibuat otomatis.');
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -1023,12 +1050,26 @@ export default function App() {
       const result = await request<{ school?: School; school_code?: string }>(
         '/super-admin/schools',
         token,
-        { method: 'POST', body: form },
+        { method: 'POST', body: { ...form, slug: generatedSlug } },
       );
       const school = result.school;
       setNotice(`Sekolah dibuat. Kode sekolah: ${school?.school_code ?? result.school_code ?? 'tersedia di tabel sekolah'}. Akun Admin awal: ${form.initial_admin.username}`);
       setForm(emptyForm);
-      await loadSchools();
+      setCreateSchoolOpen(false);
+      setShowInitialAdminPassword(false);
+      setSchoolSearchInput('');
+      setSchoolSearch('');
+      setSchoolPage(1);
+      try {
+        const refreshedSchools = await request<{ schools: School[]; pagination: PageResult }>(
+          '/super-admin/schools?page=1&page_size=25',
+          token,
+        );
+        setSchools(refreshedSchools.schools);
+        setSchoolPagination(refreshedSchools.pagination);
+      } catch (reason) {
+        setError(reason instanceof Error ? `Sekolah dibuat, tetapi daftar gagal dimuat: ${reason.message}` : 'Sekolah dibuat, tetapi daftar gagal dimuat.');
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Sekolah gagal dibuat.');
     } finally {
@@ -1295,9 +1336,9 @@ export default function App() {
           kasera: result.settings.kasera.enabled && result.settings.kasera.configured,
         },
       }));
-      setNotice('Pengaturan payment gateway berhasil disimpan.');
+      setNotice('Metode pembayaran berhasil disimpan.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Pengaturan payment gateway gagal disimpan.');
+      setError(reason instanceof Error ? reason.message : 'Metode pembayaran gagal disimpan.');
     } finally {
       setPaymentGatewayBusy(false);
     }
@@ -1930,10 +1971,25 @@ export default function App() {
             </label>
             <button className="button primary" disabled={changePasswordBusy}>{changePasswordBusy ? 'Mengubah…' : 'Ubah kata sandi'}</button>
           </form>
+          <div className="profile-recovery-section">
+            <h3>Nomor WhatsApp pemulihan</h3>
+            <p className="muted">{recoveryPhone ? `Nomor terdaftar: ${recoveryPhone}` : 'Nomor pemulihan belum didaftarkan.'}</p>
+            <form className="recovery-phone-form" onSubmit={(event) => void saveRecoveryPhone(event)}>
+              <label>Nomor WhatsApp
+                <span className="phone-input-wrap">
+                  <span className="phone-prefix">+62</span>
+                  <input type="text" inputMode="numeric" autoComplete="off" maxLength={13} pattern="8[0-9]{6,12}" required value={recoveryPhoneInput} onChange={(event) => setRecoveryPhoneInput(phoneNationalDigits(event.target.value))} />
+                </span>
+              </label>
+              <label>Password saat ini<input type="password" autoComplete="current-password" required value={recoveryCurrentPassword} onChange={(event) => setRecoveryCurrentPassword(event.target.value)} /></label>
+              <button className="button primary" disabled={recoveryPhoneBusy}>{recoveryPhoneBusy ? 'Menyimpan…' : 'Simpan nomor pemulihan'}</button>
+            </form>
+          </div>
         </section>
         <section className="panel branding-panel" hidden={activeModule !== 'branding'}>
           <div>
-            <h2>Logo dan favicon platform</h2>
+            <h2>Branding aplikasi</h2>
+            <p className="muted">Atur identitas visual dan nama platform.</p>
           </div>
           <form className="branding-form" onSubmit={(event) => void uploadLogo(event)}>
             <div className="branding-preview">
@@ -1947,12 +2003,7 @@ export default function App() {
             <button className="button primary" disabled={busy || !logoDataUrl}>{busy ? 'Menyimpan…' : 'Simpan logo'}</button>
             <button className="button secondary" type="button" disabled={busy} onClick={() => void removeLogo()}>Hapus logo</button>
           </form>
-        </section>
-        <section className="panel name-panel" hidden={activeModule !== 'application-name'}>
-          <div>
-            <h2>Nama aplikasi</h2>
-          </div>
-          <form className="name-form" onSubmit={(event) => void saveApplicationName(event)}>
+          <form className="name-form branding-name-form" onSubmit={(event) => void saveApplicationName(event)}>
             <label>Nama aplikasi
               <input required maxLength={120} value={applicationName} onChange={(event) => setApplicationName(event.target.value)} />
             </label>
@@ -1977,12 +2028,6 @@ export default function App() {
           </form>
         </section>
         <section id="payment-gateways" className="panel payment-gateways-panel" hidden={activeModule !== 'payment-gateways'}>
-          <div>
-            <h2>Metode pembayaran</h2>
-            {paymentGatewaySettings && <span className="gateway-status">
-              Sumber kredensial: {paymentGatewaySettings.credential_source === 'database' ? 'pengaturan platform' : 'environment backend'}
-            </span>}
-          </div>
           <form className="payment-gateways-form" onSubmit={(event) => void savePaymentGateways(event)}>
             <fieldset>
               <legend>Xendit</legend>
@@ -2073,28 +2118,10 @@ export default function App() {
             </div>
           </form>
         </section>
-        <section id="account-recovery" className="panel recovery-phone-panel" hidden={activeModule !== 'recovery-phone'}>
-          <div>
-            <h2>Nomor WhatsApp pemulihan Super Admin</h2>
-            <span className={`gateway-status ${recoveryPhone ? 'ready' : ''}`}>
-              {recoveryPhone ? `● Terdaftar: ${recoveryPhone}` : '○ Nomor pemulihan belum didaftarkan'}
-            </span>
-          </div>
-          <form className="recovery-phone-form" onSubmit={(event) => void saveRecoveryPhone(event)}>
-            <label>Nomor WhatsApp
-              <span className="phone-input-wrap">
-                <span className="phone-prefix">+62</span>
-                <input type="text" inputMode="numeric" autoComplete="off" maxLength={13} pattern="8[0-9]{6,12}" required value={recoveryPhoneInput} onChange={(event) => setRecoveryPhoneInput(phoneNationalDigits(event.target.value))} />
-              </span>
-            </label>
-            <label>Password saat ini<input type="password" autoComplete="current-password" required value={recoveryCurrentPassword} onChange={(event) => setRecoveryCurrentPassword(event.target.value)} /></label>
-            <button className="button primary" disabled={recoveryPhoneBusy}>{recoveryPhoneBusy ? 'Menyimpan…' : 'Simpan nomor pemulihan'}</button>
-          </form>
-        </section>
         <section id="platform-audit-logs" className="panel" hidden={activeModule !== 'audit-logs'}>
           <div className="section-title">
             <div><h2>Audit log Super Admin</h2></div>
-            <button className="button secondary" disabled={auditBusy} onClick={() => void loadAuditLogs()}>{auditBusy ? 'Memuat…' : 'Muat ulang'}</button>
+            <button className="button danger" disabled={auditBusy || auditDeleteBusy} onClick={() => void deleteAuditHistory()}>{auditDeleteBusy ? 'Menghapus…' : 'Hapus riwayat'}</button>
           </div>
           <div className="table-scroll">
             <table className="tenant-table">
@@ -2190,12 +2217,6 @@ export default function App() {
           </section>
         </section>
         <section className="panel gateway-panel" hidden={activeModule !== 'whatsapp-gateway'}>
-          <div>
-            <h2>Gateway WhatsApp untuk OTP</h2>
-            <span className={`gateway-status ${gatewaySettings.is_enabled && gatewaySettings.is_configured ? 'ready' : ''}`}>
-              {gatewaySettings.is_enabled && gatewaySettings.is_configured ? '● Aktif dan siap' : '○ Belum aktif'}
-            </span>
-          </div>
           <form className="gateway-form" onSubmit={(event) => void saveWhatsappGateway(event)}>
             <label>URL HTTPS gateway<input type="url" required value={gatewaySettings.endpoint_url} onChange={(event) => setGatewaySettings((current) => ({ ...current, endpoint_url: event.target.value }))} /></label>
             <label>{gatewayUsesFonnte ? 'Token API Fonnte' : 'Bearer token'}
@@ -2250,36 +2271,12 @@ export default function App() {
             </div>
           </form>
         </section>
-        <section className="panel create-panel" hidden={activeModule !== 'school-create'}>
-          <div><h2>Tambah sekolah</h2></div>
-          <form className="create-form" onSubmit={(event) => void createSchool(event)}>
-            <label>Nama sekolah<input required maxLength={180} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value, slug: current.slug || slugify(event.target.value) }))} /></label>
-            <label>Slug unik<input required maxLength={100} pattern="[a-z0-9-]+" value={form.slug} onChange={(event) => setForm((current) => ({ ...current, slug: slugify(event.target.value) }))} /></label>
-            <label>Status
-              <SearchableDropdown
-                value={form.subscription_status}
-                options={[
-                  { value: 'trial', label: 'Uji coba' },
-                  { value: 'aktif', label: 'Aktif' },
-                  { value: 'lifetime', label: 'Lifetime' },
-                  { value: 'suspend', label: 'Ditangguhkan' },
-                ]}
-                placeholder="Pilih status"
-                searchPlaceholder="Cari status"
-                showSearch={false}
-                ariaLabel="Pilih status langganan"
-                onChange={(value) => setForm((current) => ({ ...current, subscription_status: value as SubscriptionStatus }))}
-              />
-            </label>
-            <label>Kuota peserta<input type="number" min={1} max={1000000} required value={form.participant_quota} onChange={(event) => setForm((current) => ({ ...current, participant_quota: Number(event.target.value) }))} /></label>
-            <label>Username Admin awal<input required maxLength={80} value={form.initial_admin.username} onChange={(event) => setForm((current) => ({ ...current, initial_admin: { ...current.initial_admin, username: event.target.value } }))} /></label>
-            <label>Nama Admin awal<input required maxLength={150} value={form.initial_admin.display_name} onChange={(event) => setForm((current) => ({ ...current, initial_admin: { ...current.initial_admin, display_name: event.target.value } }))} /></label>
-            <label>Password Admin awal<input type="password" minLength={12} required value={form.initial_admin.password} onChange={(event) => setForm((current) => ({ ...current, initial_admin: { ...current.initial_admin, password: event.target.value } }))} /></label>
-            <button className="button primary" disabled={busy}>Buat tenant</button>
-          </form>
-        </section>
         <section id="school-tenants" className="panel" hidden={activeModule !== 'school-list'}>
-          <div className="section-title"><div><h2>Daftar tenant</h2><p className="muted">{schoolPagination.total} sekolah</p></div><button className="button secondary" onClick={() => void loadSchools()}>Muat ulang</button></div>
+          <div className="section-title"><div><h2>Daftar tenant</h2></div><button className="button primary" onClick={() => {
+            setForm(emptyForm);
+            setShowInitialAdminPassword(false);
+            setCreateSchoolOpen(true);
+          }}>Tambah sekolah</button></div>
           <form className="list-filter" onSubmit={(event) => {
             event.preventDefault();
             setSchoolPage(1);
@@ -2333,9 +2330,9 @@ export default function App() {
                     </td>
                     <td>
                       <div className="school-actions">
-                        <button className="button secondary small" disabled={busy} onClick={() => openSchoolEditor(school)}>Edit sekolah</button>
-                        <button className="button secondary small" disabled={busy} onClick={() => openSchoolPasswordReset(school)}>Reset login</button>
-                        <button className="button danger small" disabled={busy} onClick={() => { setDeleteTarget(school); setDeleteConfirmation(''); }}>Hapus sekolah</button>
+                        <button className="button secondary small icon-action" type="button" aria-label={`Edit ${school.name}`} title="Edit sekolah" disabled={busy} onClick={() => openSchoolEditor(school)}><SchoolActionIcon kind="edit" /></button>
+                        <button className="button secondary small icon-action" type="button" aria-label={`Reset login ${school.name}`} title="Reset login" disabled={busy} onClick={() => openSchoolPasswordReset(school)}><SchoolActionIcon kind="reset" /></button>
+                        <button className="button danger small icon-action" type="button" aria-label={`Hapus ${school.name}`} title="Hapus sekolah" disabled={busy} onClick={() => { setDeleteTarget(school); setDeleteConfirmation(''); }}><SchoolActionIcon kind="delete" /></button>
                       </div>
                     </td>
                   </tr>
@@ -2349,7 +2346,6 @@ export default function App() {
             <button className="button secondary small" disabled={schoolPage <= 1} onClick={() => setSchoolPage((page) => page - 1)}>Sebelumnya</button>
             <button className="button secondary small" disabled={schoolPage >= Math.ceil(schoolPagination.total / schoolPagination.page_size)} onClick={() => setSchoolPage((page) => page + 1)}>Berikutnya</button>
           </div>
-          <p className="fine-print">Perubahan kode membatalkan login sekolah yang memakai kode lama. Sampaikan kode terbaru ke operator sekolah.</p>
         </section>
         <section id="subscription-payments" className="panel" hidden={activeModule !== 'subscription-payments'}>
           <div className="section-title">
@@ -2413,6 +2409,60 @@ export default function App() {
         </section>
       </div>
       </div>
+      {createSchoolOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !busy) setCreateSchoolOpen(false);
+        }}>
+          <form className="modal-card school-create-modal" onSubmit={(event) => void createSchool(event)} role="dialog" aria-modal="true" aria-labelledby="create-school-title">
+            <div className="modal-heading">
+              <h2 id="create-school-title">Tambah sekolah</h2>
+              <button className="modal-close" type="button" aria-label="Tutup" disabled={busy} onClick={() => setCreateSchoolOpen(false)}>×</button>
+            </div>
+            <label>Nama sekolah
+              <input required maxLength={180} value={form.name} onChange={(event) => setForm((current) => ({
+                ...current,
+                name: event.target.value,
+                slug: slugify(event.target.value),
+              }))} />
+            </label>
+            <label>Status
+              <SearchableDropdown
+                value={form.subscription_status}
+                options={[
+                  { value: 'trial', label: 'Uji coba' },
+                  { value: 'aktif', label: 'Aktif' },
+                  { value: 'lifetime', label: 'Lifetime' },
+                  { value: 'suspend', label: 'Ditangguhkan' },
+                ]}
+                placeholder="Pilih status"
+                searchPlaceholder="Cari status"
+                showSearch={false}
+                ariaLabel="Pilih status langganan"
+                onChange={(value) => setForm((current) => ({ ...current, subscription_status: value as SubscriptionStatus }))}
+              />
+            </label>
+            <label>Kuota peserta
+              <input type="number" min={1} max={1000000} required value={form.participant_quota} onChange={(event) => setForm((current) => ({ ...current, participant_quota: Number(event.target.value) }))} />
+            </label>
+            <label>Username Admin awal
+              <input required maxLength={80} value={form.initial_admin.username} onChange={(event) => setForm((current) => ({ ...current, initial_admin: { ...current.initial_admin, username: event.target.value } }))} />
+            </label>
+            <label>Nama Admin awal
+              <input required maxLength={150} value={form.initial_admin.display_name} onChange={(event) => setForm((current) => ({ ...current, initial_admin: { ...current.initial_admin, display_name: event.target.value } }))} />
+            </label>
+            <label>Password Admin awal
+              <span className="password-input-wrap">
+                <input type={showInitialAdminPassword ? 'text' : 'password'} autoComplete="new-password" minLength={12} required value={form.initial_admin.password} onChange={(event) => setForm((current) => ({ ...current, initial_admin: { ...current.initial_admin, password: event.target.value } }))} />
+                <button className="password-eye" type="button" onClick={() => setShowInitialAdminPassword((visible) => !visible)} aria-label={showInitialAdminPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}><PasswordEye visible={showInitialAdminPassword} /></button>
+              </span>
+            </label>
+            <div className="modal-actions">
+              <button className="button secondary" type="button" disabled={busy} onClick={() => setCreateSchoolOpen(false)}>Batal</button>
+              <button className="button primary" disabled={busy}>{busy ? 'Membuat…' : 'Buat sekolah'}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {editingSchool && (
         <div className="modal-backdrop" role="presentation">
           <form className="modal-card" onSubmit={(event) => void saveSchoolEdit(event)}>
