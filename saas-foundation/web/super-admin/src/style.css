@@ -184,9 +184,13 @@ td small { margin-top: 3px; color: #7d8b84; font-size: 9px; }
 .admin-nav-item:hover { background: #f4f8f4; }
 .admin-nav-item.active { background: #e8f4eb; color: #176f4c; font-weight: 700; }
 .admin-nav-icon { display: grid; width: 18px; height: 18px; flex: 0 0 18px; place-items: center; }
-.admin-nav-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.admin-nav-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.admin-nav-icon { transition: transform 180ms ease; }
+.admin-nav-item:hover .admin-nav-icon { transform: scale(1.08); }
 .admin-content { min-width: 0; max-width: none; align-content: start; gap: 15px; margin: 0; padding: 10px 0 50px; }
 .admin-content > .panel[hidden] { display: none !important; }
+.admin-content > .panel:not([hidden]), .admin-content > .page-heading { animation: admin-menu-zoom-in 320ms cubic-bezier(.2, .75, .25, 1) both; transform-origin: center top; }
+@keyframes admin-menu-zoom-in { from { opacity: 0; transform: translateY(9px) scale(.975); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .admin-content .page-heading { align-items: center; }
 .admin-content .page-heading .muted { margin: 0; }
 .admin-content .page-heading h1 { margin-bottom: 5px; }
@@ -223,7 +227,8 @@ td small { margin-top: 3px; color: #7d8b84; font-size: 9px; }
 @media (max-width: 900px) {
   .admin-layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 9px 12px; }
   .admin-sidebar { display: none; }
-  .admin-sidebar.is-mobile-open { position: fixed; inset: 72px 12px auto; z-index: 6; display: flex; max-height: calc(100vh - 84px); box-shadow: 0 18px 50px #17382c26; }
+  .admin-sidebar.is-mobile-open { position: fixed; inset: 72px 12px auto; z-index: 6; display: flex; max-height: calc(100vh - 84px); box-shadow: 0 18px 50px #17382c26; animation: admin-sidebar-zoom-in 220ms ease-out both; transform-origin: top center; }
+  @keyframes admin-sidebar-zoom-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
   .admin-menu-toggle { display: grid; }
   .admin-content { padding: 16px 0 35px; }
 }
@@ -231,3 +236,7 @@ td small { margin-top: 3px; color: #7d8b84; font-size: 9px; }
 .floating-notification.error { border-color: #f3ceca; background: #fff1ef; color: #8d322a; }
 .floating-notification.success { border-color: #cce7d4; background: #effaf2; color: #21633d; }
 @keyframes notification-pop { from { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(.98); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .admin-content > .panel:not([hidden]), .admin-content > .page-heading, .admin-sidebar.is-mobile-open { animation: none; }
+  .admin-nav-icon { transition: none; }
+}
