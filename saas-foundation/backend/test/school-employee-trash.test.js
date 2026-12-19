@@ -578,6 +578,11 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(brandingGetResult.branding.card_design.height_cm, 5.4);
     assert.equal(brandingGetResult.branding.card_design.employee_width_cm, 5.4);
     assert.equal(brandingGetResult.branding.card_design.employee_height_cm, 8.6);
+    assert.deepEqual(brandingGetResult.branding.card_design.employee.positions.photo, { x: 50, y: 40 });
+    assert.deepEqual(brandingGetResult.branding.card_design.employee.positions.name, { x: 50, y: 60 });
+    assert.deepEqual(brandingGetResult.branding.card_design.employee.positions.position, { x: 50, y: 64 });
+    assert.deepEqual(brandingGetResult.branding.card_design.employee.positions.qr, { x: 50, y: 80 });
+    assert.equal(brandingGetResult.branding.card_design.employee.qr_size_mm, 20);
     assert.equal(brandingGetResult.branding.card_design.front.show_header, true);
     assert.equal(brandingGetResult.branding.card_design.front.text_styles.title.font_size_pt, 9);
     assert.deepEqual(brandingGetResult.branding.card_design.front.positions.photo, { x: 16, y: 62 });

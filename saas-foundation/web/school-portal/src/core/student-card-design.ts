@@ -116,17 +116,17 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
     footer_end_color: '#f26e0d',
     show_header: true,
     positions: {
-      school_header: { x: 50, y: 12 },
-      photo: { x: 50, y: 36 },
+      school_header: { x: 50, y: 11 },
+      photo: { x: 50, y: 40 },
       name: { x: 50, y: 60 },
-      position: { x: 50, y: 70 },
-      qr: { x: 50, y: 85 },
+      position: { x: 50, y: 64 },
+      qr: { x: 50, y: 80 },
     },
     text_styles: {
       name: { font_size_pt: 7, bold: true, italic: false },
       position: regularTextStyle(6),
     },
-    qr_size_mm: 13,
+    qr_size_mm: 20,
   },
 };
 
@@ -218,6 +218,34 @@ function normalizedSide(
   };
 }
 
+function normalizedEmployeeSide(value: unknown): StudentCardDesignSide {
+  const fallback = DEFAULT_STUDENT_CARD_DESIGN.employee;
+  const side = normalizedSide(value, fallback, false);
+  if (!isRecord(value)) return side;
+  const oldDefaultPositions: Record<string, CardPosition> = {
+    school_header: { x: 50, y: 12 },
+    photo: { x: 50, y: 36 },
+    name: { x: 50, y: 60 },
+    position: { x: 50, y: 70 },
+    qr: { x: 50, y: 85 },
+  };
+  const suppliedPositions = isRecord(value.positions) ? value.positions : {};
+  const positions = { ...side.positions };
+  for (const [key, oldDefault] of Object.entries(oldDefaultPositions)) {
+    const supplied = suppliedPositions[key];
+    if (isRecord(supplied) &&
+        Number(supplied.x) === oldDefault.x &&
+        Number(supplied.y) === oldDefault.y) {
+      positions[key] = fallback.positions[key];
+    }
+  }
+  return {
+    ...side,
+    positions,
+    qr_size_mm: Number(value.qr_size_mm) === 13 ? fallback.qr_size_mm : side.qr_size_mm,
+  };
+}
+
 function normalizedHeader(value: unknown): StudentCardHeaderDesign | null {
   if (!isRecord(value)) return null;
   const lines = Array.isArray(value.lines) ? value.lines : [];
@@ -257,6 +285,20 @@ export function createDefaultStudentCardHeader(
   };
 }
 
+export function fitStudentCardHeaderLine(
+  line: StudentCardHeaderLine,
+  availableWidthMm: number,
+  context: CanvasRenderingContext2D | null,
+): number {
+  if (!line.text || !context) return line.font_size_pt;
+  const fontSizePx = line.font_size_pt * 96 / 72;
+  context.font = `${line.italic ? 'italic ' : ''}${line.bold ? 'bold ' : ''}${fontSizePx}px Arial`;
+  const textWidth = context.measureText(line.text).width;
+  const availableWidthPx = availableWidthMm * 96 / 25.4;
+  if (!textWidth || textWidth <= availableWidthPx) return line.font_size_pt;
+  return line.font_size_pt * availableWidthPx / textWidth;
+}
+
 export function normalizeStudentCardDesign(value: unknown): StudentCardDesign {
   if (!isRecord(value)) return DEFAULT_STUDENT_CARD_DESIGN;
   return {
@@ -267,6 +309,6 @@ export function normalizeStudentCardDesign(value: unknown): StudentCardDesign {
     header: normalizedHeader(value.header),
     front: normalizedSide(value.front, DEFAULT_STUDENT_CARD_DESIGN.front),
     back: normalizedSide(value.back, DEFAULT_STUDENT_CARD_DESIGN.back),
-    employee: normalizedSide(value.employee, DEFAULT_STUDENT_CARD_DESIGN.employee, false),
+    employee: normalizedEmployeeSide(value.employee),
   };
 }

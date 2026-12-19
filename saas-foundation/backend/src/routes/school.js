@@ -251,17 +251,17 @@ const DEFAULT_CARD_DESIGN = {
     footer_end_color: '#f26e0d',
     show_header: true,
     positions: {
-      school_header: { x: 50, y: 12 },
-      photo: { x: 50, y: 36 },
+      school_header: { x: 50, y: 11 },
+      photo: { x: 50, y: 40 },
       name: { x: 50, y: 60 },
-      position: { x: 50, y: 70 },
-      qr: { x: 50, y: 85 },
+      position: { x: 50, y: 64 },
+      qr: { x: 50, y: 80 },
     },
     text_styles: {
       name: { font_size_pt: 7, bold: true, italic: false },
       position: { font_size_pt: 6, bold: false, italic: false },
     },
-    qr_size_mm: 13,
+    qr_size_mm: 20,
   },
 };
 
@@ -409,6 +409,33 @@ function cardDesign(value) {
       qr_size_mm: qrSize,
     };
   };
+  const normalizeEmployeeSide = (side) => {
+    if (side == null || typeof side !== 'object' || Array.isArray(side)) {
+      return normalizeSide(side, DEFAULT_CARD_DESIGN.employee,
+        ['school_header', 'photo', 'name', 'position', 'qr'], ['name', 'position'], false);
+    }
+    const oldDefaultPositions = {
+      school_header: { x: 50, y: 12 },
+      photo: { x: 50, y: 36 },
+      name: { x: 50, y: 60 },
+      position: { x: 50, y: 70 },
+      qr: { x: 50, y: 85 },
+    };
+    const migratedSide = { ...side };
+    if (side.positions && typeof side.positions === 'object' && !Array.isArray(side.positions)) {
+      migratedSide.positions = { ...side.positions };
+      for (const [key, oldDefault] of Object.entries(oldDefaultPositions)) {
+        const position = side.positions[key];
+        if (position && typeof position === 'object' &&
+            position.x === oldDefault.x && position.y === oldDefault.y) {
+          migratedSide.positions[key] = DEFAULT_CARD_DESIGN.employee.positions[key];
+        }
+      }
+    }
+    if (side.qr_size_mm === 13) migratedSide.qr_size_mm = DEFAULT_CARD_DESIGN.employee.qr_size_mm;
+    return normalizeSide(migratedSide, DEFAULT_CARD_DESIGN.employee,
+      ['school_header', 'photo', 'name', 'position', 'qr'], ['name', 'position'], false);
+  };
   return {
     width_cm: 8.6,
     height_cm: 5.4,
@@ -420,9 +447,7 @@ function cardDesign(value) {
       ['title', 'name', 'nisn', 'birth', 'gender', 'address']),
     back: normalizeSide(value.back, DEFAULT_CARD_DESIGN.back,
       ['school_header', 'title', 'guidance', 'qr'], ['title', 'guidance']),
-    employee: normalizeSide(value.employee, DEFAULT_CARD_DESIGN.employee,
-      ['school_header', 'photo', 'name', 'position', 'qr'],
-      ['name', 'position'], false),
+    employee: normalizeEmployeeSide(value.employee),
   };
 }
 

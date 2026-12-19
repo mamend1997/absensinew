@@ -1,6 +1,7 @@
-import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import {
   DEFAULT_STUDENT_CARD_DESIGN,
+  fitStudentCardHeaderLine,
   type CardPosition,
   type CardTextStyle,
   type StudentCardHeaderDesign,
@@ -28,6 +29,7 @@ const TEXT_FIELDS = [
 ] as const;
 const MAX_BACKGROUND_BYTES = 400 * 1024;
 const CARD_GRID_STEP = 2;
+const EMPLOYEE_HEADER_TEXT_WIDTH_MM = 35;
 
 export default function EmployeeCardDesigner({
   design,
@@ -43,6 +45,10 @@ export default function EmployeeCardDesigner({
     future: [],
   });
   const canvasRef = useRef<HTMLDivElement>(null);
+  const headerMeasureContext = useMemo(
+    () => document.createElement('canvas').getContext('2d'),
+    [],
+  );
   const snapshotRef = useRef(design.employee);
   const side = design.employee;
   const selectedPosition = dragPosition?.key === selected
@@ -229,7 +235,7 @@ export default function EmployeeCardDesigner({
                     <span
                       key={index}
                       style={{
-                        fontSize: `${line.font_size_pt}pt`,
+                        fontSize: `${fitStudentCardHeaderLine(line, EMPLOYEE_HEADER_TEXT_WIDTH_MM, headerMeasureContext)}pt`,
                         fontWeight: line.bold ? 700 : 400,
                         fontStyle: line.italic ? 'italic' : 'normal',
                       }}
