@@ -504,15 +504,33 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.match(brandingGetResult.branding.card_back_text, /wajib dibawa/);
     assert.equal(brandingGetResult.branding.card_design.width_cm, 8.6);
     assert.equal(brandingGetResult.branding.card_design.height_cm, 5.4);
+    assert.equal(brandingGetResult.branding.card_design.front.show_header, true);
     const updatedCardDesign = {
+      header: {
+        logo_data_url: participantPhoto,
+        lines: [
+          { text: 'Sekolah Uji', font_size_pt: 12, bold: true, italic: false },
+          { text: 'NPSN 12345678', font_size_pt: 7, bold: false, italic: true },
+          { text: 'Jalan Uji', font_size_pt: 6, bold: false, italic: false },
+          { text: 'Baris empat', font_size_pt: 5, bold: true, italic: false },
+          { text: 'Baris lima', font_size_pt: 5, bold: false, italic: true },
+        ],
+      },
       front: {
         background_color: '#dbeafe',
         background_image_data_url: participantPhoto,
+        footer_start_color: '#123456',
+        footer_end_color: '#654321',
+        show_header: false,
         positions: { photo: { x: 18, y: 62 } },
+        text_styles: { name: { font_size_pt: 8, bold: true, italic: true } },
       },
       back: {
         background_color: '#fff7ed',
+        show_header: false,
         positions: { qr: { x: 82, y: 65 } },
+        text_styles: { guidance: { font_size_pt: 7, bold: true, italic: false } },
+        qr_size_mm: 25,
       },
     };
     const brandingPutResponse = await fetch(
@@ -528,10 +546,10 @@ test('student birth details and gender persist when creating, editing, and impor
       },
     );
     assert.equal(brandingPutResponse.status, 200, await brandingPutResponse.clone().text());
-    assert.equal(
-      (await brandingPutResponse.json()).branding.card_back_text,
-      'Dibawa setiap hari.\nDikembalikan jika ditemukan.',
-    );
+    const brandingPutResult = await brandingPutResponse.json();
+    assert.equal(brandingPutResult.branding.card_back_text, 'Dibawa setiap hari.\nDikembalikan jika ditemukan.');
+    assert.equal(brandingPutResult.branding.card_design.header.lines.length, 5);
+    assert.equal(brandingPutResult.branding.card_design.header.lines[1].italic, true);
     const invalidCardDesignResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/branding`,
       {
@@ -556,8 +574,15 @@ test('student birth details and gender persist when creating, editing, and impor
     )).json();
     assert.equal(savedBranding.branding.card_design.front.background_color, '#dbeafe');
     assert.equal(savedBranding.branding.card_design.front.background_image_data_url, participantPhoto);
+    assert.equal(savedBranding.branding.card_design.front.footer_start_color, '#123456');
+    assert.equal(savedBranding.branding.card_design.front.footer_end_color, '#654321');
     assert.deepEqual(savedBranding.branding.card_design.front.positions.photo, { x: 18, y: 62 });
+    assert.equal(savedBranding.branding.card_design.front.show_header, false);
+    assert.deepEqual(savedBranding.branding.card_design.front.text_styles.name, {
+      font_size_pt: 8, bold: true, italic: true,
+    });
     assert.deepEqual(savedBranding.branding.card_design.back.positions.qr, { x: 82, y: 65 });
+    assert.equal(savedBranding.branding.card_design.back.qr_size_mm, 25);
   } finally {
     await closeServer(server);
   }

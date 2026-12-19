@@ -1,5 +1,9 @@
 import QRCode from 'qrcode';
-import type { StudentCardDesign, StudentCardDesignSide } from './student-card-design';
+import {
+  createDefaultStudentCardHeader,
+  type StudentCardDesign,
+  type StudentCardDesignSide,
+} from './student-card-design';
 
 export interface PrintableStudentCard {
   id: string;
@@ -60,6 +64,44 @@ function backgroundStyle(side: StudentCardDesignSide) {
   return `background-color:${color}${image}`;
 }
 
+function cardFooterHtml(side: StudentCardDesignSide) {
+  if (side.background_image_data_url) return '';
+  const startColor = /^#[0-9a-f]{6}$/i.test(side.footer_start_color)
+    ? side.footer_start_color
+    : '#ff9d12';
+  const endColor = /^#[0-9a-f]{6}$/i.test(side.footer_end_color)
+    ? side.footer_end_color
+    : '#f26e0d';
+  return `<footer class="card-footer" style="background:linear-gradient(90deg,${startColor} 0 34%,${endColor} 34% 100%)"></footer>`;
+}
+
+function textStyle(side: StudentCardDesignSide, key: string) {
+  const style = side.text_styles[key];
+  if (!style) return '';
+  return `font-size:${style.font_size_pt}pt;font-weight:${style.bold ? 700 : 400};font-style:${style.italic ? 'italic' : 'normal'}`;
+}
+
+function cardHeaderHtml(
+  branding: StudentCardBranding,
+  school: StudentCardSchoolDetails,
+  side: StudentCardDesignSide,
+) {
+  const header = branding.card_design.header ?? createDefaultStudentCardHeader(
+    branding.application_name,
+    school.npsn,
+    school.address,
+    branding.logo_data_url,
+  );
+  const logo = header.logo_data_url
+    ? `<img class="school-logo" src="${escapeHtml(header.logo_data_url)}" alt="">`
+    : '';
+  const lines = header.lines
+    .filter((line) => line.text)
+    .map((line) => `<span style="font-size:${line.font_size_pt}pt;font-weight:${line.bold ? 700 : 400};font-style:${line.italic ? 'italic' : 'normal'}">${escapeHtml(line.text)}</span>`)
+    .join('');
+  return `<header class="card-header card-positioned" style="${positionStyle(side, 'school_header')}">${logo}<div class="school-title">${lines}</div></header>`;
+}
+
 export async function renderStudentCards(
   printWindow: Window,
   students: PrintableStudentCard[],
@@ -83,42 +125,29 @@ export async function renderStudentCards(
       const photo = student.photo_data
         ? `<img class="student-photo" src="${escapeHtml(student.photo_data)}" alt="">`
         : '<div class="student-photo photo-empty">FOTO 3 × 4</div>';
-      const schoolName = escapeHtml(branding.application_name);
-      const npsn = school.npsn ? `NPSN: ${escapeHtml(school.npsn)}` : '';
-      const schoolAddress = escapeHtml(school.address);
       const details = [
         ['name', 'NAMA', student.name],
         ['nisn', 'NISN', student.nisn || '—'],
         ['birth', 'TTL', [student.birth_place, formatBirthDate(student.birth_date)].filter(Boolean).join(', ') || '—'],
         ['gender', 'JENIS KELAMIN', student.gender || '—'],
         ['address', 'ALAMAT', student.address || '—'],
-      ].map(([key, label, value]) => `<div class="detail-row detail-${key} card-positioned" style="${positionStyle(branding.card_design.front, key)}"><span>${label}</span><b>:</b><strong>${escapeHtml(value)}</strong></div>`).join('');
+      ].map(([key, label, value]) => `<div class="detail-row detail-${key} card-positioned" style="${positionStyle(branding.card_design.front, key)};${textStyle(branding.card_design.front, key)}"><span>${label}</span><b>:</b><strong>${escapeHtml(value)}</strong></div>`).join('');
       const rules = backText.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
 
       return `<div class="card-pair">
         <article class="student-card front" style="${backgroundStyle(branding.card_design.front)}">
-          <header class="card-header card-positioned" style="${positionStyle(branding.card_design.front, 'school_header')}">
-            ${branding.logo_data_url
-              ? `<img class="school-logo" src="${escapeHtml(branding.logo_data_url)}" alt="">`
-              : '<span class="school-logo logo-empty">LOGO</span>'}
-            <div class="school-title"><strong>${schoolName}</strong><span>${npsn}</span><small>${schoolAddress}</small></div>
-          </header>
-          <h2 class="card-positioned" style="${positionStyle(branding.card_design.front, 'title')}">KARTU TANDA PELAJAR</h2>
+          ${branding.card_design.front.show_header ? cardHeaderHtml(branding, school, branding.card_design.front) : ''}
+          <h2 class="card-positioned" style="${positionStyle(branding.card_design.front, 'title')};${textStyle(branding.card_design.front, 'title')}">KARTU TANDA PELAJAR</h2>
           <div class="photo-positioned card-positioned" style="${positionStyle(branding.card_design.front, 'photo')}">${photo}</div>
           ${details}
-          <footer class="card-footer"></footer>
+          ${cardFooterHtml(branding.card_design.front)}
         </article>
         <article class="student-card back" style="${backgroundStyle(branding.card_design.back)}">
-          <header class="card-header card-positioned" style="${positionStyle(branding.card_design.back, 'school_header')}">
-            ${branding.logo_data_url
-              ? `<img class="school-logo" src="${escapeHtml(branding.logo_data_url)}" alt="">`
-              : '<span class="school-logo logo-empty">LOGO</span>'}
-            <div class="school-title"><strong>${schoolName}</strong><span>${npsn}</span><small>${schoolAddress}</small></div>
-          </header>
-          <h2 class="card-positioned" style="${positionStyle(branding.card_design.back, 'title')}">KETERANGAN</h2>
-          <div class="back-guidance card-positioned" style="${positionStyle(branding.card_design.back, 'guidance')}"><ol>${rules}</ol></div>
-          <img class="card-qr card-positioned" style="${positionStyle(branding.card_design.back, 'qr')}" src="${qrImage}" alt="QR siswa ${escapeHtml(student.name)}">
-          <footer class="card-footer"></footer>
+          ${branding.card_design.back.show_header ? cardHeaderHtml(branding, school, branding.card_design.back) : ''}
+          <h2 class="card-positioned" style="${positionStyle(branding.card_design.back, 'title')};${textStyle(branding.card_design.back, 'title')}">KETERANGAN</h2>
+          <div class="back-guidance card-positioned" style="${positionStyle(branding.card_design.back, 'guidance')};${textStyle(branding.card_design.back, 'guidance')}"><ol>${rules}</ol></div>
+          <img class="card-qr card-positioned" style="${positionStyle(branding.card_design.back, 'qr')};width:${branding.card_design.back.qr_size_mm}mm;height:${branding.card_design.back.qr_size_mm}mm" src="${qrImage}" alt="QR siswa ${escapeHtml(student.name)}">
+          ${cardFooterHtml(branding.card_design.back)}
         </article>
       </div>`;
     }));
@@ -135,14 +164,14 @@ export async function renderStudentCards(
     .card-positioned{position:absolute;transform:translate(-50%,-50%)}
     .card-header{width:92%;height:12mm;display:flex;align-items:center;gap:1.5mm;padding:1mm 2mm;border-radius:1.5mm;background:linear-gradient(108deg,#f36d0d,#ffa212);color:#fff}
     .school-logo{width:8mm;height:8mm;flex:0 0 8mm;object-fit:contain}.logo-empty{display:grid;place-items:center;border:.3mm solid rgba(255,255,255,.8);border-radius:50%;font-size:4pt;font-weight:700}
-    .school-title{display:grid;min-width:0;line-height:1.05}.school-title strong{overflow:hidden;font-size:7pt;font-weight:800;text-overflow:ellipsis;white-space:nowrap}.school-title span{font-size:5.2pt;font-weight:700}.school-title small{overflow:hidden;font-size:4.2pt;text-overflow:ellipsis;white-space:nowrap}
+    .school-title{display:flex;min-width:0;flex-direction:column;overflow:hidden;line-height:1.05}.school-title span{overflow:hidden;max-width:100%;text-overflow:ellipsis;white-space:nowrap}
     .student-card h2{width:92%;margin:0;text-align:center;text-decoration:underline;font-size:6.2pt;line-height:1.15}
     .photo-positioned{width:17mm;height:22.7mm}.student-photo{display:block;width:17mm;height:22.7mm;object-fit:cover;border-radius:1mm;background:#f2f2f2}.photo-empty{display:grid;place-items:center;color:#8b8b8b;font-size:4pt}
-    .detail-row{width:64%;display:grid;grid-template-columns:max-content max-content minmax(0,1fr);gap:1.25px;align-items:start;font-size:4.5pt;line-height:1.1;text-align:left}
-    .detail-row span{font-weight:500}.detail-row b{font-weight:500}.detail-row strong{min-width:0;font-weight:600;overflow-wrap:anywhere}
-    .detail-name strong{font-size:6pt;font-weight:800;line-height:1.05}
-    .card-footer{position:absolute;right:0;bottom:0;left:0;height:1.5mm;background:linear-gradient(90deg,#ff9d12 0 34%,#f26e0d 34% 100%)}
-    .back-guidance{width:58%;max-height:68%;overflow:hidden;text-align:left}.back-guidance ol{margin:0;padding-left:4mm;font-size:4.7pt;line-height:1.35}.back-guidance li{padding-left:.4mm;margin-bottom:.6mm}
+    .detail-row{width:64%;display:grid;grid-template-columns:15mm 1.5mm minmax(0,1fr);gap:1.25px;align-items:start;font-size:4.5pt;line-height:1.1;text-align:left}
+    .detail-row span,.detail-row b,.detail-row strong{font-weight:inherit}.detail-row strong{min-width:0;overflow-wrap:anywhere}
+    .detail-name{font-size:6pt;line-height:1.05}
+    .card-footer{position:absolute;right:0;bottom:0;left:0;height:1.5mm}
+    .back-guidance{width:58%;max-height:68%;overflow:hidden;text-align:left}.back-guidance ol{margin:0;padding-left:4mm;font-size:inherit;line-height:1.35}.back-guidance li{padding-left:.4mm;margin-bottom:.6mm}
     .card-qr{width:17mm;height:17mm;object-fit:contain}
     @media screen{.sheet{background:#fff;box-shadow:0 2mm 8mm rgba(0,0,0,.2)}}
     @media print{body{background:#fff}.sheet{margin:0}.student-card{break-inside:avoid;page-break-inside:avoid}}

@@ -3,25 +3,56 @@ export interface CardPosition {
   y: number;
 }
 
+export interface CardTextStyle {
+  font_size_pt: number;
+  bold: boolean;
+  italic: boolean;
+}
+
+export interface StudentCardHeaderLine extends CardTextStyle {
+  text: string;
+}
+
+export interface StudentCardHeaderDesign {
+  logo_data_url: string | null;
+  lines: StudentCardHeaderLine[];
+}
+
 export interface StudentCardDesignSide {
   background_color: string;
   background_image_data_url: string | null;
+  footer_start_color: string;
+  footer_end_color: string;
+  show_header: boolean;
   positions: Record<string, CardPosition>;
+  text_styles: Record<string, CardTextStyle>;
+  qr_size_mm: number;
 }
 
 export interface StudentCardDesign {
   width_cm: number;
   height_cm: number;
+  header: StudentCardHeaderDesign | null;
   front: StudentCardDesignSide;
   back: StudentCardDesignSide;
 }
 
+const regularTextStyle = (font_size_pt: number): CardTextStyle => ({
+  font_size_pt,
+  bold: false,
+  italic: false,
+});
+
 export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
   width_cm: 8.6,
   height_cm: 5.4,
+  header: null,
   front: {
     background_color: '#ffffff',
     background_image_data_url: null,
+    footer_start_color: '#ff9d12',
+    footer_end_color: '#f26e0d',
+    show_header: true,
     positions: {
       school_header: { x: 50, y: 13 },
       title: { x: 50, y: 29 },
@@ -32,16 +63,33 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
       gender: { x: 60, y: 73 },
       address: { x: 60, y: 84 },
     },
+    text_styles: {
+      title: { font_size_pt: 6.2, bold: true, italic: false },
+      name: { font_size_pt: 6, bold: true, italic: false },
+      nisn: regularTextStyle(4.5),
+      birth: regularTextStyle(4.5),
+      gender: regularTextStyle(4.5),
+      address: regularTextStyle(4.5),
+    },
+    qr_size_mm: 17,
   },
   back: {
     background_color: '#ffffff',
     background_image_data_url: null,
+    footer_start_color: '#ff9d12',
+    footer_end_color: '#f26e0d',
+    show_header: true,
     positions: {
       school_header: { x: 50, y: 13 },
       title: { x: 50, y: 34 },
       guidance: { x: 34, y: 64 },
       qr: { x: 83, y: 64 },
     },
+    text_styles: {
+      title: { font_size_pt: 6.2, bold: true, italic: false },
+      guidance: regularTextStyle(4.7),
+    },
+    qr_size_mm: 17,
   },
 };
 
@@ -56,6 +104,16 @@ function normalizedPosition(value: unknown, fallback: CardPosition): CardPositio
   return {
     x: Number.isFinite(x) ? Math.min(100, Math.max(0, x)) : fallback.x,
     y: Number.isFinite(y) ? Math.min(100, Math.max(0, y)) : fallback.y,
+  };
+}
+
+function normalizedTextStyle(value: unknown, fallback: CardTextStyle): CardTextStyle {
+  if (!isRecord(value)) return fallback;
+  const fontSize = Number(value.font_size_pt);
+  return {
+    font_size_pt: Number.isFinite(fontSize) ? Math.min(24, Math.max(3, fontSize)) : fallback.font_size_pt,
+    bold: typeof value.bold === 'boolean' ? value.bold : fallback.bold,
+    italic: typeof value.italic === 'boolean' ? value.italic : fallback.italic,
   };
 }
 
@@ -74,16 +132,75 @@ function normalizedSide(
     value.background_image_data_url.length <= 550_000
     ? value.background_image_data_url
     : null;
+  const footerStartColor = typeof value.footer_start_color === 'string' &&
+    /^#[0-9a-f]{6}$/i.test(value.footer_start_color)
+    ? value.footer_start_color
+    : fallback.footer_start_color;
+  const footerEndColor = typeof value.footer_end_color === 'string' &&
+    /^#[0-9a-f]{6}$/i.test(value.footer_end_color)
+    ? value.footer_end_color
+    : fallback.footer_end_color;
+  const textStyles = isRecord(value.text_styles) ? value.text_styles : {};
+  const qrSize = Number(value.qr_size_mm);
 
   return {
     background_color: backgroundColor,
     background_image_data_url: backgroundImage,
+    footer_start_color: footerStartColor,
+    footer_end_color: footerEndColor,
+    show_header: typeof value.show_header === 'boolean' ? value.show_header : fallback.show_header,
     positions: Object.fromEntries(
       Object.entries(fallback.positions).map(([key, position]) => [
         key,
         normalizedPosition(positions[key], position),
       ]),
     ),
+    text_styles: Object.fromEntries(
+      Object.entries(fallback.text_styles).map(([key, textStyle]) => [
+        key,
+        normalizedTextStyle(textStyles[key], textStyle),
+      ]),
+    ),
+    qr_size_mm: Number.isFinite(qrSize) ? Math.min(35, Math.max(10, qrSize)) : fallback.qr_size_mm,
+  };
+}
+
+function normalizedHeader(value: unknown): StudentCardHeaderDesign | null {
+  if (!isRecord(value)) return null;
+  const lines = Array.isArray(value.lines) ? value.lines : [];
+  const logo = typeof value.logo_data_url === 'string' &&
+    /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value.logo_data_url) &&
+    value.logo_data_url.length <= 550_000
+    ? value.logo_data_url
+    : null;
+  return {
+    logo_data_url: logo,
+    lines: Array.from({ length: 5 }, (_, index) => {
+      const line = lines[index];
+      const style = normalizedTextStyle(line, { font_size_pt: index === 0 ? 10 : 6, bold: index === 0, italic: false });
+      return {
+        ...style,
+        text: isRecord(line) && typeof line.text === 'string' ? line.text.slice(0, 120) : '',
+      };
+    }),
+  };
+}
+
+export function createDefaultStudentCardHeader(
+  schoolName: string,
+  npsn: string,
+  schoolAddress: string,
+  logoDataUrl: string | null,
+): StudentCardHeaderDesign {
+  return {
+    logo_data_url: logoDataUrl,
+    lines: [
+      { text: schoolName, font_size_pt: 10, bold: true, italic: false },
+      { text: npsn ? `NPSN: ${npsn}` : '', font_size_pt: 6, bold: false, italic: false },
+      { text: schoolAddress, font_size_pt: 6, bold: false, italic: false },
+      { text: '', font_size_pt: 6, bold: false, italic: false },
+      { text: '', font_size_pt: 6, bold: false, italic: false },
+    ],
   };
 }
 
@@ -92,6 +209,7 @@ export function normalizeStudentCardDesign(value: unknown): StudentCardDesign {
   return {
     width_cm: 8.6,
     height_cm: 5.4,
+    header: normalizedHeader(value.header),
     front: normalizedSide(value.front, DEFAULT_STUDENT_CARD_DESIGN.front),
     back: normalizedSide(value.back, DEFAULT_STUDENT_CARD_DESIGN.back),
   };

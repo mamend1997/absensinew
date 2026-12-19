@@ -548,6 +548,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .card-editor-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 260px); align-items: start; gap: 18px; }
 .card-editor-canvas { position: relative; width: 100%; max-width: 860px; aspect-ratio: 43 / 27; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 12px; background-position: center; background-repeat: no-repeat; background-size: cover; box-shadow: 0 5px 16px rgba(15, 23, 42, .12); }
 .card-editor-grid { position: absolute; z-index: 0; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgba(37, 99, 235, .09) 1px, transparent 1px), linear-gradient(to bottom, rgba(37, 99, 235, .09) 1px, transparent 1px), linear-gradient(to right, rgba(37, 99, 235, .16) 1px, transparent 1px), linear-gradient(to bottom, rgba(37, 99, 235, .16) 1px, transparent 1px); background-size: 2% 2%, 2% 2%, 10% 10%, 10% 10%; }
+.card-editor-footer { position: absolute; z-index: 0; right: 0; bottom: 0; left: 0; height: 2.8%; pointer-events: none; }
 .card-editor-guide-vertical, .card-editor-guide-horizontal { position: absolute; z-index: 1; display: block; border-color: #2563eb; border-style: dashed; opacity: .75; }
 .card-editor-guide-vertical { top: 0; bottom: 0; border-left-width: 1px; }
 .card-editor-guide-horizontal { right: 0; left: 0; border-top-width: 1px; }
@@ -557,22 +558,44 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .card-editor-school { width: 92%; min-height: 17%; gap: 2%; border-radius: 6px; background: linear-gradient(108deg, #f36d0d, #ffa212); padding: 1.5% 2%; color: #fff; }
 .card-editor-school img, .card-editor-logo-placeholder { width: 11%; height: 85%; flex: 0 0 11%; object-fit: contain; }
 .card-editor-logo-placeholder { display: grid; place-items: center; border: 1px solid rgba(255,255,255,.8); border-radius: 50%; font-size: clamp(6px, 1.1vw, 11px); font-weight: 700; }
-.card-editor-school strong { overflow: hidden; font-size: clamp(9px, 1.65vw, 16px); text-overflow: ellipsis; white-space: nowrap; }
+.card-editor-school-lines { display: flex; min-width: 0; flex-direction: column; justify-content: center; overflow: hidden; line-height: 1.05; }
+.card-editor-school-lines > span { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
 .card-editor-title { width: 92%; padding: 2px; font-size: clamp(8px, 1.35vw, 13px); font-weight: 800; text-align: center; text-decoration: underline; }
 .card-editor-photo { width: 19.8%; height: 42%; border-color: #9aa8ba; border-radius: 5px; background: rgba(245, 247, 250, .88); color: #64748b; font-size: clamp(7px, 1.05vw, 11px); }
 .card-editor-detail { width: 64%; min-height: 7%; justify-content: flex-start; border-radius: 3px; background: rgba(255, 255, 255, .72); padding: 1px 3px; font-size: clamp(6px, 1.05vw, 10px); text-align: left; }
-.card-editor-detail-name strong { font-size: clamp(7px, 1.3vw, 13px); font-weight: 800; }
+.card-editor-detail-name strong { font-size: clamp(7px, 1.3vw, 13px); font-weight: inherit; }
 .card-editor-guidance { width: 58%; max-height: 68%; justify-content: flex-start; overflow: auto; background: rgba(255, 255, 255, .72); padding: 3px; font-size: clamp(6px, 1.05vw, 10px); line-height: 1.35; }
 .card-editor-guidance ol { margin: 0; padding-left: 1.2em; }
 .card-editor-qr { width: 19.8%; aspect-ratio: 1; border-color: #64748b; background: repeating-conic-gradient(#111 0% 25%, #fff 0% 50%) 0 / 8px 8px; color: transparent; }
 .card-editor-controls { display: grid; align-content: start; gap: 12px; }
 .card-editor-controls > p { margin: 0; color: #53647b; font-size: 12px; line-height: 1.5; }
+.card-editor-controls textarea { min-height: 110px; resize: vertical; }
+.card-editor-controls h3 { margin: 0; color: #34435c; font-size: 13px; }
+.card-editor-typography { display: grid; gap: 9px; }
+.card-editor-text-style, .card-header-line { display: grid; min-width: 0; gap: 8px; border: 1px solid #dce3ef; border-radius: 9px; padding: 10px; }
+.card-editor-text-style legend, .card-header-line legend { padding: 0 4px; color: #34435c; font-size: 12px; font-weight: 600; }
+.card-editor-text-style > label, .card-header-line > label { min-width: 0; }
+.card-editor-style-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.card-editor-style-toggle, .card-header-style-toggle { display: flex !important; grid-template-columns: none !important; align-items: center; gap: 6px !important; }
+.card-editor-style-toggle input, .card-header-style-toggle input { width: auto; margin: 0; }
 .card-editor-position-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .card-editor-position-fields label { min-width: 0; }
 .card-editor-position-fields input { min-width: 0; }
 .card-editor-background-color input { width: 56px; height: 36px; border: 1px solid #d5deeb; border-radius: 7px; padding: 3px; }
 .card-editor-background-image input { width: 100%; min-width: 0; font-size: 11px; }
+.card-editor-footer-colors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.card-editor-footer-colors h3, .card-editor-footer-colors small { grid-column: 1 / -1; }
+.card-editor-footer-colors small { color: #65758a; font-size: 11px; line-height: 1.4; }
+.card-editor-footer-colors input[type="color"] { width: 56px; height: 36px; border: 1px solid #d5deeb; border-radius: 7px; padding: 3px; }
 .card-editor-error { margin: 0; color: #c74654; font-size: 12px; }
+.card-header-editor { display: grid; gap: 16px; }
+.card-header-editor > label { max-width: 480px; }
+.card-header-editor > label small { color: #65758a; font-size: 11px; font-weight: 400; }
+.card-header-logo-preview { display: flex; align-items: center; gap: 12px; }
+.card-header-logo-preview img { width: 76px; height: 76px; border: 1px solid #dce3ef; border-radius: 8px; background: #f8fafc; object-fit: contain; }
+.card-header-lines { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.card-header-line { align-content: start; }
+.card-header-line input[type="number"] { max-width: 120px; }
 @media (max-width: 900px) {
   .card-editor-workspace { grid-template-columns: minmax(0, 1fr); }
   .card-editor-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }

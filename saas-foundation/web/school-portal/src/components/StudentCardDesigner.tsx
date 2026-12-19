@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } fr
 import {
   DEFAULT_STUDENT_CARD_DESIGN,
   type CardPosition,
+  type CardTextStyle,
   type StudentCardDesign,
   type StudentCardDesignSide,
 } from '../core/student-card-design';
@@ -19,8 +20,7 @@ interface CardElementOption {
 interface StudentCardDesignerProps {
   design: StudentCardDesign;
   cardBackText: string;
-  schoolName: string;
-  logoDataUrl: string | null;
+  onCardBackTextChange: (text: string) => void;
   disabled?: boolean;
   onChange: (design: StudentCardDesign) => void;
 }
@@ -43,20 +43,32 @@ const BACK_ELEMENTS: CardElementOption[] = [
   { key: 'qr', label: 'QR siswa', preview: 'QR', className: 'card-editor-qr' },
 ];
 
+const FRONT_TEXT_FIELDS = [
+  { key: 'name', label: 'Nama' },
+  { key: 'nisn', label: 'NISN' },
+  { key: 'birth', label: 'Tempat dan tanggal lahir' },
+  { key: 'gender', label: 'Jenis kelamin' },
+  { key: 'address', label: 'Alamat' },
+];
+
+const BACK_TEXT_FIELDS = [
+  { key: 'title', label: 'Judul sisi belakang' },
+  { key: 'guidance', label: 'Keterangan' },
+];
+
 const MAX_BACKGROUND_BYTES = 400 * 1024;
 const BACKGROUND_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const CARD_GRID_STEP = 2;
 
 interface DesignHistory {
-  past: StudentCardDesign[];
-  future: StudentCardDesign[];
+  past: Array<{ design: StudentCardDesign; cardBackText: string }>;
+  future: Array<{ design: StudentCardDesign; cardBackText: string }>;
 }
 
 export default function StudentCardDesigner({
   design,
   cardBackText,
-  schoolName,
-  logoDataUrl,
+  onCardBackTextChange,
   disabled = false,
   onChange,
 }: StudentCardDesignerProps) {
@@ -66,7 +78,7 @@ export default function StudentCardDesigner({
   const [dragPosition, setDragPosition] = useState<{ key: ElementKey; position: CardPosition } | null>(null);
   const [history, setHistory] = useState<DesignHistory>({ past: [], future: [] });
   const cardRef = useRef<HTMLDivElement>(null);
-  const designRef = useRef(design);
+  const snapshotRef = useRef({ design, cardBackText });
   const sideDesign = design[side];
   const elements = side === 'front' ? FRONT_ELEMENTS : BACK_ELEMENTS;
   const selectedPosition = dragPosition?.key === selected
@@ -78,20 +90,30 @@ export default function StudentCardDesigner({
       ? `url("${sideDesign.background_image_data_url}")`
       : undefined,
   };
+  const isDefaultLayout = JSON.stringify({ ...design, header: null }) === JSON.stringify(DEFAULT_STUDENT_CARD_DESIGN);
 
   useEffect(() => {
-    designRef.current = design;
-  }, [design]);
+    snapshotRef.current = { design, cardBackText };
+  }, [cardBackText, design]);
 
-  function applyDesign(nextDesign: StudentCardDesign) {
-    const currentDesign = designRef.current;
-    if (JSON.stringify(currentDesign) === JSON.stringify(nextDesign)) return;
+  function applySnapshot(nextSnapshot: { design: StudentCardDesign; cardBackText: string }) {
+    const currentSnapshot = snapshotRef.current;
+    if (JSON.stringify(currentSnapshot) === JSON.stringify(nextSnapshot)) return;
     setHistory((current) => ({
-      past: [...current.past, currentDesign].slice(-50),
+      past: [...current.past, currentSnapshot].slice(-50),
       future: [],
     }));
-    designRef.current = nextDesign;
-    onChange(nextDesign);
+    snapshotRef.current = nextSnapshot;
+    onChange(nextSnapshot.design);
+    onCardBackTextChange(nextSnapshot.cardBackText);
+  }
+
+  function applyDesign(nextDesign: StudentCardDesign) {
+    applySnapshot({ design: nextDesign, cardBackText });
+  }
+
+  function applyBackText(nextText: string) {
+    applySnapshot({ design, cardBackText: nextText });
   }
 
   function undo() {
@@ -99,25 +121,46 @@ export default function StudentCardDesigner({
     if (!previous) return;
     setHistory({
       past: history.past.slice(0, -1),
-      future: [designRef.current, ...history.future].slice(0, 50),
+      future: [snapshotRef.current, ...history.future].slice(0, 50),
     });
-    designRef.current = previous;
-    onChange(previous);
+    snapshotRef.current = previous;
+    onChange(previous.design);
+    onCardBackTextChange(previous.cardBackText);
   }
 
   function redo() {
     const next = history.future[0];
     if (!next) return;
     setHistory({
-      past: [...history.past, designRef.current].slice(-50),
+      past: [...history.past, snapshotRef.current].slice(-50),
       future: history.future.slice(1),
     });
-    designRef.current = next;
-    onChange(next);
+    snapshotRef.current = next;
+    onChange(next.design);
+    onCardBackTextChange(next.cardBackText);
+  }
+
+  function resetDesign() {
+    applySnapshot({
+      design: { ...DEFAULT_STUDENT_CARD_DESIGN, header: design.header },
+      cardBackText,
+    });
   }
 
   function updateSide(nextSide: StudentCardDesignSide) {
     applyDesign({ ...design, [side]: nextSide });
+  }
+
+  function updateTextStyle(key: string, patch: Partial<CardTextStyle>) {
+    const currentStyle = sideDesign.text_styles[key];
+    if (!currentStyle) return;
+    updateSide({
+      ...sideDesign,
+      text_styles: {
+        ...sideDesign.text_styles,
+        [key]: { ...currentStyle, ...patch },
+      },
+    });
   }
 
   function updatePosition(key: ElementKey, position: CardPosition) {
@@ -182,7 +225,20 @@ export default function StudentCardDesigner({
     const position = dragPosition?.key === element.key
       ? dragPosition.position
       : sideDesign.positions[element.key] ?? { x: 50, y: 50 };
-    const style: CSSProperties = { left: `${position.x}%`, top: `${position.y}%` };
+    const textStyle = sideDesign.text_styles[element.key];
+    const style: CSSProperties = {
+      left: `${position.x}%`,
+      top: `${position.y}%`,
+      ...(textStyle ? {
+        fontSize: `${textStyle.font_size_pt * 2.2}px`,
+        fontWeight: textStyle.bold ? 700 : 400,
+        fontStyle: textStyle.italic ? 'italic' : 'normal',
+      } : {}),
+      ...(element.key === 'qr' ? {
+        width: `${(sideDesign.qr_size_mm / 86) * 100}%`,
+        height: `${(sideDesign.qr_size_mm / 54) * 100}%`,
+      } : {}),
+    };
     const className = [
       'card-editor-element',
       element.className,
@@ -222,8 +278,18 @@ export default function StudentCardDesigner({
       >
         {element.key === 'school_header' ? (
           <>
-            {logoDataUrl ? <img src={logoDataUrl} alt="" /> : <span className="card-editor-logo-placeholder">LOGO</span>}
-            <strong>{schoolName || 'Nama Sekolah'}</strong>
+            {design.header?.logo_data_url
+              ? <img src={design.header.logo_data_url} alt="" />
+              : <span className="card-editor-logo-placeholder">LOGO</span>}
+            <span className="card-editor-school-lines">
+              {design.header?.lines.filter((line) => line.text).map((line, index) => (
+                <span key={index} style={{
+                  fontSize: `${line.font_size_pt * 1.6}px`,
+                  fontWeight: line.bold ? 700 : 400,
+                  fontStyle: line.italic ? 'italic' : 'normal',
+                }}>{line.text}</span>
+              ))}
+            </span>
           </>
         ) : element.key === 'photo' ? (
           <span>{element.preview}</span>
@@ -232,7 +298,7 @@ export default function StudentCardDesigner({
         ) : element.key === 'qr' ? (
           <span>{element.preview}</span>
         ) : element.key === 'name' ? (
-          <span>NAMA <b>:</b> <strong>Nama Siswa</strong></span>
+          <span>NAMA <b>:</b> <strong style={{ fontWeight: textStyle?.bold ? 800 : 400, fontStyle: textStyle?.italic ? 'italic' : 'normal' }}>Nama Siswa</strong></span>
         ) : (
           <span>{element.preview}</span>
         )}
@@ -248,7 +314,7 @@ export default function StudentCardDesigner({
         <div className="card-editor-history" role="group" aria-label="Riwayat desain kartu">
           <button type="button" className="button" disabled={disabled || history.past.length === 0} onClick={undo}>Undo</button>
           <button type="button" className="button" disabled={disabled || history.future.length === 0} onClick={redo}>Redo</button>
-          <button type="button" className="button" disabled={disabled || JSON.stringify(design) === JSON.stringify(DEFAULT_STUDENT_CARD_DESIGN)} onClick={() => applyDesign(DEFAULT_STUDENT_CARD_DESIGN)}>Reset</button>
+          <button type="button" className="button" title="Reset posisi, tipografi, QR, dan latar ke desain awal" disabled={disabled || isDefaultLayout} onClick={resetDesign}>Reset</button>
         </div>
         <span>Ukuran kartu: <strong>8,6 × 5,4 cm</strong></span>
       </div>
@@ -265,7 +331,16 @@ export default function StudentCardDesigner({
               <span className="card-editor-guide-horizontal" style={{ top: `${dragPosition.position.y}%` }} />
             </>}
           </div>
-          {elements.map(renderElement)}
+          {!sideDesign.background_image_data_url && (
+            <div
+              className="card-editor-footer"
+              style={{
+                background: `linear-gradient(90deg, ${sideDesign.footer_start_color} 0 34%, ${sideDesign.footer_end_color} 34% 100%)`,
+              }}
+              aria-hidden="true"
+            />
+          )}
+          {elements.filter((element) => element.key !== 'school_header' || sideDesign.show_header).map(renderElement)}
         </div>
         <div className="card-editor-controls">
           <p>Seret elemen untuk mengubah posisi. Posisi akan mengikuti grid 2%; gunakan kolom X/Y untuk penyesuaian presisi.</p>
@@ -273,6 +348,36 @@ export default function StudentCardDesigner({
             <label>Posisi X (%)<input type="number" min={0} max={100} value={Math.round(selectedPosition.x)} disabled={disabled} onChange={(event) => updatePosition(selected, { ...selectedPosition, x: Number(event.target.value) })} /></label>
             <label>Posisi Y (%)<input type="number" min={0} max={100} value={Math.round(selectedPosition.y)} disabled={disabled} onChange={(event) => updatePosition(selected, { ...selectedPosition, y: Number(event.target.value) })} /></label>
           </div>
+          <label className="card-editor-style-toggle">
+            <input type="checkbox" checked={sideDesign.show_header} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, show_header: event.target.checked })} />
+            Tampilkan kop sisi {side === 'front' ? 'depan' : 'belakang'}
+          </label>
+          <div className="card-editor-typography">
+            <h3>Ukuran dan gaya teks</h3>
+            {(side === 'front' ? FRONT_TEXT_FIELDS : BACK_TEXT_FIELDS).map((field) => {
+              const style = sideDesign.text_styles[field.key];
+              return (
+                <fieldset className="card-editor-text-style" key={field.key}>
+                  <legend>{field.label}</legend>
+                  <label>Ukuran (pt)
+                    <input type="number" min={3} max={24} step={0.5} value={style.font_size_pt} disabled={disabled} onChange={(event) => updateTextStyle(field.key, { font_size_pt: Math.min(24, Math.max(3, Number(event.target.value))) })} />
+                  </label>
+                  <div className="card-editor-style-options">
+                    <label className="card-editor-style-toggle"><input type="checkbox" checked={style.bold} disabled={disabled} onChange={(event) => updateTextStyle(field.key, { bold: event.target.checked })} /> Tebal (bold)</label>
+                    <label className="card-editor-style-toggle"><input type="checkbox" checked={style.italic} disabled={disabled} onChange={(event) => updateTextStyle(field.key, { italic: event.target.checked })} /> Miring (italic)</label>
+                  </div>
+                </fieldset>
+              );
+            })}
+          </div>
+          {side === 'back' && <>
+            <label>Keterangan sisi belakang
+              <textarea maxLength={1200} rows={5} value={cardBackText} disabled={disabled} onChange={(event) => applyBackText(event.target.value)} placeholder="Tulis satu keterangan pada setiap baris" />
+            </label>
+            <label>Ukuran QR / barcode (mm)
+              <input type="number" min={10} max={35} step={1} value={sideDesign.qr_size_mm} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, qr_size_mm: Math.min(35, Math.max(10, Number(event.target.value))) })} />
+            </label>
+          </>}
           <label className="card-editor-background-color">Warna latar
             <input type="color" value={sideDesign.background_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, background_color: event.target.value })} />
           </label>
@@ -280,6 +385,12 @@ export default function StudentCardDesigner({
             <input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={(event) => onBackgroundFileChange(event.target.files?.[0])} />
           </label>
           {sideDesign.background_image_data_url && <button type="button" className="button danger small" disabled={disabled} onClick={() => updateSide({ ...sideDesign, background_image_data_url: null })}>Hapus gambar latar</button>}
+          <div className="card-editor-footer-colors">
+            <h3>Warna garis bawah</h3>
+            {sideDesign.background_image_data_url && <small>Garis bawah otomatis disembunyikan saat latar custom dipakai.</small>}
+            <label>Warna kiri<input type="color" value={sideDesign.footer_start_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, footer_start_color: event.target.value })} /></label>
+            <label>Warna kanan<input type="color" value={sideDesign.footer_end_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, footer_end_color: event.target.value })} /></label>
+          </div>
           {fileError && <p className="card-editor-error" role="alert">{fileError}</p>}
         </div>
       </div>

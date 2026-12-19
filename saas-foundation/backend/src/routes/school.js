@@ -188,9 +188,13 @@ const DEFAULT_CARD_BACK_TEXT = [
 const DEFAULT_CARD_DESIGN = {
   width_cm: 8.6,
   height_cm: 5.4,
+  header: null,
   front: {
     background_color: '#ffffff',
     background_image_data_url: null,
+    footer_start_color: '#ff9d12',
+    footer_end_color: '#f26e0d',
+    show_header: true,
     positions: {
       school_header: { x: 50, y: 13 },
       title: { x: 50, y: 29 },
@@ -201,16 +205,33 @@ const DEFAULT_CARD_DESIGN = {
       gender: { x: 60, y: 73 },
       address: { x: 60, y: 84 },
     },
+    text_styles: {
+      title: { font_size_pt: 6.2, bold: true, italic: false },
+      name: { font_size_pt: 6, bold: true, italic: false },
+      nisn: { font_size_pt: 4.5, bold: false, italic: false },
+      birth: { font_size_pt: 4.5, bold: false, italic: false },
+      gender: { font_size_pt: 4.5, bold: false, italic: false },
+      address: { font_size_pt: 4.5, bold: false, italic: false },
+    },
+    qr_size_mm: 17,
   },
   back: {
     background_color: '#ffffff',
     background_image_data_url: null,
+    footer_start_color: '#ff9d12',
+    footer_end_color: '#f26e0d',
+    show_header: true,
     positions: {
       school_header: { x: 50, y: 13 },
       title: { x: 50, y: 34 },
       guidance: { x: 34, y: 64 },
       qr: { x: 83, y: 64 },
     },
+    text_styles: {
+      title: { font_size_pt: 6.2, bold: true, italic: false },
+      guidance: { font_size_pt: 4.7, bold: false, italic: false },
+    },
+    qr_size_mm: 17,
   },
 };
 
@@ -221,12 +242,45 @@ function cardBackText(value) {
   return value.trim();
 }
 
+function cardHeader(value) {
+  if (value == null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw fail(400, 'Desain kop kartu tidak valid.', 'VALIDATION_ERROR');
+  }
+  let logoDataUrl = null;
+  if (value.logo_data_url != null && value.logo_data_url !== '') {
+    const { mimeType, data } = parseImageDataUrl(value.logo_data_url, 'Logo kop kartu');
+    if (data.length > 400 * 1024) {
+      throw fail(400, 'Ukuran logo kop kartu maksimal 400 KB.', 'VALIDATION_ERROR');
+    }
+    logoDataUrl = `data:${mimeType};base64,${data.toString('base64')}`;
+  }
+  if (!Array.isArray(value.lines) || value.lines.length !== 5) {
+    throw fail(400, 'Desain kop kartu harus berisi tepat lima baris.', 'VALIDATION_ERROR');
+  }
+  const lines = value.lines.map((line, index) => {
+    if (typeof line !== 'object' || line === null || Array.isArray(line) ||
+        typeof line.text !== 'string' || line.text.length > 120 ||
+        !Number.isFinite(line.font_size_pt) || line.font_size_pt < 3 || line.font_size_pt > 24 ||
+        typeof line.bold !== 'boolean' || typeof line.italic !== 'boolean') {
+      throw fail(400, `Baris ${index + 1} desain kop tidak valid.`, 'VALIDATION_ERROR');
+    }
+    return {
+      text: line.text.trim(),
+      font_size_pt: line.font_size_pt,
+      bold: line.bold,
+      italic: line.italic,
+    };
+  });
+  return { logo_data_url: logoDataUrl, lines };
+}
+
 function cardDesign(value) {
   if (value == null) return DEFAULT_CARD_DESIGN;
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw fail(400, 'Desain kartu tidak valid.', 'VALIDATION_ERROR');
   }
-  const normalizeSide = (side, fallback, allowedPositions) => {
+  const normalizeSide = (side, fallback, allowedPositions, allowedTextStyles) => {
     if (side == null) return fallback;
     if (typeof side !== 'object' || Array.isArray(side)) {
       throw fail(400, 'Sisi desain kartu tidak valid.', 'VALIDATION_ERROR');
@@ -234,6 +288,16 @@ function cardDesign(value) {
     const backgroundColor = side.background_color ?? fallback.background_color;
     if (typeof backgroundColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(backgroundColor)) {
       throw fail(400, 'Warna latar desain kartu tidak valid.', 'VALIDATION_ERROR');
+    }
+    const footerStartColor = side.footer_start_color ?? fallback.footer_start_color;
+    const footerEndColor = side.footer_end_color ?? fallback.footer_end_color;
+    if (typeof footerStartColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(footerStartColor) ||
+        typeof footerEndColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(footerEndColor)) {
+      throw fail(400, 'Warna garis bawah kartu tidak valid.', 'VALIDATION_ERROR');
+    }
+    const showHeader = side.show_header ?? fallback.show_header;
+    if (typeof showHeader !== 'boolean') {
+      throw fail(400, 'Pengaturan kop kartu tidak valid.', 'VALIDATION_ERROR');
     }
     let backgroundImage = null;
     if (side.background_image_data_url != null && side.background_image_data_url !== '') {
@@ -258,19 +322,49 @@ function cardDesign(value) {
       }
       positions[key] = { x: position.x, y: position.y };
     }
+    const suppliedTextStyles = side.text_styles ?? {};
+    if (typeof suppliedTextStyles !== 'object' || Array.isArray(suppliedTextStyles)) {
+      throw fail(400, 'Format teks kartu tidak valid.', 'VALIDATION_ERROR');
+    }
+    const textStyles = { ...fallback.text_styles };
+    for (const key of allowedTextStyles) {
+      if (suppliedTextStyles[key] === undefined) continue;
+      const style = suppliedTextStyles[key];
+      if (typeof style !== 'object' || style === null || Array.isArray(style) ||
+          !Number.isFinite(style.font_size_pt) || style.font_size_pt < 3 || style.font_size_pt > 24 ||
+          typeof style.bold !== 'boolean' || typeof style.italic !== 'boolean') {
+        throw fail(400, `Format teks ${key} tidak valid.`, 'VALIDATION_ERROR');
+      }
+      textStyles[key] = {
+        font_size_pt: style.font_size_pt,
+        bold: style.bold,
+        italic: style.italic,
+      };
+    }
+    const qrSize = side.qr_size_mm ?? fallback.qr_size_mm;
+    if (!Number.isFinite(qrSize) || qrSize < 10 || qrSize > 35) {
+      throw fail(400, 'Ukuran QR kartu harus antara 10 sampai 35 mm.', 'VALIDATION_ERROR');
+    }
     return {
       background_color: backgroundColor,
       background_image_data_url: backgroundImage,
+      footer_start_color: footerStartColor,
+      footer_end_color: footerEndColor,
+      show_header: showHeader,
       positions,
+      text_styles: textStyles,
+      qr_size_mm: qrSize,
     };
   };
   return {
     width_cm: 8.6,
     height_cm: 5.4,
+    header: cardHeader(value.header),
     front: normalizeSide(value.front, DEFAULT_CARD_DESIGN.front,
-      ['school_header', 'title', 'photo', 'name', 'nisn', 'birth', 'gender', 'address']),
+      ['school_header', 'title', 'photo', 'name', 'nisn', 'birth', 'gender', 'address'],
+      ['title', 'name', 'nisn', 'birth', 'gender', 'address']),
     back: normalizeSide(value.back, DEFAULT_CARD_DESIGN.back,
-      ['school_header', 'title', 'guidance', 'qr']),
+      ['school_header', 'title', 'guidance', 'qr'], ['title', 'guidance']),
   };
 }
 

@@ -23,8 +23,10 @@ import {
 } from './core/attendance.js';
 import { renderStudentCards, type PrintableStudentCard } from './core/student-cards.js';
 import {
+  createDefaultStudentCardHeader,
   DEFAULT_STUDENT_CARD_DESIGN,
   normalizeStudentCardDesign,
+  type StudentCardHeaderDesign,
   type StudentCardDesign,
 } from './core/student-card-design.js';
 import { extractSchoolAccessToken } from './core/auth-session.js';
@@ -49,6 +51,7 @@ import PhoneDisplay from './components/PhoneDisplay';
 import ParticipantPhotoInput from './components/ParticipantPhotoInput';
 import ProfilePhotoInput from './components/ProfilePhotoInput';
 import StudentCardDesigner from './components/StudentCardDesigner';
+import StudentCardHeaderEditor from './components/StudentCardHeaderEditor';
 import SearchableDropdown from './components/SearchableDropdown';
 import TablePagination, { TABLE_PAGE_SIZE } from './components/TablePagination';
 import TrashPanel, { type LocalTrashItem } from './components/TrashPanel';
@@ -118,7 +121,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return dataUrl.slice(separatorIndex + 1);
 }
 
-type SettingsModule = 'identity' | 'scanner' | 'attendance' | 'schedule' | 'custom-schedule' | 'card-design' | 'gateway' | 'backup' | 'trash' | 'activity-log';
+type SettingsModule = 'identity' | 'scanner' | 'attendance' | 'schedule' | 'custom-schedule' | 'card-design' | 'card-header' | 'gateway' | 'backup' | 'trash' | 'activity-log';
 type Page = 'dashboard' | 'scanner' | 'reports' | 'participants' | 'classrooms' | 'extracurriculars' | 'academic-years' | `settings-${SettingsModule}` | 'roles' | 'accounts' | 'downloads' | 'billing';
 type ScannerMenuTarget = Page | 'manual-attendance' | 'reset-history' | 'attendance-mode';
 type ScannerAttendanceMode = 'regular' | 'event';
@@ -1617,6 +1620,22 @@ export default function App() {
     email: '',
     address: '',
   });
+  const cardDesignWithHeader = useMemo(() => ({
+    ...cardDesign,
+    header: cardDesign.header ?? createDefaultStudentCardHeader(
+      schoolBranding?.application_name || session?.school.name || 'Nama Sekolah',
+      schoolIdentityExtra.npsn,
+      schoolIdentityExtra.address,
+      schoolBranding?.logo_data_url ?? null,
+    ),
+  }), [
+    cardDesign,
+    schoolBranding?.application_name,
+    schoolBranding?.logo_data_url,
+    schoolIdentityExtra.address,
+    schoolIdentityExtra.npsn,
+    session?.school.name,
+  ]);
   const [schoolBackupBusy, setSchoolBackupBusy] = useState(false);
   const [schoolRestoreFile, setSchoolRestoreFile] = useState<File | null>(null);
   const [schoolRestoreConfirmation, setSchoolRestoreConfirmation] = useState('');
@@ -6831,7 +6850,7 @@ export default function App() {
           application_name: schoolBranding?.application_name || session.school.name,
           logo_data_url: schoolBranding?.logo_data_url ?? null,
           card_back_text: schoolBranding?.card_back_text ?? cardBackText,
-          card_design: schoolBranding?.card_design ?? cardDesign,
+          card_design: cardDesignWithHeader,
         },
         { npsn: schoolIdentityExtra.npsn, address: schoolIdentityExtra.address },
       );
@@ -8008,7 +8027,7 @@ export default function App() {
           application_name: schoolBrandingName.trim() || session.school.name,
           theme: schoolBranding?.theme ?? 'current',
           card_back_text: cardBackText,
-          card_design: cardDesign,
+          card_design: cardDesignWithHeader,
         },
       });
       const db = await database(session.school.id);
@@ -8019,6 +8038,32 @@ export default function App() {
       setMessage('Desain kartu siswa berhasil disimpan.');
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Desain kartu siswa gagal disimpan.', true);
+    } finally {
+      setSchoolBrandingBusy(false);
+    }
+  }
+
+  async function saveCardHeader(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session) return;
+    setSchoolBrandingBusy(true);
+    try {
+      const result = await request<{ branding: SchoolBranding }>('/school/branding', session.token, {
+        method: 'PUT',
+        body: {
+          application_name: schoolBrandingName.trim() || session.school.name,
+          theme: schoolBranding?.theme ?? 'current',
+          card_back_text: cardBackText,
+          card_design: cardDesignWithHeader,
+        },
+      });
+      const db = await database(session.school.id);
+      await db.put('branding', result.branding, 'school');
+      setSchoolBranding(result.branding);
+      setCardDesign(normalizeStudentCardDesign(result.branding.card_design));
+      setMessage('Desain kop kartu berhasil disimpan.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Desain kop kartu gagal disimpan.', true);
     } finally {
       setSchoolBrandingBusy(false);
     }
@@ -8651,6 +8696,7 @@ export default function App() {
       { id: 'settings-scanner', label: 'Pengaturan Scanner', group: 'settings', permission: 'settings.operational.view' },
       { id: 'settings-attendance', label: 'Pengaturan Absensi', group: 'settings', permission: 'settings.operational.view' },
       { id: 'settings-card-design', label: 'Desain Kartu', group: 'settings', permission: 'settings.operational.view' },
+      { id: 'settings-card-header', label: 'Desain Kop', group: 'settings', permission: 'settings.operational.view' },
       { id: 'settings-schedule', label: 'Jadwal default', permission: 'settings.operational.view' },
       { id: 'settings-custom-schedule', label: 'Custom Jadwal', permission: 'settings.operational.view' },
       { id: 'accounts', label: 'Manajemen Pengguna', group: 'settings', permission: ['school.users.view', 'school.users.edit', 'school.roles.view', 'school.roles.edit'] },
@@ -9242,6 +9288,7 @@ export default function App() {
               <button className={page === 'settings-scanner' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('scanner')} data-tooltip="Pengaturan Scanner"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Pengaturan Scanner</span></button>
               <button className={page === 'settings-attendance' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('attendance')} data-tooltip="Pengaturan Absensi"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Pengaturan Absensi</span></button>
               <button className={page === 'settings-card-design' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('card-design')} data-tooltip="Desain Kartu"><span className="nav-icon"><SidebarIcon kind="identity" /></span><span className="nav-label">Desain Kartu</span></button>
+              <button className={page === 'settings-card-header' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('card-header')} data-tooltip="Desain Kop"><span className="nav-icon"><SidebarIcon kind="identity" /></span><span className="nav-label">Desain Kop</span></button>
               {(can('school.users.view') || can('school.users.edit') || can('school.roles.view') || can('school.roles.edit')) && <button className={page === 'accounts' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setSettingsMenuOpen(true); setMasterMenuOpen(false); setPage('accounts'); }} data-tooltip="Manajemen Pengguna"><span className="nav-icon"><SidebarIcon kind="accounts" /></span><span className="nav-label">Manajemen Pengguna</span></button>}
               <button className={page === 'settings-gateway' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('gateway')} data-tooltip="WA Gateway"><span className="nav-icon"><SidebarIcon kind="gateway" /></span><span className="nav-label">WA Gateway</span></button>
               {session.user.role_key === 'admin-sekolah' && <button className={page === 'settings-backup' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('backup')} data-tooltip="Backup dan Restore"><span className="nav-icon"><SidebarIcon kind="backup" /></span><span className="nav-label">Backup dan Restore</span></button>}
@@ -10175,20 +10222,29 @@ export default function App() {
               <div className="section-title"><div><h2>Desain Kartu Siswa</h2><p>Geser teks, foto, dan QR pada pratinjau. Ukuran cetak setiap sisi 8,6 × 5,4 cm.</p></div></div>
               <form className="card-design-form" onSubmit={(event) => void saveCardDesign(event)}>
                 <StudentCardDesigner
-                  design={cardDesign}
+                  design={cardDesignWithHeader}
                   cardBackText={cardBackText}
-                  schoolName={schoolBranding?.application_name || session?.school.name || 'Nama Sekolah'}
-                  logoDataUrl={schoolBranding?.logo_data_url ?? null}
                   disabled={!can('settings.operational.edit') || schoolBrandingBusy}
                   onChange={setCardDesign}
+                  onCardBackTextChange={setCardBackText}
                 />
-                <label>Keterangan sisi belakang
-                  <textarea maxLength={1200} rows={6} value={cardBackText} disabled={!can('settings.operational.edit') || schoolBrandingBusy} onChange={(event) => setCardBackText(event.target.value)} placeholder="Tulis satu keterangan pada setiap baris" />
-                </label>
                 {can('settings.operational.edit') && <div className="heading-actions">
                   <button className="button primary" disabled={schoolBrandingBusy}>{schoolBrandingBusy ? 'Menyimpan…' : 'Simpan Desain Kartu'}</button>
                 </div>}
               </form>
+              </section>}
+              {page === 'settings-card-header' && can('settings.operational.view') && <section className="panel">
+                <div className="section-title"><div><h2>Desain Kop Kartu</h2><p>Atur logo dan maksimal lima baris teks kop. Visibilitas kop di tiap sisi diatur pada menu Desain Kartu.</p></div></div>
+                <form className="card-design-form" onSubmit={(event) => void saveCardHeader(event)}>
+                  <StudentCardHeaderEditor
+                    header={cardDesignWithHeader.header}
+                    disabled={!can('settings.operational.edit') || schoolBrandingBusy}
+                    onChange={(header: StudentCardHeaderDesign) => setCardDesign((current) => ({ ...current, header }))}
+                  />
+                  {can('settings.operational.edit') && <div className="heading-actions">
+                    <button className="button primary" disabled={schoolBrandingBusy}>{schoolBrandingBusy ? 'Menyimpan…' : 'Simpan Desain Kop'}</button>
+                  </div>}
+                </form>
               </section>}
               {(page === 'settings-scanner' || page === 'settings-schedule') && can('settings.operational.edit') && <form className="panel settings-form" onSubmit={(event) => void saveSettings(event)}>
                 <div className="form-grid">
