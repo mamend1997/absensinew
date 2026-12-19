@@ -11139,6 +11139,7 @@ export default function App() {
         <div className="selection-float no-print" role="region" aria-label="Pegawai terpilih">
           <div className="selection-float-count"><span>{selectedStaffIds.size}</span><strong>pegawai terpilih</strong></div>
           {can('school.users.view') && <button type="button" className="selection-float-print" disabled={busy} onClick={() => void printSelectedStaffQrs()}>Cetak QR terpilih</button>}
+          {can('school.users.view') && <button type="button" className="selection-float-print" disabled={busy} onClick={() => void printSelectedStaffCards()}>Cetak kartu terpilih</button>}
           {can('school.users.delete') && <button type="button" className="selection-float-delete" disabled={busy} onClick={() => void removeSelectedStaff()}>
             <TableActionIcon kind="delete" />{busy ? 'Menghapus…' : 'Hapus terpilih'}
           </button>}
