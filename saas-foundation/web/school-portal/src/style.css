@@ -754,7 +754,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   font-size: 23px;
   line-height: 1;
 }
-.participant-modal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.participant-modal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
 .participant-modal-grid label { display: grid; gap: 5px; color: #29425e; }
 .participant-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .participant-detail-item { display: grid; min-height: 72px; align-content: center; gap: 5px; border: 1px solid #e3eaf2; border-radius: 10px; background: #f8fafc; padding: 12px 14px; }
