@@ -153,6 +153,22 @@ function optionalWhatsappPhone(value) {
   return phone;
 }
 
+function participantNisn(value) {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  if (digits.length > 10) {
+    throw fail(400, 'NISN maksimal 10 digit.', 'VALIDATION_ERROR');
+  }
+  return digits;
+}
+
+function optionalParticipantPhone(value) {
+  if (value == null || (typeof value === 'string' && value.trim() === '')) return null;
+  if (typeof value !== 'string' || value.replace(/\D/g, '').length > 13) {
+    throw fail(400, 'Nomor HP siswa maksimal 13 digit.', 'VALIDATION_ERROR');
+  }
+  return optionalWhatsappPhone(value);
+}
+
 function scopedClassroom(user, classroomId) {
   if (user.classroom_id !== null && String(classroomId) !== user.classroom_id) {
     throw fail(403, 'Akses kelas di luar cakupan akun ditolak.', 'FORBIDDEN');
@@ -2358,7 +2374,7 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
           throw fail(400, 'Kelas tidak tersedia untuk akun ini.', 'VALIDATION_ERROR');
         }
 
-        const submittedNisn = String(record.nisn ?? record.participant_code ?? '').replace(/\D/g, '');
+        const submittedNisn = participantNisn(record.nisn ?? record.participant_code);
         const participantCode = submittedNisn
           ? submittedNisn
           : `AUTO-${randomUUID()}`;
@@ -2366,7 +2382,7 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
         const qrCode = record.qr_code == null || record.qr_code === ''
           ? `SAAS-${randomUUID()}`
           : scanCodeString(record.qr_code, 'QR / Barcode');
-        const participantPhone = optionalWhatsappPhone(record.participant_phone);
+        const participantPhone = optionalParticipantPhone(record.participant_phone);
         const birthPlace = optionalString(record.birth_place, 'Tempat lahir', 100);
         const birthDate = optionalDate(record.birth_date);
         const gender = optionalParticipantGender(record.gender);
@@ -2441,13 +2457,13 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
     [req.schoolUser.sekolah_id, req.body.classroom_id],
   );
   if (!classrooms.length) throw fail(400, 'Kelas tidak ditemukan di sekolah ini.', 'VALIDATION_ERROR');
-  const submittedNisn = String(req.body.nisn ?? req.body.participant_code ?? '').replace(/\D/g, '');
+  const submittedNisn = participantNisn(req.body.nisn ?? req.body.participant_code);
   const participantCode = submittedNisn
     ? submittedNisn
     : `AUTO-${randomUUID()}`;
   const fullName = string(req.body.full_name, 'full_name', 150);
   const qrCode = req.body.qr_code === undefined ? `SAAS-${randomUUID()}` : scanCodeString(req.body.qr_code, 'qr_code');
-  const participantPhone = optionalWhatsappPhone(req.body.participant_phone);
+  const participantPhone = optionalParticipantPhone(req.body.participant_phone);
   const birthPlace = optionalString(req.body.birth_place, 'Tempat lahir', 100);
   const birthDate = optionalDate(req.body.birth_date);
   const gender = optionalParticipantGender(req.body.gender);
@@ -2576,7 +2592,7 @@ const updateParticipant = asyncRoute(async (req, res) => {
 
     const scanCodes = [];
     if (incomingParticipantCode !== undefined) {
-      const normalizedCode = String(incomingParticipantCode).replace(/\D/g, '');
+      const normalizedCode = participantNisn(incomingParticipantCode);
       if (normalizedCode) scanCodes.push(normalizedCode);
     }
     if (req.body.qr_code !== undefined) {
@@ -2611,7 +2627,7 @@ const updateParticipant = asyncRoute(async (req, res) => {
           updates.push('`is_active` = ?');
         }
       } else if (key === 'participant_phone') {
-        values.push(optionalWhatsappPhone(value));
+        values.push(optionalParticipantPhone(value));
         updates.push('`participant_phone` = ?');
       } else if (key === 'birth_place') {
         values.push(optionalString(value, 'Tempat lahir', 100));
@@ -2626,12 +2642,12 @@ const updateParticipant = asyncRoute(async (req, res) => {
         values.push(optionalString(value, 'Alamat', 500));
         updates.push('`address` = ?');
       } else if (key === 'nisn') {
-        const nisn = String(value ?? '').replace(/\D/g, '');
+        const nisn = participantNisn(value);
         values.push(nisn || current.participant_code);
         updates.push('`participant_code` = ?');
       } else {
         values.push(key === 'participant_code'
-          ? (String(value ?? '').replace(/\D/g, '') || current.participant_code)
+          ? (participantNisn(value) || current.participant_code)
           : key === 'qr_code'
             ? scanCodeString(value, key)
             : string(value, key, 150));

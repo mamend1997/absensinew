@@ -8,9 +8,12 @@ interface DatePickerProps {
   ariaLabel: string;
   required?: boolean;
   disabled?: boolean;
+  placeholder?: string;
+  variant?: 'default' | 'birth-date';
 }
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+const SUNDAY_FIRST_WEEKDAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const MONTHS = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
@@ -25,12 +28,14 @@ function monthValue(dateValue: string) {
   return year && month ? `${year}-${String(month).padStart(2, '0')}` : localDateValue(new Date()).slice(0, 7);
 }
 
-function monthDates(month: string) {
+function monthDates(month: string, sundayFirst = false) {
   const [year, monthNumber] = month.split('-').map(Number);
   const first = new Date(Date.UTC(year, monthNumber - 1, 1));
-  const offset = (first.getUTCDay() + 6) % 7;
+  const offset = sundayFirst ? first.getUTCDay() : (first.getUTCDay() + 6) % 7;
   const start = new Date(Date.UTC(year, monthNumber - 1, 1 - offset));
-  return Array.from({ length: 42 }, (_item, index) => {
+  const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const count = sundayFirst ? Math.ceil((offset + daysInMonth) / 7) * 7 : 42;
+  return Array.from({ length: count }, (_item, index) => {
     const date = new Date(start);
     date.setUTCDate(start.getUTCDate() + index);
     return date.toISOString().slice(0, 10);
@@ -54,15 +59,23 @@ export default function DatePicker({
   ariaLabel,
   required = false,
   disabled = false,
+  placeholder,
+  variant = 'default',
 }: DatePickerProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState(() => monthValue(value));
   const [position, setPosition] = useState({ left: 0, top: 0 });
-  const dates = monthDates(visibleMonth);
+  const birthDateMode = variant === 'birth-date';
+  const dates = monthDates(visibleMonth, birthDateMode);
   const [year, month] = visibleMonth.split('-').map(Number);
   const today = localDateValue(new Date());
+  const currentYear = new Date().getFullYear();
+  const availableYears = Array.from(
+    { length: currentYear - 1899 },
+    (_item, index) => currentYear - index,
+  );
   const monthTitle = `${MONTHS[month - 1]} ${year}`;
 
   useLayoutEffect(() => {
@@ -71,7 +84,7 @@ export default function DatePicker({
       const rect = triggerRef.current?.getBoundingClientRect();
       const popup = popupRef.current;
       if (!rect || !popup) return;
-      const width = Math.min(320, window.innerWidth - 24);
+      const width = Math.min(birthDateMode ? 440 : 320, window.innerWidth - 24);
       const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
       const popupHeight = popup.offsetHeight;
       const spaceBelow = window.innerHeight - rect.bottom;
@@ -88,7 +101,7 @@ export default function DatePicker({
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [open, visibleMonth]);
+  }, [birthDateMode, open, visibleMonth]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -141,7 +154,7 @@ export default function DatePicker({
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M7 2v3m10-3v3M4 9h16M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
           </svg>
-          <span className={value ? '' : 'is-placeholder'}>{value ? formatDate(value) : 'Pilih tanggal berlaku'}</span>
+          <span className={value ? '' : 'is-placeholder'}>{value ? formatDate(value) : placeholder ?? 'Pilih tanggal berlaku'}</span>
           <i aria-hidden="true" />
         </button>
         {required && (
@@ -166,33 +179,59 @@ export default function DatePicker({
       {open && createPortal(
         <section
           ref={popupRef}
-          className="custom-date-popover"
+          className={`custom-date-popover${birthDateMode ? ' custom-date-popover-birth-date' : ''}`}
           role="dialog"
           aria-label={ariaLabel}
           style={{ left: position.left, top: position.top }}
         >
-          <header className="custom-date-header">
+          <header className={`custom-date-header${birthDateMode ? ' custom-date-header-birth-date' : ''}`}>
             <button type="button" aria-label="Bulan sebelumnya" onClick={() => changeMonth(-1)}>‹</button>
-            <strong>{monthTitle}</strong>
+            {birthDateMode ? (
+              <>
+                <select
+                  aria-label="Pilih bulan lahir"
+                  value={month}
+                  onChange={(event) => {
+                    const nextMonth = Number(event.target.value);
+                    setVisibleMonth(`${year}-${String(nextMonth).padStart(2, '0')}`);
+                  }}
+                >
+                  {MONTHS.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}
+                </select>
+                <select
+                  aria-label="Pilih tahun lahir"
+                  value={year}
+                  onChange={(event) => setVisibleMonth(`${event.target.value}-${String(month).padStart(2, '0')}`)}
+                >
+                  {availableYears.map((availableYear) => <option key={availableYear} value={availableYear}>{availableYear}</option>)}
+                </select>
+              </>
+            ) : <strong>{monthTitle}</strong>}
             <button type="button" aria-label="Bulan berikutnya" onClick={() => changeMonth(1)}>›</button>
           </header>
-          <div className="custom-date-weekdays">{WEEKDAYS.map((day) => <span key={day}>{day}</span>)}</div>
+          <div className={`custom-date-weekdays${birthDateMode ? ' custom-date-weekdays-birth-date' : ''}`}>
+            {(birthDateMode ? SUNDAY_FIRST_WEEKDAYS : WEEKDAYS).map((day) => <span key={day}>{day}</span>)}
+          </div>
           <div className="custom-date-days">
-            {dates.map((date) => (
-              <button
-                type="button"
-                key={date}
-                className={[
-                  date.slice(0, 7) !== visibleMonth ? 'is-outside' : '',
-                  date === value ? 'is-selected' : '',
-                  date === today ? 'is-today' : '',
-                ].filter(Boolean).join(' ')}
-                aria-pressed={date === value}
-                onClick={() => chooseDate(date)}
-              >
-                {Number(date.slice(-2))}
-              </button>
-            ))}
+            {dates.map((date) => {
+              const isOutsideMonth = date.slice(0, 7) !== visibleMonth;
+              return (
+                <button
+                  type="button"
+                  key={date}
+                  className={[
+                    isOutsideMonth ? 'is-outside' : '',
+                    date === value ? 'is-selected' : '',
+                    date === today ? 'is-today' : '',
+                  ].filter(Boolean).join(' ')}
+                  aria-pressed={date === value}
+                  disabled={birthDateMode && isOutsideMonth}
+                  onClick={() => chooseDate(date)}
+                >
+                  {birthDateMode && isOutsideMonth ? '' : Number(date.slice(-2))}
+                </button>
+              );
+            })}
           </div>
           <footer className="custom-date-footer">
             <span>{value ? formatDate(value) : 'Belum dipilih'}</span>

@@ -50,6 +50,20 @@
 .custom-date-footer { display: flex; min-height: 38px; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #edf0f5; margin-top: 9px; padding-top: 8px; }
 .custom-date-footer span { overflow: hidden; color: #65758a; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .custom-date-footer button { min-height: 30px; border: 0; border-radius: 8px; background: #eef3ff; padding: 0 10px; color: #315cf4; cursor: pointer; font-size: 11px; }
+.custom-date-popover-birth-date { width: min(440px, calc(100vw - 24px)); border-color: #b8dfc8; border-radius: 21px; padding: 16px; }
+.custom-date-header-birth-date { grid-template-columns: 46px minmax(0, 1fr) minmax(0, 1fr) 46px; gap: 9px; margin-bottom: 20px; }
+.custom-date-header-birth-date button { width: 46px; height: 46px; border: 1px solid #e2e8ee; border-radius: 16px; background: #fff; color: #34435c; font-size: 26px; }
+.custom-date-header-birth-date select { width: 100%; min-width: 0; height: 46px; border: 1px solid #e2e8ee; border-radius: 16px; background: #fff; padding: 0 11px; color: #34435c; font: inherit; font-size: 14px; }
+.custom-date-header-birth-date select:focus-visible { border-color: #36a66a; outline: 2px solid rgba(54,166,106,.16); }
+.custom-date-weekdays-birth-date { margin-bottom: 8px; }
+.custom-date-weekdays-birth-date span { padding: 4px 0; color: #536176; font-size: 12px; font-weight: 600; }
+.custom-date-popover-birth-date .custom-date-days { gap: 4px; }
+.custom-date-popover-birth-date .custom-date-days button { border-radius: 50%; color: #34435c; font-size: 14px; }
+.custom-date-popover-birth-date .custom-date-days button:hover { background: #edf7f0; }
+.custom-date-popover-birth-date .custom-date-days button.is-outside { color: #b4bdca; }
+.custom-date-popover-birth-date .custom-date-days button.is-today:not(.is-selected) { box-shadow: inset 0 0 0 1px #83c99d; color: #25854d; }
+.custom-date-popover-birth-date .custom-date-days button.is-selected { background: #35a565; color: #fff; }
+.custom-date-popover-birth-date .custom-date-footer { display: none; }
 @keyframes custom-date-enter {
   from { opacity: 0; transform: translateY(-5px) scale(.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }

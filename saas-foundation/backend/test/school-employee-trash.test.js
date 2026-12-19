@@ -320,7 +320,7 @@ test('student birth details and gender persist when creating, editing, and impor
           full_name: 'Siswa Uji',
           nisn: '0012345678',
           qr_code: 'SISWA-UJI',
-          participant_phone: '08123456789',
+          participant_phone: '0812345678901',
           birth_place: 'Bandung',
           birth_date: '2012-04-15',
           gender: 'Laki-laki',
@@ -334,11 +334,32 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(created.participant.birth_date, '2012-04-15');
     assert.equal(created.participant.gender, 'Laki-laki');
     assert.equal(created.participant.address, 'Jl. Contoh No. 1');
+    assert.equal(created.participant.participant_phone, '+62812345678901');
     const insert = statements.find(({ sql }) => sql.startsWith('INSERT INTO participants'));
     assert.match(insert.sql, /birth_place, birth_date, gender, address/);
     assert.deepEqual(insert.parameters.slice(-4), [
       'Bandung', '2012-04-15', 'Laki-laki', 'Jl. Contoh No. 1',
     ]);
+
+    for (const invalidStudent of [
+      { nisn: '12345678901' },
+      { participant_phone: '08123456789012' },
+    ]) {
+      const invalidResponse = await fetch(
+        `http://127.0.0.1:${server.address().port}/api/school/participants`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            classroom_id: '3',
+            full_name: 'Data Tidak Valid',
+            qr_code: 'SISWA-TIDAK-VALID',
+            ...invalidStudent,
+          }),
+        },
+      );
+      assert.equal(invalidResponse.status, 400);
+    }
 
     const updateResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/participants/42`,
@@ -360,6 +381,25 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.ok(update.parameters.includes('2012-05-16'));
     assert.ok(update.parameters.includes('Perempuan'));
     assert.ok(update.parameters.includes('Jl. Baru No. 2'));
+
+    const invalidNisnUpdateResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants/42`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ nisn: '12345678901' }),
+      },
+    );
+    assert.equal(invalidNisnUpdateResponse.status, 400);
+    const invalidPhoneUpdateResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants/42`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ participant_phone: '08123456789012' }),
+      },
+    );
+    assert.equal(invalidPhoneUpdateResponse.status, 400);
 
     const invalidDateResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/participants`,
@@ -401,6 +441,24 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.deepEqual(importInsert.parameters.slice(-4), [
       'Jakarta', '2013-09-10', 'Perempuan', 'Jl. Impor No. 3',
     ]);
+
+    const invalidImportResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants/import`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          participants: [
+            { classroom_id: '3', full_name: 'NISN Terlalu Panjang', nisn: '12345678901', qr_code: 'SISWA-NISN-PANJANG' },
+            { classroom_id: '3', full_name: 'Nomor Terlalu Panjang', nisn: '1234567890', qr_code: 'SISWA-NOMOR-PANJANG', participant_phone: '08123456789012' },
+          ],
+        }),
+      },
+    );
+    assert.equal(invalidImportResponse.status, 200);
+    const invalidImportResult = await invalidImportResponse.json();
+    assert.equal(invalidImportResult.imported, 0);
+    assert.equal(invalidImportResult.skipped, 2);
   } finally {
     await closeServer(server);
   }

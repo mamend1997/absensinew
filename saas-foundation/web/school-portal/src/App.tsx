@@ -2261,6 +2261,7 @@ export default function App() {
     const existingQr = participants.some((participant) => participant.qr_code.trim() === qrCode && Boolean(qrCode));
     return !row.full_name.trim() ||
       !classrooms.some((classroom) => classroom.id === row.classroom_id) ||
+      nisn.length > 10 || numericDigits(row.participant_phone).length > 13 ||
       duplicateNisn || existingNisn || duplicateQr || existingQr;
   }).length;
   const connected = online && !offlineMode;
@@ -5592,8 +5593,8 @@ export default function App() {
             address: participantForm.address.trim(),
             classroom_id: participantForm.classroom_id,
             qr_code: participantForm.qr_code,
-            participant_code: numericDigits(participantForm.nisn),
-            participant_phone: numericDigits(participantForm.participant_phone),
+            participant_code: numericDigits(participantForm.nisn).slice(0, 10),
+            participant_phone: numericDigits(participantForm.participant_phone).slice(0, 13),
           },
         },
       );
@@ -5622,14 +5623,14 @@ export default function App() {
     setEditingParticipantId(participant.id);
     setParticipantForm({
       full_name: participant.full_name,
-      nisn: numericDigits(participant.nisn ?? ''),
+      nisn: numericDigits(participant.nisn ?? '').slice(0, 10),
       birth_place: participant.birth_place ?? '',
       birth_date: participant.birth_date?.slice(0, 10) ?? '',
       gender: participant.gender ?? '',
       address: participant.address ?? '',
       classroom_id: participant.classroom_id,
       qr_code: participant.qr_code,
-      participant_phone: numericDigits(participant.participant_phone ?? ''),
+      participant_phone: numericDigits(participant.participant_phone ?? '').slice(0, 13),
     });
     setQrWasEdited(true);
     setParticipantModalOpen(true);
@@ -9733,7 +9734,7 @@ export default function App() {
                       <button type="button" className="button secondary" disabled={busy} onClick={() => { setParticipantImportPreview([]); setParticipantImportResult(null); }}>Batal</button>
                     </div>
                   </div>
-                  {invalidImportRowCount > 0 && <p className="import-preview-warning">Perbaiki {invalidImportRowCount} baris: lengkapi nama/kelas atau hapus NISN/QR/Barcode yang bentrok.</p>}
+                  {invalidImportRowCount > 0 && <p className="import-preview-warning">Perbaiki {invalidImportRowCount} baris: lengkapi nama/kelas, batasi NISN maksimal 10 digit dan No. HP 13 digit, atau hapus NISN/QR/Barcode yang bentrok.</p>}
                   <div className="table-scroll"><table className="import-preview-table"><thead><tr><th>Baris</th><th>Nama</th><th>NISN</th><th>Tempat Lahir</th><th>Tanggal Lahir</th><th>Jenis Kelamin</th><th>Alamat</th><th>Kelas</th><th>QR / Barcode</th><th>No. HP</th><th>Aksi</th></tr></thead><tbody>
                     {participantImportPreview.map((row) => <tr key={row.source_row}>
                       <td>{row.source_row}</td>
@@ -9741,9 +9742,9 @@ export default function App() {
                         setParticipantImportResult(null);
                         setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, full_name: event.target.value } : item));
                       }} /></td>
-                      <td><input type="text" inputMode="numeric" pattern="[0-9]*" aria-label={`NISN baris ${row.source_row}`} maxLength={20} value={row.participant_code} onChange={(event) => {
+                      <td><input type="text" inputMode="numeric" pattern="[0-9]*" aria-label={`NISN baris ${row.source_row}`} maxLength={10} value={row.participant_code} onChange={(event) => {
                         setParticipantImportResult(null);
-                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_code: numericDigits(event.target.value) } : item));
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_code: numericDigits(event.target.value).slice(0, 10) } : item));
                       }} /></td>
                       <td><input aria-label={`Tempat lahir baris ${row.source_row}`} maxLength={100} value={row.birth_place} onChange={(event) => {
                         setParticipantImportResult(null);
@@ -9775,9 +9776,9 @@ export default function App() {
                         setParticipantImportResult(null);
                         setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, qr_code: event.target.value } : item));
                       }} /></td>
-                      <td><input aria-label={`Nomor WA peserta baris ${row.source_row}`} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={32} value={row.participant_phone} onChange={(event) => {
+                      <td><input aria-label={`Nomor WA peserta baris ${row.source_row}`} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={13} value={row.participant_phone} onChange={(event) => {
                         setParticipantImportResult(null);
-                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_phone: numericDigits(event.target.value) } : item));
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_phone: numericDigits(event.target.value).slice(0, 13) } : item));
                       }} /></td>
                       <td><button type="button" className="button danger small" disabled={busy} onClick={() => {
                         setParticipantImportResult(null);
@@ -10905,9 +10906,9 @@ export default function App() {
                 qr_code: qrWasEdited ? current.qr_code : name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase(),
               }));
             }} /></label>
-            <label>NISN<input type="text" maxLength={20} inputMode="numeric" pattern="[0-9]*" value={participantForm.nisn} onChange={(event) => setParticipantForm((current) => ({ ...current, nisn: numericDigits(event.target.value) }))} placeholder="Nomor Induk Siswa Nasional" /></label>
+            <label>NISN<input type="text" maxLength={10} inputMode="numeric" pattern="[0-9]*" value={participantForm.nisn} onChange={(event) => setParticipantForm((current) => ({ ...current, nisn: numericDigits(event.target.value).slice(0, 10) }))} placeholder="Nomor Induk Siswa Nasional" /></label>
             <label>Tempat Lahir<input maxLength={100} value={participantForm.birth_place} onChange={(event) => setParticipantForm((current) => ({ ...current, birth_place: event.target.value }))} placeholder="Kota tempat lahir" /></label>
-            <label>Tanggal Lahir<input type="date" value={participantForm.birth_date} onChange={(event) => setParticipantForm((current) => ({ ...current, birth_date: event.target.value }))} /></label>
+            <label>Tanggal Lahir<DatePicker value={participantForm.birth_date} onChange={(birth_date) => setParticipantForm((current) => ({ ...current, birth_date }))} ariaLabel="tanggal lahir" placeholder="Pilih tanggal lahir" variant="birth-date" /></label>
             <label>Jenis Kelamin<SearchableDropdown required value={participantForm.gender} options={[{value:'Laki-laki',label:'Laki-laki'}, {value:'Perempuan',label:'Perempuan'}]} placeholder="Pilih jenis kelamin" searchPlaceholder="Cari jenis kelamin" ariaLabel="Pilih jenis kelamin" onChange={(gender) => setParticipantForm((current) => ({ ...current, gender: gender as '' | 'Laki-laki' | 'Perempuan' }))} /></label>
             <label>Alamat<textarea maxLength={500} rows={3} value={participantForm.address} onChange={(event) => setParticipantForm((current) => ({ ...current, address: event.target.value }))} placeholder="Alamat lengkap siswa" /></label>
             <label>Kelas<SearchableDropdown required value={participantForm.classroom_id} options={classrooms.map((item) => ({ value: item.id, label: item.name }))} placeholder="Pilih kelas" searchPlaceholder="Cari kelas" ariaLabel="Pilih kelas" onChange={(classroomId) => setParticipantForm((current) => ({ ...current, classroom_id: classroomId }))} /></label>
@@ -10915,7 +10916,7 @@ export default function App() {
               setQrWasEdited(true);
               setParticipantForm((current) => ({ ...current, qr_code: event.target.value }));
             }} /></label>
-            <label>No HP<input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={32} placeholder="08xxxxxxxxxxx" value={participantForm.participant_phone} onChange={(event) => setParticipantForm((current) => ({ ...current, participant_phone: numericDigits(event.target.value) }))} /></label>
+            <label>No HP<input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={13} placeholder="08xxxxxxxxxxx" value={participantForm.participant_phone} onChange={(event) => setParticipantForm((current) => ({ ...current, participant_phone: numericDigits(event.target.value).slice(0, 13) }))} /></label>
           </div>
           <div className="participant-modal-actions">
             <button type="button" className="button secondary" onClick={closeParticipantModal}>Batal</button>
