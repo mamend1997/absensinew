@@ -176,7 +176,7 @@ export default function EmployeeCardDesigner({
   const styleAt = (key: string): CSSProperties => ({
     left: `${dragPosition?.key === key ? dragPosition.position.x : side.positions[key]?.x ?? 50}%`,
     top: `${dragPosition?.key === key ? dragPosition.position.y : side.positions[key]?.y ?? 50}%`,
-    ...(key === 'qr' ? { width: `${(side.qr_size_mm / 45) * 100}%` } : {}),
+    ...(key === 'qr' ? { width: `${(side.qr_size_mm / 54) * 100}%` } : {}),
     ...(side.text_styles[key] ? {
       fontSize: `${side.text_styles[key].font_size_pt}pt`,
       fontWeight: side.text_styles[key].bold ? 700 : 400,
@@ -190,7 +190,7 @@ export default function EmployeeCardDesigner({
         <button type="button" className="button secondary small" disabled={disabled || !history.past.length} onClick={undo}>Undo</button>
         <button type="button" className="button secondary small" disabled={disabled || !history.future.length} onClick={redo}>Redo</button>
         <button type="button" className="button secondary small" disabled={disabled} onClick={reset}>Reset</button>
-        <span>Desain kartu pegawai satu sisi · 20 kartu per halaman A4.</span>
+        <span>Ukuran 5,4 × 8,6 cm · 10 kartu per halaman A4 landscape.</span>
       </div>
       <div
         ref={canvasRef}

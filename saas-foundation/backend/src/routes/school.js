@@ -197,6 +197,8 @@ const DEFAULT_CARD_BACK_TEXT = [
 const DEFAULT_CARD_DESIGN = {
   width_cm: 8.6,
   height_cm: 5.4,
+  employee_width_cm: 5.4,
+  employee_height_cm: 8.6,
   header: null,
   front: {
     background_color: '#ffffff',
@@ -411,6 +413,8 @@ function cardDesign(value) {
   return {
     width_cm: 8.6,
     height_cm: 5.4,
+    employee_width_cm: 5.4,
+    employee_height_cm: 8.6,
     header: cardHeader(value.header),
     front: normalizeSide(value.front, DEFAULT_CARD_DESIGN.front,
       ['school_header', 'title', 'photo', 'name', 'nisn', 'birth', 'gender', 'address'],

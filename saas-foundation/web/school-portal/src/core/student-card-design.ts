@@ -36,6 +36,8 @@ export interface StudentCardDesign {
   front: StudentCardDesignSide;
   back: StudentCardDesignSide;
   employee: StudentCardDesignSide;
+  employee_width_cm: number;
+  employee_height_cm: number;
 }
 
 const regularTextStyle = (font_size_pt: number): CardTextStyle => ({
@@ -60,6 +62,8 @@ const LEGACY_DEFAULT_TEXT_STYLES: Record<string, CardTextStyle[]> = {
 export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
   width_cm: 8.6,
   height_cm: 5.4,
+  employee_width_cm: 5.4,
+  employee_height_cm: 8.6,
   header: null,
   front: {
     background_color: '#ffffff',
@@ -259,6 +263,8 @@ export function normalizeStudentCardDesign(value: unknown): StudentCardDesign {
   return {
     width_cm: 8.6,
     height_cm: 5.4,
+    employee_width_cm: 5.4,
+    employee_height_cm: 8.6,
     header: normalizedHeader(value.header),
     front: normalizedSide(value.front, DEFAULT_STUDENT_CARD_DESIGN.front),
     back: normalizedSide(value.back, DEFAULT_STUDENT_CARD_DESIGN.back),

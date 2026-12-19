@@ -9116,6 +9116,8 @@ export default function App() {
         application_name: schoolBranding?.application_name || session.school.name,
         logo_data_url: schoolBranding?.logo_data_url ?? null,
         employee_design: cardDesignWithHeader.employee,
+        employee_width_cm: cardDesignWithHeader.employee_width_cm,
+        employee_height_cm: cardDesignWithHeader.employee_height_cm,
       });
     } catch (reason) {
       printWindow?.close();
@@ -10338,7 +10340,7 @@ export default function App() {
               </form>
               </section>}
               {page === 'settings-employee-card-design' && can('settings.operational.view') && <section className="panel">
-                <div className="section-title"><div><h2>Desain Kartu Pegawai</h2><p>Satu sisi, 20 kartu pada setiap halaman A4.</p></div></div>
+                <div className="section-title"><div><h2>Desain Kartu Pegawai</h2><p>Satu sisi · ukuran 5,4 × 8,6 cm · 10 kartu per halaman A4 landscape.</p></div></div>
                 <form className="card-design-form" onSubmit={(event) => void saveEmployeeCardDesign(event)}>
                   <EmployeeCardDesigner
                     design={cardDesignWithHeader}

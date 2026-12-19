@@ -13,6 +13,8 @@ interface EmployeeCardBranding {
   application_name: string;
   logo_data_url: string | null;
   employee_design: StudentCardDesignSide;
+  employee_width_cm: number;
+  employee_height_cm: number;
 }
 
 function escapeHtml(value: string) {
@@ -68,10 +70,19 @@ export async function renderEmployeeCards(
   branding: EmployeeCardBranding,
 ) {
   const side = branding.employee_design;
+  const cardWidthMm = branding.employee_width_cm * 10;
+  const cardHeightMm = branding.employee_height_cm * 10;
+  const sheetWidthMm = 287;
+  const sheetHeightMm = 200;
+  const gapMm = 2;
+  const columns = Math.floor((sheetWidthMm + gapMm) / (cardWidthMm + gapMm));
+  const rows = Math.floor((sheetHeightMm + gapMm) / (cardHeightMm + gapMm));
+  const cardsPerSheet = columns * rows;
+  const photoSizeMm = Math.round(cardWidthMm * 0.46);
   const sheets: string[] = [];
 
-  for (let offset = 0; offset < employees.length; offset += 20) {
-    const sheetEmployees = employees.slice(offset, offset + 20);
+  for (let offset = 0; offset < employees.length; offset += cardsPerSheet) {
+    const sheetEmployees = employees.slice(offset, offset + cardsPerSheet);
     const cards = await Promise.all(sheetEmployees.map(async (employee) => {
       const qrImage = await QRCode.toDataURL(employee.code, {
         width: 240,
@@ -98,14 +109,14 @@ export async function renderEmployeeCards(
 
   printWindow.document.open();
   printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Cetak Kartu Pegawai</title><style>
-    @page{size:A4 portrait;margin:5mm}*{box-sizing:border-box}
+    @page{size:A4 landscape;margin:5mm}*{box-sizing:border-box}
     html,body{margin:0;padding:0;color:#231f20;font-family:Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    body{background:#e8e8e8}.sheet{width:200mm;height:287mm;margin:8mm auto;display:grid;grid-template-columns:repeat(4,45mm);grid-template-rows:repeat(5,53mm);align-content:center;justify-content:center;gap:2mm;break-after:page;page-break-after:always}
-    .sheet:last-child{break-after:auto;page-break-after:auto}.employee-card{position:relative;width:45mm;height:53mm;overflow:hidden;border:.35mm solid #ed7a13;border-radius:2mm;background-color:#fff;background-position:center;background-repeat:no-repeat;background-size:cover}
+    body{background:#e8e8e8}.sheet{width:${sheetWidthMm}mm;height:${sheetHeightMm}mm;margin:8mm auto;display:grid;grid-template-columns:repeat(${columns},${cardWidthMm}mm);grid-template-rows:repeat(${rows},${cardHeightMm}mm);align-content:center;justify-content:center;gap:${gapMm}mm;break-after:page;page-break-after:always}
+    .sheet:last-child{break-after:auto;page-break-after:auto}.employee-card{position:relative;width:${cardWidthMm}mm;height:${cardHeightMm}mm;overflow:hidden;border:.35mm solid #ed7a13;border-radius:2mm;background-color:#fff;background-position:center;background-repeat:no-repeat;background-size:cover}
     .card-positioned{position:absolute;z-index:1;transform:translate(-50%,-50%)}
     .card-header{display:flex;width:88%;height:8mm;align-items:center;justify-content:center;gap:1.5mm;overflow:hidden;border-radius:1.5mm;background:linear-gradient(108deg,#f36d0d,#ffa212);padding:1mm;color:white;text-align:center;white-space:nowrap}
     .school-logo{width:5mm;height:5mm;flex:0 0 5mm;object-fit:contain}.card-header strong{overflow:hidden;text-overflow:ellipsis}
-    .photo-positioned{width:17mm;height:17mm}.employee-photo{display:block;width:17mm;height:17mm;object-fit:cover;border-radius:50%;background:#f2f2f2}.photo-empty{display:grid;place-items:center;color:#8b8b8b;font-size:5pt}
+    .photo-positioned{width:${photoSizeMm}mm;height:${photoSizeMm}mm}.employee-photo{display:block;width:${photoSizeMm}mm;height:${photoSizeMm}mm;object-fit:cover;border-radius:50%;background:#f2f2f2}.photo-empty{display:grid;place-items:center;color:#8b8b8b;font-size:5pt}
     .employee-name,.employee-position{width:90%;overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap}.employee-qr{object-fit:contain}.card-wave{position:absolute;z-index:0;right:0;bottom:0;left:0;width:100%;height:8mm;pointer-events:none}
     @media screen{.sheet{background:#fff;box-shadow:0 2mm 8mm rgba(0,0,0,.2)}}
     @media print{body{background:#fff}.sheet{margin:0}.employee-card{break-inside:avoid;page-break-inside:avoid}}
