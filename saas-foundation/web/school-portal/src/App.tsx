@@ -1682,8 +1682,10 @@ export default function App() {
     setAcademicYearError('');
   }, [session?.school.id]);
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [participantPhotoPreviews, setParticipantPhotoPreviews] = useState<Record<string, string | null>>({});
   const [scannableEmployees, setScannableEmployees] = useState<ScannableEmployee[]>([]);
   const [staffRecords, setStaffRecords] = useState<EmployeeRecord[]>([]);
+  const [staffPhotoPreviews, setStaffPhotoPreviews] = useState<Record<string, string | null>>({});
   const [classrooms, setClassrooms] = useState<Classroom[]>([]);
   const [extracurriculars, setExtracurriculars] = useState<Extracurricular[]>(() => readExtracurriculars(session?.school.id ? String(session.school.id) : ''));
   useEffect(() => {
@@ -8721,6 +8723,127 @@ export default function App() {
     return () => { active = false; };
   }, [page, session?.token, connectivityVersion, online, offlineMode]);
 
+  useEffect(() => {
+    if (!session || page !== 'participants') return;
+    const query = participantSearch.trim().toLocaleLowerCase('id');
+    const classNameById = new Map(classrooms.map((classroom) => [String(classroom.id), classroom.name]));
+    const collator = new Intl.Collator('id', { numeric: true, sensitivity: 'base' });
+    const filteredRows = participants
+      .filter((participant) => !query || [participant.full_name, participant.nisn]
+        .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query)))
+      .filter((participant) => !participantClassFilter || participant.classroom_id === participantClassFilter)
+      .filter((participant) => !participantGenderFilter || participant.gender === participantGenderFilter)
+      .sort((left, right) => {
+        const classOrder = collator.compare(
+          left.classroom_name ?? classNameById.get(String(left.classroom_id)) ?? '\uffff',
+          right.classroom_name ?? classNameById.get(String(right.classroom_id)) ?? '\uffff',
+        );
+        return classOrder || collator.compare(left.full_name, right.full_name);
+      });
+    const pageCount = Math.max(1, Math.ceil(filteredRows.length / TABLE_PAGE_SIZE));
+    const currentPage = Math.min(participantTablePage, pageCount);
+    const visibleRows = filteredRows.slice(
+      (currentPage - 1) * TABLE_PAGE_SIZE,
+      currentPage * TABLE_PAGE_SIZE,
+    );
+    const photosById: Record<string, string | null> = {};
+    visibleRows.forEach((participant) => {
+      photosById[participant.id] = participant.photo_data ?? null;
+    });
+    const ids = visibleRows
+      .filter((participant) => !participant.photo_data && /^[1-9]\d*$/.test(participant.id))
+      .map((participant) => participant.id);
+    if (!online || offlineMode || !ids.length) {
+      setParticipantPhotoPreviews(photosById);
+      return;
+    }
+
+    let active = true;
+    void (async () => {
+      for (let offset = 0; offset < ids.length; offset += 25) {
+        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+          '/school/participants/photos',
+          session.token,
+          { method: 'POST', body: { ids: ids.slice(offset, offset + 25) } },
+        );
+        photos.forEach((photo) => { photosById[photo.id] = photo.photo_data; });
+      }
+      if (active) setParticipantPhotoPreviews(photosById);
+    })().catch((reason: unknown) => {
+      if (active) setMessage(reason instanceof Error ? reason.message : 'Foto siswa gagal dimuat.', true);
+    });
+    return () => { active = false; };
+  }, [
+    page, session?.token, online, offlineMode, participants, classrooms,
+    participantSearch, participantClassFilter, participantGenderFilter, participantTablePage,
+  ]);
+
+  useEffect(() => {
+    if (!session || page !== 'roles' || !hasPermission(session.user.permissions, 'school.users.view')) return;
+    const localRows = readLocalStaff(String(session.school.id)).map((staff) => ({
+      id: String(staff.id ?? (staff.nip || staff.name)),
+      name: staff.name,
+      position: staff.position,
+      phone: staff.phone,
+      photo_data: staff.photo_data ?? null,
+      is_local: true,
+    }));
+    const filteredRows = [
+      ...staffRecords.map((staff) => ({
+        id: String(staff.id),
+        name: staff.name,
+        position: staff.position,
+        phone: staff.phone ?? '',
+        photo_data: staff.photo_data ?? null,
+        is_local: false,
+      })),
+      ...localRows,
+    ]
+      .filter((staff) => !staffPositionFilter || staff.position === staffPositionFilter)
+      .filter((staff) => {
+        const query = staffSearch.trim().toLocaleLowerCase('id');
+        return !query || [staff.name, staff.position, staff.phone]
+          .some((value) => value.toLocaleLowerCase('id').includes(query));
+      });
+    const pageCount = Math.max(1, Math.ceil(filteredRows.length / TABLE_PAGE_SIZE));
+    const currentPage = Math.min(staffTablePage, pageCount);
+    const visibleRows = filteredRows.slice(
+      (currentPage - 1) * TABLE_PAGE_SIZE,
+      currentPage * TABLE_PAGE_SIZE,
+    );
+    const photosById: Record<string, string | null> = {};
+    visibleRows.forEach((staff) => {
+      photosById[staff.id] = staff.photo_data;
+    });
+    const ids = visibleRows
+      .filter((staff) => !staff.is_local && !staff.photo_data &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(staff.id))
+      .map((staff) => staff.id);
+    if (!online || offlineMode || !ids.length) {
+      setStaffPhotoPreviews(photosById);
+      return;
+    }
+
+    let active = true;
+    void (async () => {
+      for (let offset = 0; offset < ids.length; offset += 25) {
+        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+          '/school/employees/photos',
+          session.token,
+          { method: 'POST', body: { ids: ids.slice(offset, offset + 25) } },
+        );
+        photos.forEach((photo) => { photosById[photo.id] = photo.photo_data; });
+      }
+      if (active) setStaffPhotoPreviews(photosById);
+    })().catch((reason: unknown) => {
+      if (active) setMessage(reason instanceof Error ? reason.message : 'Foto pegawai gagal dimuat.', true);
+    });
+    return () => { active = false; };
+  }, [
+    page, session?.school.id, session?.token, session?.user.permissions,
+    online, offlineMode, staffRecords, staffSearch, staffPositionFilter, staffTablePage,
+  ]);
+
   function openSettingsSection(section: SettingsModule) {
     setMobileNavOpen(false);
     setSettingsMenuOpen(section !== 'identity');
@@ -10196,11 +10319,12 @@ export default function App() {
                   {can('participants.edit') && <button type="button" className="button primary" onClick={openParticipantModal}>+ Tambah Siswa</button>}
                   </div>
                 </div>
-                <div className="table-scroll participant-table-scroll"><table className="participant-table"><thead><tr><th><input type="checkbox" aria-label="Pilih semua peserta" checked={filteredParticipants.length > 0 && filteredParticipants.every((item) => selectedParticipantIds.has(item.id))} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); filteredParticipants.forEach((item) => { if (event.target.checked) next.add(item.id); else next.delete(item.id); }); return next; })} /></th><th>No</th><th>Nama Siswa</th><th>Kelas</th><th>Jenis Kelamin</th><th>NISN</th><th>No HP</th><th className="no-print">Aksi</th></tr></thead><tbody>
+                <div className="table-scroll participant-table-scroll"><table className="participant-table"><thead><tr><th><input type="checkbox" aria-label="Pilih semua peserta" checked={filteredParticipants.length > 0 && filteredParticipants.every((item) => selectedParticipantIds.has(item.id))} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); filteredParticipants.forEach((item) => { if (event.target.checked) next.add(item.id); else next.delete(item.id); }); return next; })} /></th><th>No</th><th>Foto</th><th>Nama Siswa</th><th>Kelas</th><th>Jenis Kelamin</th><th>NISN</th><th>No HP</th><th className="no-print">Aksi</th></tr></thead><tbody>
                   {visibleParticipants.map((participant, index) => {
-                    return <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${formatDisplayName(participant.full_name)}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{(currentParticipantPage - 1) * TABLE_PAGE_SIZE + index + 1}</td><td><div className="participant-name-cell"><strong>{formatDisplayName(participant.full_name)}</strong></div></td><td><span className="participant-class-badge">{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</span></td><td>{participant.gender || '—'}</td><td>{numericDigits(participant.nisn ?? '') || '—'}</td><td><PhoneDisplay value={participant.participant_phone} /></td><td className="no-print"><div className="participant-actions"><button type="button" className="button secondary small" aria-label={`Detail ${formatDisplayName(participant.full_name)}`} onClick={() => setParticipantDetail(participant)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <><button className="button secondary small" aria-label={`Edit ${formatDisplayName(participant.full_name)}`} onClick={() => void editParticipant(participant)}><TableActionIcon kind="edit" /></button><button type="button" className="participant-time-action" aria-label={`Atur jadwal ${formatDisplayName(participant.full_name)}`} onClick={() => openParticipantSchedule(participant.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button></>}{can('participants.delete') && <button className="button danger small" aria-label={`Hapus ${formatDisplayName(participant.full_name)}`} onClick={() => void removeParticipant(participant)}><TableActionIcon kind="delete" /></button>}</div></td></tr>;
+                    const photoData = participantPhotoPreviews[participant.id] ?? participant.photo_data;
+                    return <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${formatDisplayName(participant.full_name)}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{(currentParticipantPage - 1) * TABLE_PAGE_SIZE + index + 1}</td><td className="table-photo-cell">{photoData ? <img className="table-photo-preview" src={photoData} alt={`Foto ${formatDisplayName(participant.full_name)}`} loading="lazy" decoding="async" /> : <span className="table-photo-placeholder" role="img" aria-label={`Foto ${formatDisplayName(participant.full_name)} belum tersedia`}>—</span>}</td><td><div className="participant-name-cell"><strong>{formatDisplayName(participant.full_name)}</strong></div></td><td><span className="participant-class-badge">{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</span></td><td>{participant.gender || '—'}</td><td>{numericDigits(participant.nisn ?? '') || '—'}</td><td><PhoneDisplay value={participant.participant_phone} /></td><td className="no-print"><div className="participant-actions"><button type="button" className="button secondary small" aria-label={`Detail ${formatDisplayName(participant.full_name)}`} onClick={() => setParticipantDetail(participant)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <><button className="button secondary small" aria-label={`Edit ${formatDisplayName(participant.full_name)}`} onClick={() => void editParticipant(participant)}><TableActionIcon kind="edit" /></button><button type="button" className="participant-time-action" aria-label={`Atur jadwal ${formatDisplayName(participant.full_name)}`} onClick={() => openParticipantSchedule(participant.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button></>}{can('participants.delete') && <button className="button danger small" aria-label={`Hapus ${formatDisplayName(participant.full_name)}`} onClick={() => void removeParticipant(participant)}><TableActionIcon kind="delete" /></button>}</div></td></tr>;
                   })}
-                  {!filteredParticipants.length && <tr><td colSpan={8} className="empty">{participants.length ? 'Tidak ada siswa yang cocok dengan filter.' : 'Master peserta belum tersedia. Hubungkan jaringan untuk mengambil data sekolah.'}</td></tr>}
+                  {!filteredParticipants.length && <tr><td colSpan={9} className="empty">{participants.length ? 'Tidak ada siswa yang cocok dengan filter.' : 'Master peserta belum tersedia. Hubungkan jaringan untuk mengambil data sekolah.'}</td></tr>}
                 </tbody></table></div>
                 {filteredParticipants.length > TABLE_PAGE_SIZE && <TablePagination page={currentParticipantPage} pageSize={TABLE_PAGE_SIZE} total={filteredParticipants.length} itemLabel="siswa" onPageChange={setParticipantTablePage} />}
               </div>}
@@ -10754,9 +10878,10 @@ export default function App() {
                         });
                         return next;
                       })}
-                    /></th><th>No</th><th>Nama</th><th>Jabatan</th><th>Nomor HP</th><th>Aksi</th></tr></thead>
+                    /></th><th>No</th><th>Foto</th><th>Nama</th><th>Jabatan</th><th>Nomor HP</th><th>Aksi</th></tr></thead>
                     <tbody>
                       {visibleStaffRows.map((staff, index) => {
+                          const photoData = staffPhotoPreviews[String(staff.id)] ?? staff.photo_data;
                           return <tr key={staff.id}>
                             <td><input
                               type="checkbox"
@@ -10771,6 +10896,7 @@ export default function App() {
                               })}
                             /></td>
                             <td>{(currentStaffPage - 1) * TABLE_PAGE_SIZE + index + 1}</td>
+                            <td className="table-photo-cell">{photoData ? <img className="table-photo-preview" src={photoData} alt={`Foto ${formatDisplayName(staff.name)}`} loading="lazy" decoding="async" /> : <span className="table-photo-placeholder" role="img" aria-label={`Foto ${formatDisplayName(staff.name)} belum tersedia`}>—</span>}</td>
                             <td><div className="staff-name-cell"><strong>{formatDisplayName(staff.name)}</strong></div></td>
                             <td>{staff.position || '—'}</td>
                             <td><PhoneDisplay value={staff.phone} showWarning={false} /></td>
@@ -10820,7 +10946,7 @@ export default function App() {
                             </div></td>
                           </tr>;
                         })}
-                      {!filteredStaffRows.length && <tr><td colSpan={6} className="empty">{allStaffRows.length ? 'Tidak ada pegawai yang cocok dengan filter.' : 'Belum ada data pegawai.'}</td></tr>}
+                      {!filteredStaffRows.length && <tr><td colSpan={7} className="empty">{allStaffRows.length ? 'Tidak ada pegawai yang cocok dengan filter.' : 'Belum ada data pegawai.'}</td></tr>}
                     </tbody>
                   </table>
                 </div>

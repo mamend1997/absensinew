@@ -277,6 +277,12 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .participant-table th:last-child { border-top-right-radius: 12px; }
 .participant-table td { text-align: center; }
 .participant-table td:nth-child(2) { text-align: left; }
+.participant-table th:nth-child(3), .participant-table td:nth-child(3),
+.staff-table th:nth-child(3), .staff-table td:nth-child(3) { width: 58px; padding-right: 6px; padding-left: 6px; text-align: center; }
+.table-photo-cell { vertical-align: middle; }
+.table-photo-preview, .table-photo-placeholder { width: 28px; height: 36px; margin: 0 auto; border: 1px solid #dfe6f2; border-radius: 5px; background: #f3f6fb; }
+.table-photo-preview { display: block; object-fit: cover; }
+.table-photo-placeholder { display: grid; place-items: center; color: #9aa8ba; font-size: 11px; }
 .participant-section-title {
   align-items: center;
   gap: 12px;
