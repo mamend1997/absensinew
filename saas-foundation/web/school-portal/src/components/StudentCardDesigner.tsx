@@ -1,5 +1,10 @@
-import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import type { CardPosition, StudentCardDesign, StudentCardDesignSide } from '../core/student-card-design';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import {
+  DEFAULT_STUDENT_CARD_DESIGN,
+  type CardPosition,
+  type StudentCardDesign,
+  type StudentCardDesignSide,
+} from '../core/student-card-design';
 
 type CardSide = 'front' | 'back';
 type ElementKey = string;
@@ -24,7 +29,7 @@ const FRONT_ELEMENTS: CardElementOption[] = [
   { key: 'school_header', label: 'Identitas sekolah', preview: '', className: 'card-editor-school' },
   { key: 'title', label: 'Judul kartu', preview: 'KARTU TANDA PELAJAR', className: 'card-editor-title' },
   { key: 'photo', label: 'Foto siswa', preview: 'FOTO 3 × 4', className: 'card-editor-photo' },
-  { key: 'name', label: 'Nama', preview: 'NAMA : Nama Siswa', className: 'card-editor-detail' },
+  { key: 'name', label: 'Nama', preview: 'NAMA : Nama Siswa', className: 'card-editor-detail card-editor-detail-name' },
   { key: 'nisn', label: 'NISN', preview: 'NISN : 1234567890', className: 'card-editor-detail' },
   { key: 'birth', label: 'Tempat, tanggal lahir', preview: 'TTL : Bandung, 1 Januari 2010', className: 'card-editor-detail' },
   { key: 'gender', label: 'Jenis kelamin', preview: 'JENIS KELAMIN : Laki-laki', className: 'card-editor-detail' },
@@ -40,6 +45,12 @@ const BACK_ELEMENTS: CardElementOption[] = [
 
 const MAX_BACKGROUND_BYTES = 400 * 1024;
 const BACKGROUND_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const CARD_GRID_STEP = 2;
+
+interface DesignHistory {
+  past: StudentCardDesign[];
+  future: StudentCardDesign[];
+}
 
 export default function StudentCardDesigner({
   design,
@@ -53,7 +64,9 @@ export default function StudentCardDesigner({
   const [selected, setSelected] = useState<ElementKey>('school_header');
   const [fileError, setFileError] = useState('');
   const [dragPosition, setDragPosition] = useState<{ key: ElementKey; position: CardPosition } | null>(null);
+  const [history, setHistory] = useState<DesignHistory>({ past: [], future: [] });
   const cardRef = useRef<HTMLDivElement>(null);
+  const designRef = useRef(design);
   const sideDesign = design[side];
   const elements = side === 'front' ? FRONT_ELEMENTS : BACK_ELEMENTS;
   const selectedPosition = dragPosition?.key === selected
@@ -66,8 +79,45 @@ export default function StudentCardDesigner({
       : undefined,
   };
 
+  useEffect(() => {
+    designRef.current = design;
+  }, [design]);
+
+  function applyDesign(nextDesign: StudentCardDesign) {
+    const currentDesign = designRef.current;
+    if (JSON.stringify(currentDesign) === JSON.stringify(nextDesign)) return;
+    setHistory((current) => ({
+      past: [...current.past, currentDesign].slice(-50),
+      future: [],
+    }));
+    designRef.current = nextDesign;
+    onChange(nextDesign);
+  }
+
+  function undo() {
+    const previous = history.past[history.past.length - 1];
+    if (!previous) return;
+    setHistory({
+      past: history.past.slice(0, -1),
+      future: [designRef.current, ...history.future].slice(0, 50),
+    });
+    designRef.current = previous;
+    onChange(previous);
+  }
+
+  function redo() {
+    const next = history.future[0];
+    if (!next) return;
+    setHistory({
+      past: [...history.past, designRef.current].slice(-50),
+      future: history.future.slice(1),
+    });
+    designRef.current = next;
+    onChange(next);
+  }
+
   function updateSide(nextSide: StudentCardDesignSide) {
-    onChange({ ...design, [side]: nextSide });
+    applyDesign({ ...design, [side]: nextSide });
   }
 
   function updatePosition(key: ElementKey, position: CardPosition) {
@@ -86,9 +136,11 @@ export default function StudentCardDesigner({
   function positionFromPointer(event: PointerEvent<HTMLDivElement>): CardPosition | null {
     const bounds = cardRef.current?.getBoundingClientRect();
     if (!bounds || !bounds.width || !bounds.height) return null;
+    const x = ((event.clientX - bounds.left) / bounds.width) * 100;
+    const y = ((event.clientY - bounds.top) / bounds.height) * 100;
     return {
-      x: Math.min(100, Math.max(0, ((event.clientX - bounds.left) / bounds.width) * 100)),
-      y: Math.min(100, Math.max(0, ((event.clientY - bounds.top) / bounds.height) * 100)),
+      x: Math.min(100, Math.max(0, Math.round(x / CARD_GRID_STEP) * CARD_GRID_STEP)),
+      y: Math.min(100, Math.max(0, Math.round(y / CARD_GRID_STEP) * CARD_GRID_STEP)),
     };
   }
 
@@ -179,6 +231,8 @@ export default function StudentCardDesigner({
           <ol>{(cardBackText || 'Keterangan kartu siswa').split(/\r?\n/).filter(Boolean).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}</ol>
         ) : element.key === 'qr' ? (
           <span>{element.preview}</span>
+        ) : element.key === 'name' ? (
+          <span>NAMA <b>:</b> <strong>Nama Siswa</strong></span>
         ) : (
           <span>{element.preview}</span>
         )}
@@ -191,6 +245,11 @@ export default function StudentCardDesigner({
       <div className="card-editor-side-tabs" role="group" aria-label="Pilih sisi kartu">
         <button type="button" className={side === 'front' ? 'button primary' : 'button'} onClick={() => { setSide('front'); setSelected('school_header'); }}>Sisi depan</button>
         <button type="button" className={side === 'back' ? 'button primary' : 'button'} onClick={() => { setSide('back'); setSelected('school_header'); }}>Sisi belakang</button>
+        <div className="card-editor-history" role="group" aria-label="Riwayat desain kartu">
+          <button type="button" className="button" disabled={disabled || history.past.length === 0} onClick={undo}>Undo</button>
+          <button type="button" className="button" disabled={disabled || history.future.length === 0} onClick={redo}>Redo</button>
+          <button type="button" className="button" disabled={disabled || JSON.stringify(design) === JSON.stringify(DEFAULT_STUDENT_CARD_DESIGN)} onClick={() => applyDesign(DEFAULT_STUDENT_CARD_DESIGN)}>Reset</button>
+        </div>
         <span>Ukuran kartu: <strong>8,6 × 5,4 cm</strong></span>
       </div>
       <div className="card-editor-workspace">
@@ -200,10 +259,16 @@ export default function StudentCardDesigner({
           style={cardStyle}
           aria-label={`Pratinjau kartu sisi ${side === 'front' ? 'depan' : 'belakang'}`}
         >
+          <div className="card-editor-grid" aria-hidden="true">
+            {dragPosition && <>
+              <span className="card-editor-guide-vertical" style={{ left: `${dragPosition.position.x}%` }} />
+              <span className="card-editor-guide-horizontal" style={{ top: `${dragPosition.position.y}%` }} />
+            </>}
+          </div>
           {elements.map(renderElement)}
         </div>
         <div className="card-editor-controls">
-          <p>Seret elemen pada kartu untuk mengubah posisinya. Gunakan tombol panah untuk penyesuaian presisi.</p>
+          <p>Seret elemen untuk mengubah posisi. Posisi akan mengikuti grid 2%; gunakan kolom X/Y untuk penyesuaian presisi.</p>
           <div className="card-editor-position-fields">
             <label>Posisi X (%)<input type="number" min={0} max={100} value={Math.round(selectedPosition.x)} disabled={disabled} onChange={(event) => updatePosition(selected, { ...selectedPosition, x: Number(event.target.value) })} /></label>
             <label>Posisi Y (%)<input type="number" min={0} max={100} value={Math.round(selectedPosition.y)} disabled={disabled} onChange={(event) => updatePosition(selected, { ...selectedPosition, y: Number(event.target.value) })} /></label>

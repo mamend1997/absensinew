@@ -543,9 +543,14 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .card-design-form textarea { min-height: 120px; resize: vertical; }
 .student-card-editor { display: grid; gap: 14px; }
 .card-editor-side-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.card-editor-history { display: flex; flex-wrap: wrap; gap: 6px; }
 .card-editor-side-tabs > span { margin-left: auto; color: #53647b; font-size: 12px; }
 .card-editor-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 260px); align-items: start; gap: 18px; }
 .card-editor-canvas { position: relative; width: 100%; max-width: 860px; aspect-ratio: 43 / 27; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 12px; background-position: center; background-repeat: no-repeat; background-size: cover; box-shadow: 0 5px 16px rgba(15, 23, 42, .12); }
+.card-editor-grid { position: absolute; z-index: 0; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgba(37, 99, 235, .09) 1px, transparent 1px), linear-gradient(to bottom, rgba(37, 99, 235, .09) 1px, transparent 1px), linear-gradient(to right, rgba(37, 99, 235, .16) 1px, transparent 1px), linear-gradient(to bottom, rgba(37, 99, 235, .16) 1px, transparent 1px); background-size: 2% 2%, 2% 2%, 10% 10%, 10% 10%; }
+.card-editor-guide-vertical, .card-editor-guide-horizontal { position: absolute; z-index: 1; display: block; border-color: #2563eb; border-style: dashed; opacity: .75; }
+.card-editor-guide-vertical { top: 0; bottom: 0; border-left-width: 1px; }
+.card-editor-guide-horizontal { right: 0; left: 0; border-top-width: 1px; }
 .card-editor-element { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; transform: translate(-50%, -50%); border: 1px dashed transparent; color: #172033; cursor: grab; outline: none; touch-action: none; user-select: none; }
 .card-editor-element:active { cursor: grabbing; }
 .card-editor-element.selected, .card-editor-element:focus-visible { z-index: 2; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .18); }
@@ -556,6 +561,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .card-editor-title { width: 92%; padding: 2px; font-size: clamp(8px, 1.35vw, 13px); font-weight: 800; text-align: center; text-decoration: underline; }
 .card-editor-photo { width: 19.8%; height: 42%; border-color: #9aa8ba; border-radius: 5px; background: rgba(245, 247, 250, .88); color: #64748b; font-size: clamp(7px, 1.05vw, 11px); }
 .card-editor-detail { width: 64%; min-height: 7%; justify-content: flex-start; border-radius: 3px; background: rgba(255, 255, 255, .72); padding: 1px 3px; font-size: clamp(6px, 1.05vw, 10px); text-align: left; }
+.card-editor-detail-name strong { font-size: clamp(7px, 1.3vw, 13px); font-weight: 800; }
 .card-editor-guidance { width: 58%; max-height: 68%; justify-content: flex-start; overflow: auto; background: rgba(255, 255, 255, .72); padding: 3px; font-size: clamp(6px, 1.05vw, 10px); line-height: 1.35; }
 .card-editor-guidance ol { margin: 0; padding-left: 1.2em; }
 .card-editor-qr { width: 19.8%; aspect-ratio: 1; border-color: #64748b; background: repeating-conic-gradient(#111 0% 25%, #fff 0% 50%) 0 / 8px 8px; color: transparent; }
