@@ -8,7 +8,7 @@ interface StudentCardHeaderEditorProps {
 }
 
 const HEADER_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-const MAX_HEADER_LOGO_BYTES = 400 * 1024;
+const MAX_HEADER_LOGO_BYTES = 1024 * 1024;
 
 export default function StudentCardHeaderEditor({
   header,
@@ -34,7 +34,7 @@ export default function StudentCardHeaderEditor({
       return;
     }
     if (file.size > MAX_HEADER_LOGO_BYTES) {
-      setFileError('Ukuran logo kop maksimal 400 KB.');
+      setFileError('Ukuran logo kop maksimal 1 MB.');
       return;
     }
     const reader = new FileReader();
@@ -58,7 +58,7 @@ export default function StudentCardHeaderEditor({
           disabled={disabled}
           onChange={(event) => uploadLogo(event.target.files?.[0])}
         />
-        <small>PNG, JPEG, atau WebP; maksimal 400 KB.</small>
+        <small>PNG, JPEG, atau WebP; maksimal 1 MB.</small>
       </label>
       {header.logo_data_url && (
         <div className="card-header-logo-preview">

@@ -263,8 +263,8 @@ function cardHeader(value) {
   let logoDataUrl = null;
   if (value.logo_data_url != null && value.logo_data_url !== '') {
     const { mimeType, data } = parseImageDataUrl(value.logo_data_url, 'Logo kop kartu');
-    if (data.length > 400 * 1024) {
-      throw fail(400, 'Ukuran logo kop kartu maksimal 400 KB.', 'VALIDATION_ERROR');
+    if (data.length > 1024 * 1024) {
+      throw fail(400, 'Ukuran logo kop kartu maksimal 1 MB.', 'VALIDATION_ERROR');
     }
     logoDataUrl = `data:${mimeType};base64,${data.toString('base64')}`;
   }

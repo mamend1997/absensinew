@@ -262,6 +262,9 @@ test('student birth details and gender persist when creating, editing, and impor
   };
   const statements = [];
   const participantPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC';
+  const largeHeaderLogoData = Buffer.alloc(500 * 1024);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(largeHeaderLogoData);
+  const largeHeaderLogo = `data:image/png;base64,${largeHeaderLogoData.toString('base64')}`;
   const oversizedPhotoData = Buffer.alloc(250 * 1024 + 1);
   Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(oversizedPhotoData);
   const oversizedPhoto = `data:image/png;base64,${oversizedPhotoData.toString('base64')}`;
@@ -524,7 +527,7 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(brandingGetResult.branding.card_design.back.text_styles.title.font_size_pt, 9);
     const updatedCardDesign = {
       header: {
-        logo_data_url: participantPhoto,
+        logo_data_url: largeHeaderLogo,
         lines: [
           { text: 'Sekolah Uji', font_size_pt: 12, bold: true, italic: false },
           { text: 'NPSN 12345678', font_size_pt: 7, bold: false, italic: true },
@@ -577,6 +580,7 @@ test('student birth details and gender persist when creating, editing, and impor
     const brandingPutResult = await brandingPutResponse.json();
     assert.equal(brandingPutResult.branding.card_back_text, 'Dibawa setiap hari.\nDikembalikan jika ditemukan.');
     assert.equal(brandingPutResult.branding.card_design.header.lines.length, 5);
+    assert.equal(brandingPutResult.branding.card_design.header.logo_data_url, largeHeaderLogo);
     assert.equal(brandingPutResult.branding.card_design.header.lines[1].italic, true);
     assert.equal(brandingPutResult.branding.card_design.front.text_styles.title.font_size_pt, 9);
     assert.deepEqual(brandingPutResult.branding.card_design.front.positions.photo, { x: 16, y: 62 });
