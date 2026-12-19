@@ -29,11 +29,11 @@ const FRONT_ELEMENTS: CardElementOption[] = [
   { key: 'school_header', label: 'Identitas sekolah', preview: '', className: 'card-editor-school' },
   { key: 'title', label: 'Judul kartu', preview: 'KARTU TANDA PELAJAR', className: 'card-editor-title' },
   { key: 'photo', label: 'Foto siswa', preview: 'FOTO 3 × 4', className: 'card-editor-photo' },
-  { key: 'name', label: 'Nama', preview: 'NAMA : Nama Siswa', className: 'card-editor-detail card-editor-detail-name' },
+  { key: 'name', label: 'Nama', preview: 'Nama : Nama Siswa', className: 'card-editor-detail card-editor-detail-name' },
   { key: 'nisn', label: 'NISN', preview: 'NISN : 1234567890', className: 'card-editor-detail' },
   { key: 'birth', label: 'Tempat, tanggal lahir', preview: 'TTL : Bandung, 1 Januari 2010', className: 'card-editor-detail' },
-  { key: 'gender', label: 'Jenis kelamin', preview: 'JENIS KELAMIN : Laki-laki', className: 'card-editor-detail' },
-  { key: 'address', label: 'Alamat', preview: 'ALAMAT : Jalan Contoh', className: 'card-editor-detail' },
+  { key: 'gender', label: 'Jenis kelamin', preview: 'Jenis Kelamin : Laki-laki', className: 'card-editor-detail' },
+  { key: 'address', label: 'Alamat', preview: 'Alamat : Jalan Contoh', className: 'card-editor-detail' },
 ];
 
 const BACK_ELEMENTS: CardElementOption[] = [
@@ -298,7 +298,7 @@ export default function StudentCardDesigner({
         ) : element.key === 'qr' ? (
           <span>{element.preview}</span>
         ) : element.key === 'name' ? (
-          <span>NAMA <b>:</b> <strong style={{ fontWeight: textStyle?.bold ? 800 : 400, fontStyle: textStyle?.italic ? 'italic' : 'normal' }}>Nama Siswa</strong></span>
+          <span>Nama <b>:</b> <strong style={{ fontWeight: textStyle?.bold ? 800 : 400, fontStyle: textStyle?.italic ? 'italic' : 'normal' }}>Nama Siswa</strong></span>
         ) : (
           <span>{element.preview}</span>
         )}

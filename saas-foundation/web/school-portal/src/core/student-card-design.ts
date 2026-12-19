@@ -43,6 +43,13 @@ const regularTextStyle = (font_size_pt: number): CardTextStyle => ({
   italic: false,
 });
 
+const LEGACY_DEFAULT_TEXT_STYLES: Record<string, CardTextStyle> = {
+  title: { font_size_pt: 6.2, bold: true, italic: false },
+  name: { font_size_pt: 6, bold: true, italic: false },
+  gender: { font_size_pt: 4.5, bold: false, italic: false },
+  address: { font_size_pt: 4.5, bold: false, italic: false },
+};
+
 export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
   width_cm: 8.6,
   height_cm: 5.4,
@@ -64,12 +71,12 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
       address: { x: 60, y: 84 },
     },
     text_styles: {
-      title: { font_size_pt: 6.2, bold: true, italic: false },
-      name: { font_size_pt: 6, bold: true, italic: false },
+      title: { font_size_pt: 12, bold: true, italic: false },
+      name: regularTextStyle(6),
       nisn: regularTextStyle(4.5),
       birth: regularTextStyle(4.5),
-      gender: regularTextStyle(4.5),
-      address: regularTextStyle(4.5),
+      gender: regularTextStyle(6),
+      address: regularTextStyle(6),
     },
     qr_size_mm: 17,
   },
@@ -86,7 +93,7 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
       qr: { x: 83, y: 64 },
     },
     text_styles: {
-      title: { font_size_pt: 6.2, bold: true, italic: false },
+      title: { font_size_pt: 12, bold: true, italic: false },
       guidance: regularTextStyle(4.7),
     },
     qr_size_mm: 17,
@@ -158,7 +165,13 @@ function normalizedSide(
     text_styles: Object.fromEntries(
       Object.entries(fallback.text_styles).map(([key, textStyle]) => [
         key,
-        normalizedTextStyle(textStyles[key], textStyle),
+        isRecord(textStyles[key]) &&
+          LEGACY_DEFAULT_TEXT_STYLES[key] &&
+          Number(textStyles[key].font_size_pt) === LEGACY_DEFAULT_TEXT_STYLES[key].font_size_pt &&
+          textStyles[key].bold === LEGACY_DEFAULT_TEXT_STYLES[key].bold &&
+          textStyles[key].italic === LEGACY_DEFAULT_TEXT_STYLES[key].italic
+          ? textStyle
+          : normalizedTextStyle(textStyles[key], textStyle),
       ]),
     ),
     qr_size_mm: Number.isFinite(qrSize) ? Math.min(35, Math.max(10, qrSize)) : fallback.qr_size_mm,

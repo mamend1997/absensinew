@@ -126,11 +126,11 @@ export async function renderStudentCards(
         ? `<img class="student-photo" src="${escapeHtml(student.photo_data)}" alt="">`
         : '<div class="student-photo photo-empty">FOTO 3 × 4</div>';
       const details = [
-        ['name', 'NAMA', student.name],
+        ['name', 'Nama', student.name],
         ['nisn', 'NISN', student.nisn || '—'],
         ['birth', 'TTL', [student.birth_place, formatBirthDate(student.birth_date)].filter(Boolean).join(', ') || '—'],
-        ['gender', 'JENIS KELAMIN', student.gender || '—'],
-        ['address', 'ALAMAT', student.address || '—'],
+        ['gender', 'Jenis Kelamin', student.gender || '—'],
+        ['address', 'Alamat', student.address || '—'],
       ].map(([key, label, value]) => `<div class="detail-row detail-${key} card-positioned" style="${positionStyle(branding.card_design.front, key)};${textStyle(branding.card_design.front, key)}"><span>${label}</span><b>:</b><strong>${escapeHtml(value)}</strong></div>`).join('');
       const rules = backText.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
 

@@ -206,12 +206,12 @@ const DEFAULT_CARD_DESIGN = {
       address: { x: 60, y: 84 },
     },
     text_styles: {
-      title: { font_size_pt: 6.2, bold: true, italic: false },
-      name: { font_size_pt: 6, bold: true, italic: false },
+      title: { font_size_pt: 12, bold: true, italic: false },
+      name: { font_size_pt: 6, bold: false, italic: false },
       nisn: { font_size_pt: 4.5, bold: false, italic: false },
       birth: { font_size_pt: 4.5, bold: false, italic: false },
-      gender: { font_size_pt: 4.5, bold: false, italic: false },
-      address: { font_size_pt: 4.5, bold: false, italic: false },
+      gender: { font_size_pt: 6, bold: false, italic: false },
+      address: { font_size_pt: 6, bold: false, italic: false },
     },
     qr_size_mm: 17,
   },
@@ -228,11 +228,18 @@ const DEFAULT_CARD_DESIGN = {
       qr: { x: 83, y: 64 },
     },
     text_styles: {
-      title: { font_size_pt: 6.2, bold: true, italic: false },
+      title: { font_size_pt: 12, bold: true, italic: false },
       guidance: { font_size_pt: 4.7, bold: false, italic: false },
     },
     qr_size_mm: 17,
   },
+};
+
+const LEGACY_DEFAULT_CARD_TEXT_STYLES = {
+  title: { font_size_pt: 6.2, bold: true, italic: false },
+  name: { font_size_pt: 6, bold: true, italic: false },
+  gender: { font_size_pt: 4.5, bold: false, italic: false },
+  address: { font_size_pt: 4.5, bold: false, italic: false },
 };
 
 function cardBackText(value) {
@@ -335,11 +342,18 @@ function cardDesign(value) {
           typeof style.bold !== 'boolean' || typeof style.italic !== 'boolean') {
         throw fail(400, `Format teks ${key} tidak valid.`, 'VALIDATION_ERROR');
       }
-      textStyles[key] = {
+      const legacyDefault = LEGACY_DEFAULT_CARD_TEXT_STYLES[key];
+      const usesLegacyDefault = legacyDefault &&
+        style.font_size_pt === legacyDefault.font_size_pt &&
+        style.bold === legacyDefault.bold &&
+        style.italic === legacyDefault.italic;
+      textStyles[key] = usesLegacyDefault
+        ? fallback.text_styles[key]
+        : {
         font_size_pt: style.font_size_pt,
         bold: style.bold,
         italic: style.italic,
-      };
+        };
     }
     const qrSize = side.qr_size_mm ?? fallback.qr_size_mm;
     if (!Number.isFinite(qrSize) || qrSize < 10 || qrSize > 35) {

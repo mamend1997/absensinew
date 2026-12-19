@@ -505,6 +505,17 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(brandingGetResult.branding.card_design.width_cm, 8.6);
     assert.equal(brandingGetResult.branding.card_design.height_cm, 5.4);
     assert.equal(brandingGetResult.branding.card_design.front.show_header, true);
+    assert.equal(brandingGetResult.branding.card_design.front.text_styles.title.font_size_pt, 12);
+    assert.deepEqual(brandingGetResult.branding.card_design.front.text_styles.name, {
+      font_size_pt: 6, bold: false, italic: false,
+    });
+    assert.deepEqual(brandingGetResult.branding.card_design.front.text_styles.gender, {
+      font_size_pt: 6, bold: false, italic: false,
+    });
+    assert.deepEqual(brandingGetResult.branding.card_design.front.text_styles.address, {
+      font_size_pt: 6, bold: false, italic: false,
+    });
+    assert.equal(brandingGetResult.branding.card_design.back.text_styles.title.font_size_pt, 12);
     const updatedCardDesign = {
       header: {
         logo_data_url: participantPhoto,
@@ -523,13 +534,22 @@ test('student birth details and gender persist when creating, editing, and impor
         footer_end_color: '#654321',
         show_header: false,
         positions: { photo: { x: 18, y: 62 } },
-        text_styles: { name: { font_size_pt: 8, bold: true, italic: true } },
+        text_styles: {
+          title: { font_size_pt: 6.2, bold: true, italic: false },
+          name: { font_size_pt: 6, bold: true, italic: false },
+          nisn: { font_size_pt: 8, bold: true, italic: true },
+          gender: { font_size_pt: 4.5, bold: false, italic: false },
+          address: { font_size_pt: 4.5, bold: false, italic: false },
+        },
       },
       back: {
         background_color: '#fff7ed',
         show_header: false,
         positions: { qr: { x: 82, y: 65 } },
-        text_styles: { guidance: { font_size_pt: 7, bold: true, italic: false } },
+        text_styles: {
+          title: { font_size_pt: 6.2, bold: true, italic: false },
+          guidance: { font_size_pt: 7, bold: true, italic: false },
+        },
         qr_size_mm: 25,
       },
     };
@@ -550,6 +570,16 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(brandingPutResult.branding.card_back_text, 'Dibawa setiap hari.\nDikembalikan jika ditemukan.');
     assert.equal(brandingPutResult.branding.card_design.header.lines.length, 5);
     assert.equal(brandingPutResult.branding.card_design.header.lines[1].italic, true);
+    assert.equal(brandingPutResult.branding.card_design.front.text_styles.title.font_size_pt, 12);
+    assert.deepEqual(brandingPutResult.branding.card_design.front.text_styles.name, {
+      font_size_pt: 6, bold: false, italic: false,
+    });
+    assert.deepEqual(brandingPutResult.branding.card_design.front.text_styles.nisn, {
+      font_size_pt: 8, bold: true, italic: true,
+    });
+    assert.deepEqual(brandingPutResult.branding.card_design.back.text_styles.title, {
+      font_size_pt: 12, bold: true, italic: false,
+    });
     const invalidCardDesignResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/branding`,
       {
@@ -579,8 +609,10 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.deepEqual(savedBranding.branding.card_design.front.positions.photo, { x: 18, y: 62 });
     assert.equal(savedBranding.branding.card_design.front.show_header, false);
     assert.deepEqual(savedBranding.branding.card_design.front.text_styles.name, {
-      font_size_pt: 8, bold: true, italic: true,
+      font_size_pt: 6, bold: false, italic: false,
     });
+    assert.equal(savedBranding.branding.card_design.front.text_styles.gender.font_size_pt, 6);
+    assert.equal(savedBranding.branding.card_design.front.text_styles.address.font_size_pt, 6);
     assert.deepEqual(savedBranding.branding.card_design.back.positions.qr, { x: 82, y: 65 });
     assert.equal(savedBranding.branding.card_design.back.qr_size_mm, 25);
   } finally {
