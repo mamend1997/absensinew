@@ -505,7 +505,11 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(brandingGetResult.branding.card_design.width_cm, 8.6);
     assert.equal(brandingGetResult.branding.card_design.height_cm, 5.4);
     assert.equal(brandingGetResult.branding.card_design.front.show_header, true);
-    assert.equal(brandingGetResult.branding.card_design.front.text_styles.title.font_size_pt, 12);
+    assert.equal(brandingGetResult.branding.card_design.front.text_styles.title.font_size_pt, 9);
+    assert.deepEqual(brandingGetResult.branding.card_design.front.positions.photo, { x: 16, y: 62 });
+    assert.equal(brandingGetResult.branding.card_design.front.qr_size_mm, 21);
+    assert.equal(brandingGetResult.branding.card_design.back.text_styles.guidance.font_size_pt, 6);
+    assert.equal(brandingGetResult.branding.card_design.back.qr_size_mm, 21);
     assert.deepEqual(brandingGetResult.branding.card_design.front.text_styles.name, {
       font_size_pt: 6, bold: false, italic: false,
     });
@@ -517,7 +521,7 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.deepEqual(brandingGetResult.branding.card_design.front.text_styles.address, {
       font_size_pt: 6, bold: false, italic: false,
     });
-    assert.equal(brandingGetResult.branding.card_design.back.text_styles.title.font_size_pt, 12);
+    assert.equal(brandingGetResult.branding.card_design.back.text_styles.title.font_size_pt, 9);
     const updatedCardDesign = {
       header: {
         logo_data_url: participantPhoto,
@@ -535,9 +539,10 @@ test('student birth details and gender persist when creating, editing, and impor
         footer_start_color: '#123456',
         footer_end_color: '#654321',
         show_header: false,
-        positions: { photo: { x: 18, y: 62 } },
+        positions: { photo: { x: 13, y: 66 } },
+        qr_size_mm: 17,
         text_styles: {
-          title: { font_size_pt: 6.2, bold: true, italic: false },
+          title: { font_size_pt: 12, bold: true, italic: false },
           name: { font_size_pt: 6, bold: true, italic: false },
           nisn: { font_size_pt: 4.5, bold: false, italic: false },
           birth: { font_size_pt: 4.5, bold: false, italic: false },
@@ -551,7 +556,7 @@ test('student birth details and gender persist when creating, editing, and impor
         positions: { qr: { x: 82, y: 65 } },
         text_styles: {
           title: { font_size_pt: 6.2, bold: true, italic: false },
-          guidance: { font_size_pt: 7, bold: true, italic: false },
+          guidance: { font_size_pt: 4.7, bold: false, italic: false },
         },
         qr_size_mm: 25,
       },
@@ -573,7 +578,10 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(brandingPutResult.branding.card_back_text, 'Dibawa setiap hari.\nDikembalikan jika ditemukan.');
     assert.equal(brandingPutResult.branding.card_design.header.lines.length, 5);
     assert.equal(brandingPutResult.branding.card_design.header.lines[1].italic, true);
-    assert.equal(brandingPutResult.branding.card_design.front.text_styles.title.font_size_pt, 12);
+    assert.equal(brandingPutResult.branding.card_design.front.text_styles.title.font_size_pt, 9);
+    assert.deepEqual(brandingPutResult.branding.card_design.front.positions.photo, { x: 16, y: 62 });
+    assert.equal(brandingPutResult.branding.card_design.front.qr_size_mm, 21);
+    assert.equal(brandingPutResult.branding.card_design.back.text_styles.guidance.font_size_pt, 6);
     assert.deepEqual(brandingPutResult.branding.card_design.front.text_styles.name, {
       font_size_pt: 6, bold: false, italic: false,
     });
@@ -583,7 +591,7 @@ test('student birth details and gender persist when creating, editing, and impor
       font_size_pt: 8, bold: true, italic: true,
     });
     assert.deepEqual(brandingPutResult.branding.card_design.back.text_styles.title, {
-      font_size_pt: 12, bold: true, italic: false,
+      font_size_pt: 9, bold: true, italic: false,
     });
     const invalidCardDesignResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/branding`,
@@ -611,7 +619,8 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(savedBranding.branding.card_design.front.background_image_data_url, participantPhoto);
     assert.equal(savedBranding.branding.card_design.front.footer_start_color, '#123456');
     assert.equal(savedBranding.branding.card_design.front.footer_end_color, '#654321');
-    assert.deepEqual(savedBranding.branding.card_design.front.positions.photo, { x: 18, y: 62 });
+    assert.deepEqual(savedBranding.branding.card_design.front.positions.photo, { x: 16, y: 62 });
+    assert.equal(savedBranding.branding.card_design.front.qr_size_mm, 21);
     assert.equal(savedBranding.branding.card_design.front.show_header, false);
     assert.deepEqual(savedBranding.branding.card_design.front.text_styles.name, {
       font_size_pt: 6, bold: false, italic: false,

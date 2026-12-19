@@ -548,7 +548,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .card-editor-workspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 18px; }
 .card-editor-canvas { position: relative; width: 100%; max-width: 860px; aspect-ratio: 43 / 27; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 12px; background-position: center; background-repeat: no-repeat; background-size: cover; box-shadow: 0 5px 16px rgba(15, 23, 42, .12); }
 .card-editor-grid { position: absolute; z-index: 0; inset: 0; pointer-events: none; background-image: linear-gradient(to right, rgba(37, 99, 235, .09) 1px, transparent 1px), linear-gradient(to bottom, rgba(37, 99, 235, .09) 1px, transparent 1px), linear-gradient(to right, rgba(37, 99, 235, .16) 1px, transparent 1px), linear-gradient(to bottom, rgba(37, 99, 235, .16) 1px, transparent 1px); background-size: 2% 2%, 2% 2%, 10% 10%, 10% 10%; }
-.card-editor-footer { position: absolute; z-index: 0; right: 0; bottom: 0; left: 0; height: 2.8%; pointer-events: none; }
+.card-editor-footer { position: absolute; z-index: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 17%; pointer-events: none; }
 .card-editor-guide-vertical, .card-editor-guide-horizontal { position: absolute; z-index: 1; display: block; border-color: #2563eb; border-style: dashed; opacity: .75; }
 .card-editor-guide-vertical { top: 0; bottom: 0; border-left-width: 1px; }
 .card-editor-guide-horizontal { right: 0; left: 0; border-top-width: 1px; }

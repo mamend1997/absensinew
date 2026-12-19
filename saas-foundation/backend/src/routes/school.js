@@ -198,7 +198,7 @@ const DEFAULT_CARD_DESIGN = {
     positions: {
       school_header: { x: 50, y: 13 },
       title: { x: 50, y: 29 },
-      photo: { x: 13, y: 66 },
+      photo: { x: 16, y: 62 },
       name: { x: 60, y: 42 },
       nisn: { x: 60, y: 53 },
       birth: { x: 60, y: 63 },
@@ -206,14 +206,14 @@ const DEFAULT_CARD_DESIGN = {
       address: { x: 60, y: 84 },
     },
     text_styles: {
-      title: { font_size_pt: 12, bold: true, italic: false },
+      title: { font_size_pt: 9, bold: true, italic: false },
       name: { font_size_pt: 6, bold: false, italic: false },
       nisn: { font_size_pt: 6, bold: false, italic: false },
       birth: { font_size_pt: 6, bold: false, italic: false },
       gender: { font_size_pt: 6, bold: false, italic: false },
       address: { font_size_pt: 6, bold: false, italic: false },
     },
-    qr_size_mm: 17,
+    qr_size_mm: 21,
   },
   back: {
     background_color: '#ffffff',
@@ -228,20 +228,24 @@ const DEFAULT_CARD_DESIGN = {
       qr: { x: 83, y: 64 },
     },
     text_styles: {
-      title: { font_size_pt: 12, bold: true, italic: false },
-      guidance: { font_size_pt: 4.7, bold: false, italic: false },
+      title: { font_size_pt: 9, bold: true, italic: false },
+      guidance: { font_size_pt: 6, bold: false, italic: false },
     },
-    qr_size_mm: 17,
+    qr_size_mm: 21,
   },
 };
 
 const LEGACY_DEFAULT_CARD_TEXT_STYLES = {
-  title: { font_size_pt: 6.2, bold: true, italic: false },
-  name: { font_size_pt: 6, bold: true, italic: false },
-  nisn: { font_size_pt: 4.5, bold: false, italic: false },
-  birth: { font_size_pt: 4.5, bold: false, italic: false },
-  gender: { font_size_pt: 4.5, bold: false, italic: false },
-  address: { font_size_pt: 4.5, bold: false, italic: false },
+  title: [
+    { font_size_pt: 6.2, bold: true, italic: false },
+    { font_size_pt: 12, bold: true, italic: false },
+  ],
+  name: [{ font_size_pt: 6, bold: true, italic: false }],
+  nisn: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  birth: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  gender: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  address: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  guidance: [{ font_size_pt: 4.7, bold: false, italic: false }],
 };
 
 function cardBackText(value) {
@@ -329,6 +333,7 @@ function cardDesign(value) {
           position.x < 0 || position.x > 100 || position.y < 0 || position.y > 100) {
         throw fail(400, `Posisi elemen kartu ${key} tidak valid.`, 'VALIDATION_ERROR');
       }
+      if (key === 'photo' && position.x === 13 && position.y === 66) continue;
       positions[key] = { x: position.x, y: position.y };
     }
     const suppliedTextStyles = side.text_styles ?? {};
@@ -344,11 +349,11 @@ function cardDesign(value) {
           typeof style.bold !== 'boolean' || typeof style.italic !== 'boolean') {
         throw fail(400, `Format teks ${key} tidak valid.`, 'VALIDATION_ERROR');
       }
-      const legacyDefault = LEGACY_DEFAULT_CARD_TEXT_STYLES[key];
-      const usesLegacyDefault = legacyDefault &&
+      const legacyDefaults = LEGACY_DEFAULT_CARD_TEXT_STYLES[key] ?? [];
+      const usesLegacyDefault = legacyDefaults.some((legacyDefault) =>
         style.font_size_pt === legacyDefault.font_size_pt &&
         style.bold === legacyDefault.bold &&
-        style.italic === legacyDefault.italic;
+        style.italic === legacyDefault.italic);
       textStyles[key] = usesLegacyDefault
         ? fallback.text_styles[key]
         : {
@@ -357,7 +362,7 @@ function cardDesign(value) {
         italic: style.italic,
         };
     }
-    const qrSize = side.qr_size_mm ?? fallback.qr_size_mm;
+    const qrSize = side.qr_size_mm === 17 ? fallback.qr_size_mm : side.qr_size_mm ?? fallback.qr_size_mm;
     if (!Number.isFinite(qrSize) || qrSize < 10 || qrSize > 35) {
       throw fail(400, 'Ukuran QR kartu harus antara 10 sampai 35 mm.', 'VALIDATION_ERROR');
     }

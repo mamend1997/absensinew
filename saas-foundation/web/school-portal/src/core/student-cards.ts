@@ -72,7 +72,10 @@ function cardFooterHtml(side: StudentCardDesignSide) {
   const endColor = /^#[0-9a-f]{6}$/i.test(side.footer_end_color)
     ? side.footer_end_color
     : '#f26e0d';
-  return `<footer class="card-footer" style="background:linear-gradient(90deg,${startColor} 0 34%,${endColor} 34% 100%)"></footer>`;
+  return `<svg class="card-footer" viewBox="0 0 860 90" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 28 C100 56 184 45 280 24 C388 0 466 18 564 43 C674 72 770 45 860 18 V90 H0Z" fill="${startColor}"/>
+    <path d="M0 55 C110 78 210 66 314 47 C426 26 506 40 604 62 C706 84 792 63 860 45 V90 H0Z" fill="${endColor}"/>
+  </svg>`;
 }
 
 function textStyle(side: StudentCardDesignSide, key: string) {
@@ -161,7 +164,7 @@ export async function renderStudentCards(
     body{background:#e8e8e8}.sheet{width:194mm;height:281mm;margin:10mm auto;display:grid;grid-template-columns:1fr;grid-template-rows:repeat(5,54mm);align-content:center;justify-items:center;gap:1.25mm;break-after:page;page-break-after:always}
     .sheet:last-child{break-after:auto;page-break-after:auto}.card-pair{width:174mm;height:54mm;display:grid;grid-template-columns:86mm 86mm;gap:2mm}
     .student-card{position:relative;width:86mm;height:54mm;overflow:hidden;border:.35mm solid #ed7a13;border-radius:2mm;background-color:#fff;background-position:center;background-repeat:no-repeat;background-size:cover}
-    .card-positioned{position:absolute;transform:translate(-50%,-50%)}
+    .card-positioned{position:absolute;z-index:1;transform:translate(-50%,-50%)}
     .card-header{width:92%;height:12mm;display:flex;align-items:center;gap:1.5mm;padding:1mm 2mm;border-radius:1.5mm;background:linear-gradient(108deg,#f36d0d,#ffa212);color:#fff}
     .school-logo{width:8mm;height:8mm;flex:0 0 8mm;object-fit:contain}.logo-empty{display:grid;place-items:center;border:.3mm solid rgba(255,255,255,.8);border-radius:50%;font-size:4pt;font-weight:700}
     .school-title{display:flex;min-width:0;flex-direction:column;overflow:hidden;line-height:1.05}.school-title span{overflow:hidden;max-width:100%;text-overflow:ellipsis;white-space:nowrap}
@@ -170,7 +173,7 @@ export async function renderStudentCards(
     .detail-row{width:64%;display:grid;grid-template-columns:15mm 1.5mm minmax(0,1fr);gap:1.25px;align-items:start;font-size:4.5pt;line-height:1.1;text-align:left}
     .detail-row span,.detail-row b,.detail-row strong{font-weight:inherit}.detail-row strong{min-width:0;overflow-wrap:anywhere}
     .detail-name{font-size:6pt;line-height:1.05}
-    .card-footer{position:absolute;right:0;bottom:0;left:0;height:1.5mm}
+    .card-footer{position:absolute;z-index:0;right:0;bottom:0;left:0;width:100%;height:9mm;pointer-events:none}
     .back-guidance{width:58%;max-height:68%;overflow:hidden;text-align:left}.back-guidance ol{margin:0;padding-left:4mm;font-size:inherit;line-height:1.35}.back-guidance li{padding-left:.4mm;margin-bottom:.6mm}
     .card-qr{width:17mm;height:17mm;object-fit:contain}
     @media screen{.sheet{background:#fff;box-shadow:0 2mm 8mm rgba(0,0,0,.2)}}

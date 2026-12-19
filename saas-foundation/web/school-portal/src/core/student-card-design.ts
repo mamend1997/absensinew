@@ -43,13 +43,17 @@ const regularTextStyle = (font_size_pt: number): CardTextStyle => ({
   italic: false,
 });
 
-const LEGACY_DEFAULT_TEXT_STYLES: Record<string, CardTextStyle> = {
-  title: { font_size_pt: 6.2, bold: true, italic: false },
-  name: { font_size_pt: 6, bold: true, italic: false },
-  nisn: { font_size_pt: 4.5, bold: false, italic: false },
-  birth: { font_size_pt: 4.5, bold: false, italic: false },
-  gender: { font_size_pt: 4.5, bold: false, italic: false },
-  address: { font_size_pt: 4.5, bold: false, italic: false },
+const LEGACY_DEFAULT_TEXT_STYLES: Record<string, CardTextStyle[]> = {
+  title: [
+    { font_size_pt: 6.2, bold: true, italic: false },
+    { font_size_pt: 12, bold: true, italic: false },
+  ],
+  name: [{ font_size_pt: 6, bold: true, italic: false }],
+  nisn: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  birth: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  gender: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  address: [{ font_size_pt: 4.5, bold: false, italic: false }],
+  guidance: [{ font_size_pt: 4.7, bold: false, italic: false }],
 };
 
 export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
@@ -65,7 +69,7 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
     positions: {
       school_header: { x: 50, y: 13 },
       title: { x: 50, y: 29 },
-      photo: { x: 13, y: 66 },
+      photo: { x: 16, y: 62 },
       name: { x: 60, y: 42 },
       nisn: { x: 60, y: 53 },
       birth: { x: 60, y: 63 },
@@ -73,14 +77,14 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
       address: { x: 60, y: 84 },
     },
     text_styles: {
-      title: { font_size_pt: 12, bold: true, italic: false },
+      title: { font_size_pt: 9, bold: true, italic: false },
       name: regularTextStyle(6),
       nisn: regularTextStyle(6),
       birth: regularTextStyle(6),
       gender: regularTextStyle(6),
       address: regularTextStyle(6),
     },
-    qr_size_mm: 17,
+    qr_size_mm: 21,
   },
   back: {
     background_color: '#ffffff',
@@ -95,10 +99,10 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
       qr: { x: 83, y: 64 },
     },
     text_styles: {
-      title: { font_size_pt: 12, bold: true, italic: false },
-      guidance: regularTextStyle(4.7),
+      title: { font_size_pt: 9, bold: true, italic: false },
+      guidance: regularTextStyle(6),
     },
-    qr_size_mm: 17,
+    qr_size_mm: 21,
   },
 };
 
@@ -161,22 +165,31 @@ function normalizedSide(
     positions: Object.fromEntries(
       Object.entries(fallback.positions).map(([key, position]) => [
         key,
-        normalizedPosition(positions[key], position),
+        key === 'photo' &&
+          isRecord(positions[key]) &&
+          Number(positions[key].x) === 13 &&
+          Number(positions[key].y) === 66
+          ? position
+          : normalizedPosition(positions[key], position),
       ]),
     ),
     text_styles: Object.fromEntries(
-      Object.entries(fallback.text_styles).map(([key, textStyle]) => [
-        key,
-        isRecord(textStyles[key]) &&
-          LEGACY_DEFAULT_TEXT_STYLES[key] &&
-          Number(textStyles[key].font_size_pt) === LEGACY_DEFAULT_TEXT_STYLES[key].font_size_pt &&
-          textStyles[key].bold === LEGACY_DEFAULT_TEXT_STYLES[key].bold &&
-          textStyles[key].italic === LEGACY_DEFAULT_TEXT_STYLES[key].italic
-          ? textStyle
-          : normalizedTextStyle(textStyles[key], textStyle),
-      ]),
+      Object.entries(fallback.text_styles).map(([key, textStyle]) => {
+        const candidate = textStyles[key];
+        const usesLegacyDefault = isRecord(candidate) &&
+          (LEGACY_DEFAULT_TEXT_STYLES[key] ?? []).some((legacyStyle) =>
+            Number(candidate.font_size_pt) === legacyStyle.font_size_pt &&
+            candidate.bold === legacyStyle.bold &&
+            candidate.italic === legacyStyle.italic);
+        return [
+          key,
+          usesLegacyDefault ? textStyle : normalizedTextStyle(candidate, textStyle),
+        ];
+      }),
     ),
-    qr_size_mm: Number.isFinite(qrSize) ? Math.min(35, Math.max(10, qrSize)) : fallback.qr_size_mm,
+    qr_size_mm: !Number.isFinite(qrSize) || qrSize === 17
+      ? fallback.qr_size_mm
+      : Math.min(35, Math.max(10, qrSize)),
   };
 }
 

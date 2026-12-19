@@ -332,13 +332,10 @@ export default function StudentCardDesigner({
             </>}
           </div>
           {!sideDesign.background_image_data_url && (
-            <div
-              className="card-editor-footer"
-              style={{
-                background: `linear-gradient(90deg, ${sideDesign.footer_start_color} 0 34%, ${sideDesign.footer_end_color} 34% 100%)`,
-              }}
-              aria-hidden="true"
-            />
+            <svg className="card-editor-footer" viewBox="0 0 860 90" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 28 C100 56 184 45 280 24 C388 0 466 18 564 43 C674 72 770 45 860 18 V90 H0Z" fill={sideDesign.footer_start_color} />
+              <path d="M0 55 C110 78 210 66 314 47 C426 26 506 40 604 62 C706 84 792 63 860 45 V90 H0Z" fill={sideDesign.footer_end_color} />
+            </svg>
           )}
           {elements.filter((element) => element.key !== 'school_header' || sideDesign.show_header).map(renderElement)}
         </div>
@@ -386,10 +383,10 @@ export default function StudentCardDesigner({
           </label>
           {sideDesign.background_image_data_url && <button type="button" className="button danger small" disabled={disabled} onClick={() => updateSide({ ...sideDesign, background_image_data_url: null })}>Hapus gambar latar</button>}
           <div className="card-editor-footer-colors">
-            <h3>Warna garis bawah</h3>
-            {sideDesign.background_image_data_url && <small>Garis bawah otomatis disembunyikan saat latar custom dipakai.</small>}
-            <label>Warna kiri<input type="color" value={sideDesign.footer_start_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, footer_start_color: event.target.value })} /></label>
-            <label>Warna kanan<input type="color" value={sideDesign.footer_end_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, footer_end_color: event.target.value })} /></label>
+            <h3>Warna wave bawah</h3>
+            {sideDesign.background_image_data_url && <small>Wave otomatis disembunyikan saat latar custom dipakai.</small>}
+            <label>Warna wave 1<input type="color" value={sideDesign.footer_start_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, footer_start_color: event.target.value })} /></label>
+            <label>Warna wave 2<input type="color" value={sideDesign.footer_end_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, footer_end_color: event.target.value })} /></label>
           </div>
           {fileError && <p className="card-editor-error" role="alert">{fileError}</p>}
         </div>
