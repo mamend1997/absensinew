@@ -246,7 +246,7 @@ button:not(:disabled):active,
 .alert.error { border: 1px solid #f3ceca; background: #fff1ef; color: #8d322a; }
 .alert.success { border: 1px solid #cce7d4; background: #effaf2; color: #21633d; }
 .alert.warning { border: 1px solid #efdba6; background: #fff9e9; color: #765818; }
-.toast-layer { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(5, 13, 20, .2); pointer-events: none; }
+.toast-layer { position: fixed; inset: 0; z-index: 11000; display: grid; place-items: center; padding: 20px; background: rgba(5, 13, 20, .2); pointer-events: none; }
 .toast-popup { display: flex; width: min(440px, calc(100vw - 36px)); align-items: center; gap: 14px; border: 1px solid; border-radius: 17px; padding: 20px 18px; box-shadow: 0 22px 80px rgba(0,0,0,.32); font-size: 14px; font-weight: 600; line-height: 1.5; pointer-events: auto; animation: toast-life 3s ease-out forwards; }
 .toast-popup.error { border-color: #f0b5ae; background: #fff3f1; color: #8d322a; }
 .toast-popup.success { border-color: #9ed5ad; background: #f1fff4; color: #21633d; }

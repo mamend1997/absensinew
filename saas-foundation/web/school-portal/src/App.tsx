@@ -5942,7 +5942,7 @@ export default function App() {
       const workbook = new ExcelJS.Workbook();
       const participantSheet = workbook.addWorksheet('Siswa');
       participantSheet.columns = [
-        { header: 'Nama', key: 'full_name', width: 32 },
+        { header: 'Nama Lengkap', key: 'full_name', width: 32 },
         { header: 'NISN', key: 'nisn', width: 20, style: { numFmt: '@' } },
         { header: 'Tempat Lahir', key: 'birth_place', width: 24 },
         { header: 'Tanggal Lahir', key: 'birth_date', width: 18, style: { numFmt: 'yyyy-mm-dd' } },
@@ -6430,7 +6430,7 @@ export default function App() {
       const findColumn = (...names: string[]) =>
         names.map((name) => headerColumns.get(name)).find((column) => column !== undefined);
       const codeColumn = findColumn('nisn', 'n i s n', 'kode peserta', 'participant_code');
-      const nameColumn = findColumn('nama lengkap', 'full_name');
+      const nameColumn = findColumn('nama lengkap', 'nama', 'nama siswa', 'nama peserta', 'full_name');
       const birthPlaceColumn = findColumn('tempat lahir', 'birth_place');
       const birthDateColumn = findColumn('tanggal lahir', 'birth_date');
       const genderColumn = findColumn('jenis kelamin', 'gender');
