@@ -258,7 +258,6 @@ const DEFAULT_CARD_DESIGN = {
       qr: { x: 50, y: 85 },
     },
     text_styles: {
-      school_name: { font_size_pt: 8, bold: true, italic: false },
       name: { font_size_pt: 7, bold: true, italic: false },
       position: { font_size_pt: 6, bold: false, italic: false },
     },
@@ -423,7 +422,7 @@ function cardDesign(value) {
       ['school_header', 'title', 'guidance', 'qr'], ['title', 'guidance']),
     employee: normalizeSide(value.employee, DEFAULT_CARD_DESIGN.employee,
       ['school_header', 'photo', 'name', 'position', 'qr'],
-      ['school_name', 'name', 'position'], false),
+      ['name', 'position'], false),
   };
 }
 

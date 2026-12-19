@@ -593,13 +593,20 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .employee-card-editor > .card-editor-history { width: 100%; }
 .employee-card-editor-canvas { position: relative; width: min(360px, 100%); aspect-ratio: 27 / 43; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 12px; background-position: center; background-repeat: no-repeat; background-size: cover; box-shadow: 0 5px 16px rgba(15, 23, 42, .12); }
 .employee-card-editor-wave { position: absolute; z-index: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 10%; pointer-events: none; }
+.employee-card-editor button { transition: none !important; }
+.employee-card-editor button:not(.employee-card-editor-element):hover,
+.employee-card-editor button:not(.employee-card-editor-element):active { transform: none !important; }
 .employee-card-editor-element { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; transform: translate(-50%, -50%); border: 1px dashed transparent; color: #172033; cursor: grab; outline: none; touch-action: none; user-select: none; }
+.employee-card-editor .employee-card-editor-element,
+.employee-card-editor .employee-card-editor-element:hover,
+.employee-card-editor .employee-card-editor-element:active { transform: translate(-50%, -50%) !important; transition: none !important; }
 .employee-card-editor-element:active { cursor: grabbing; }
 .employee-card-editor-element.selected, .employee-card-editor-element:focus-visible { z-index: 2; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .18); }
-.employee-card-element-school_header { width: 88%; min-height: 10%; gap: 3%; border-radius: 6px; background: linear-gradient(108deg, #f36d0d, #ffa212); padding: 2%; color: #fff; white-space: nowrap; }
-.employee-card-element-school_header img, .employee-card-logo-placeholder { width: 15%; height: 78%; flex: 0 0 15%; object-fit: contain; }
+.employee-card-element-school_header { width: 88%; min-height: 17.4%; gap: 3%; border-radius: 6px; background: linear-gradient(108deg, #f36d0d, #ffa212); padding: 2%; color: #fff; white-space: nowrap; }
+.employee-card-element-school_header img, .employee-card-logo-placeholder { width: 17%; height: 62%; flex: 0 0 17%; object-fit: contain; }
 .employee-card-logo-placeholder { display: grid; place-items: center; border: 1px solid rgba(255,255,255,.8); border-radius: 50%; font-size: 8px; font-weight: 700; }
-.employee-card-element-school_header strong { overflow: hidden; text-overflow: ellipsis; }
+.employee-card-header-lines { display: flex; min-width: 0; flex-direction: column; justify-content: center; overflow: hidden; line-height: 1.05; text-align: left; }
+.employee-card-header-lines > span { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
 .employee-card-element-photo { width: 46%; height: 29%; border-color: #9aa8ba; border-radius: 50%; background: rgba(245,247,250,.88); color: #64748b; font-size: clamp(8px, 1.1vw, 13px); }
 .employee-card-element-name, .employee-card-element-position { width: 90%; min-height: 8%; border-radius: 3px; background: rgba(255,255,255,.76); padding: 2px; text-align: center; white-space: nowrap; }
 .employee-card-element-qr { width: 29%; aspect-ratio: 1; border-color: #64748b; background: repeating-conic-gradient(#111 0% 25%, #fff 0% 50%) 0 / 8px 8px; }

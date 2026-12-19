@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import type { StudentCardDesignSide } from './student-card-design';
+import type { StudentCardDesignSide, StudentCardHeaderDesign } from './student-card-design';
 
 export interface PrintableEmployeeCard {
   id: string;
@@ -10,8 +10,7 @@ export interface PrintableEmployeeCard {
 }
 
 interface EmployeeCardBranding {
-  application_name: string;
-  logo_data_url: string | null;
+  header: StudentCardHeaderDesign;
   employee_design: StudentCardDesignSide;
   employee_width_cm: number;
   employee_height_cm: number;
@@ -92,11 +91,15 @@ export async function renderEmployeeCards(
       const photo = employee.photo_data
         ? `<img class="employee-photo" src="${escapeHtml(employee.photo_data)}" alt="">`
         : '<div class="employee-photo photo-empty">FOTO</div>';
-      const logo = branding.logo_data_url
-        ? `<img class="school-logo" src="${escapeHtml(branding.logo_data_url)}" alt="">`
+      const logo = branding.header.logo_data_url
+        ? `<img class="school-logo" src="${escapeHtml(branding.header.logo_data_url)}" alt="">`
         : '';
+      const headerLines = branding.header.lines
+        .filter((line) => line.text)
+        .map((line) => `<span style="font-size:${line.font_size_pt}pt;font-weight:${line.bold ? 700 : 400};font-style:${line.italic ? 'italic' : 'normal'}">${escapeHtml(line.text)}</span>`)
+        .join('');
       return `<article class="employee-card" style="${backgroundStyle(side)}">
-        ${side.show_header ? `<header class="card-header card-positioned" style="${positionStyle(side, 'school_header')}">${logo}<strong style="${textStyle(side, 'school_name')}">${escapeHtml(branding.application_name)}</strong></header>` : ''}
+        ${side.show_header ? `<header class="card-header card-positioned" style="${positionStyle(side, 'school_header')}">${logo}<div class="school-title">${headerLines}</div></header>` : ''}
         <div class="photo-positioned card-positioned" style="${positionStyle(side, 'photo')}">${photo}</div>
         <strong class="employee-name card-positioned" style="${positionStyle(side, 'name')};${textStyle(side, 'name')}">${escapeHtml(employee.name)}</strong>
         <span class="employee-position card-positioned" style="${positionStyle(side, 'position')};${textStyle(side, 'position')}">${escapeHtml(employee.position)}</span>
@@ -114,8 +117,8 @@ export async function renderEmployeeCards(
     body{background:#e8e8e8}.sheet{width:${sheetWidthMm}mm;height:${sheetHeightMm}mm;margin:8mm auto;display:grid;grid-template-columns:repeat(${columns},${cardWidthMm}mm);grid-template-rows:repeat(${rows},${cardHeightMm}mm);align-content:center;justify-content:center;gap:${gapMm}mm;break-after:page;page-break-after:always}
     .sheet:last-child{break-after:auto;page-break-after:auto}.employee-card{position:relative;width:${cardWidthMm}mm;height:${cardHeightMm}mm;overflow:hidden;border:.35mm solid #ed7a13;border-radius:2mm;background-color:#fff;background-position:center;background-repeat:no-repeat;background-size:cover}
     .card-positioned{position:absolute;z-index:1;transform:translate(-50%,-50%)}
-    .card-header{display:flex;width:88%;height:8mm;align-items:center;justify-content:center;gap:1.5mm;overflow:hidden;border-radius:1.5mm;background:linear-gradient(108deg,#f36d0d,#ffa212);padding:1mm;color:white;text-align:center;white-space:nowrap}
-    .school-logo{width:5mm;height:5mm;flex:0 0 5mm;object-fit:contain}.card-header strong{overflow:hidden;text-overflow:ellipsis}
+    .card-header{display:flex;width:88%;height:15mm;align-items:center;justify-content:center;gap:1.5mm;overflow:hidden;border-radius:1.5mm;background:linear-gradient(108deg,#f36d0d,#ffa212);padding:1mm;color:white}
+    .school-logo{width:9mm;height:9mm;flex:0 0 9mm;object-fit:contain}.school-title{display:flex;min-width:0;flex-direction:column;overflow:hidden;line-height:1.05}.school-title span{overflow:hidden;max-width:100%;text-overflow:ellipsis;white-space:nowrap}
     .photo-positioned{width:${photoSizeMm}mm;height:${photoSizeMm}mm}.employee-photo{display:block;width:${photoSizeMm}mm;height:${photoSizeMm}mm;object-fit:cover;border-radius:50%;background:#f2f2f2}.photo-empty{display:grid;place-items:center;color:#8b8b8b;font-size:5pt}
     .employee-name,.employee-position{width:90%;overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap}.employee-qr{object-fit:contain}.card-wave{position:absolute;z-index:0;right:0;bottom:0;left:0;width:100%;height:8mm;pointer-events:none}
     @media screen{.sheet{background:#fff;box-shadow:0 2mm 8mm rgba(0,0,0,.2)}}

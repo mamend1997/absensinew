@@ -9113,8 +9113,7 @@ export default function App() {
         photo_data: photoById.get(String(staff.id)) ?? null,
       }));
       await renderEmployeeCards(printWindow, printable, {
-        application_name: schoolBranding?.application_name || session.school.name,
-        logo_data_url: schoolBranding?.logo_data_url ?? null,
+        header: cardDesignWithHeader.header,
         employee_design: cardDesignWithHeader.employee,
         employee_width_cm: cardDesignWithHeader.employee_width_cm,
         employee_height_cm: cardDesignWithHeader.employee_height_cm,
@@ -10344,8 +10343,7 @@ export default function App() {
                 <form className="card-design-form" onSubmit={(event) => void saveEmployeeCardDesign(event)}>
                   <EmployeeCardDesigner
                     design={cardDesignWithHeader}
-                    schoolName={schoolBranding?.application_name || session.school.name}
-                    logoDataUrl={schoolBranding?.logo_data_url ?? null}
+                    header={cardDesignWithHeader.header}
                     disabled={!can('settings.operational.edit') || schoolBrandingBusy}
                     onChange={setCardDesign}
                   />

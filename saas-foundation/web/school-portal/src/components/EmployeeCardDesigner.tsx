@@ -3,14 +3,14 @@ import {
   DEFAULT_STUDENT_CARD_DESIGN,
   type CardPosition,
   type CardTextStyle,
+  type StudentCardHeaderDesign,
   type StudentCardDesign,
   type StudentCardDesignSide,
 } from '../core/student-card-design';
 
 interface EmployeeCardDesignerProps {
   design: StudentCardDesign;
-  schoolName: string;
-  logoDataUrl: string | null;
+  header: StudentCardHeaderDesign | null;
   disabled?: boolean;
   onChange: (design: StudentCardDesign) => void;
 }
@@ -23,7 +23,6 @@ const ELEMENTS = [
   { key: 'qr', label: 'QR / Barcode' },
 ] as const;
 const TEXT_FIELDS = [
-  { key: 'school_name', label: 'Nama sekolah' },
   { key: 'name', label: 'Nama pegawai' },
   { key: 'position', label: 'Jabatan' },
 ] as const;
@@ -32,8 +31,7 @@ const CARD_GRID_STEP = 2;
 
 export default function EmployeeCardDesigner({
   design,
-  schoolName,
-  logoDataUrl,
+  header,
   disabled = false,
   onChange,
 }: EmployeeCardDesignerProps) {
@@ -223,10 +221,23 @@ export default function EmployeeCardDesigner({
           >
             {key === 'school_header' && side.show_header && (
               <>
-                {logoDataUrl
-                  ? <img src={logoDataUrl} alt="" />
+                {header?.logo_data_url
+                  ? <img src={header.logo_data_url} alt="" />
                   : <span className="employee-card-logo-placeholder">LOGO</span>}
-                <strong style={styleAt('school_name')}>{schoolName}</strong>
+                <span className="employee-card-header-lines">
+                  {(header?.lines ?? []).filter((line) => line.text).map((line, index) => (
+                    <span
+                      key={index}
+                      style={{
+                        fontSize: `${line.font_size_pt}pt`,
+                        fontWeight: line.bold ? 700 : 400,
+                        fontStyle: line.italic ? 'italic' : 'normal',
+                      }}
+                    >
+                      {line.text}
+                    </span>
+                  ))}
+                </span>
               </>
             )}
             {key === 'photo' && <span>FOTO PEGAWAI</span>}
@@ -273,7 +284,7 @@ export default function EmployeeCardDesigner({
           <label>Warna 2<input type="color" disabled={disabled} value={side.footer_end_color} onChange={(event) => updateSide({ ...side, footer_end_color: event.target.value })} /></label>
         </div>
         <label>Ukuran QR / barcode (mm)<input type="number" min={10} max={35} step={1} disabled={disabled} value={side.qr_size_mm} onChange={(event) => updateSide({ ...side, qr_size_mm: Number(event.target.value) })} /></label>
-        <label className="card-editor-style-toggle"><input type="checkbox" disabled={disabled} checked={side.show_header} onChange={(event) => updateSide({ ...side, show_header: event.target.checked })} /> Tampilkan logo dan nama sekolah</label>
+        <label className="card-editor-style-toggle"><input type="checkbox" disabled={disabled} checked={side.show_header} onChange={(event) => updateSide({ ...side, show_header: event.target.checked })} /> Tampilkan kop kartu</label>
       </div>
     </div>
   );

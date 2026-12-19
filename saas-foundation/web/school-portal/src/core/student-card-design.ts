@@ -123,7 +123,6 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
       qr: { x: 50, y: 85 },
     },
     text_styles: {
-      school_name: { font_size_pt: 8, bold: true, italic: false },
       name: { font_size_pt: 7, bold: true, italic: false },
       position: regularTextStyle(6),
     },
