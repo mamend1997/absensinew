@@ -240,6 +240,172 @@ test('creating a staff record does not create a login account', async (t) => {
   }
 });
 
+test('student birth details and gender persist when creating, editing, and importing students', async (t) => {
+  const schoolUser = {
+    id: 1,
+    sekolah_id: 1,
+    role_id: 1,
+    classroom_id: null,
+    username: 'admin',
+    whatsapp_phone: null,
+    auth_version: 0,
+    display_name: 'Admin',
+    role_key: 'admin-sekolah',
+    role_name: 'Admin Sekolah',
+    permissions: JSON.stringify(['participants.edit']),
+    role_sekolah_id: 1,
+    school_code: '1525',
+    school_name: 'Sekolah Uji',
+    timezone: 'Asia/Jakarta',
+    subscription_status: 'aktif',
+    subscription_expired: 0,
+  };
+  const statements = [];
+  const connection = {
+    async execute(sql, parameters = []) {
+      statements.push({ sql, parameters });
+      if (sql.includes('SELECT c.id FROM classrooms c')) return [[{ id: 3 }]];
+      if (sql.includes('SELECT id, qr_code, participant_code FROM participants')) return [[]];
+      if (sql.includes('SELECT id, qr_code FROM employees') ||
+          sql.includes('SELECT id, qr_code FROM users')) return [[]];
+      if (sql.includes('SELECT id, classroom_id, participant_code, is_active FROM participants')) {
+        return [[{ id: 42, classroom_id: 3, participant_code: '0012345678', is_active: 1 }]];
+      }
+      if (sql.includes('SELECT id, classroom_id, participant_code, full_name, qr_code')) {
+        return [[{
+          id: 42, classroom_id: 3, participant_code: '0012345678',
+          full_name: 'Siswa Uji', qr_code: 'SISWA-UJI', participant_phone: '08123456789',
+          birth_place: 'Bandung', birth_date: '2012-04-15',
+          gender: 'Laki-laki', address: 'Jl. Contoh No. 1', is_active: 1,
+        }]];
+      }
+      if (sql.startsWith('INSERT INTO participants')) return [{ insertId: 42 }];
+      return [[]];
+    },
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+  };
+  t.mock.method(pool, 'execute', async (sql) => {
+    if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.includes('FROM classrooms WHERE sekolah_id = ? AND id = ?')) return [[{ id: 3 }]];
+    if (sql.includes('FROM classrooms c') && sql.includes('WHERE c.sekolah_id = ?')) return [[{ id: 3 }]];
+    if (sql.includes('FROM school_academic_years ay') && sql.includes('school_academic_year_data_state')) return [[]];
+    throw new Error(`Unexpected pool query: ${sql}`);
+  });
+  if (pool.dialect === 'sqlite') {
+    t.mock.method(pool, 'transaction', async (work) => work(connection));
+    t.mock.method(pool, 'getConnection', async () => connection);
+  } else {
+    t.mock.method(pool, 'getConnection', async () => connection);
+  }
+
+  const server = await startServer();
+  const token = signToken({
+    kind: 'school_user', sub: '1', schoolId: '1', schoolCode: '1525', authVersion: 0,
+  });
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/json',
+  };
+  try {
+    const createResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          classroom_id: '3',
+          full_name: 'Siswa Uji',
+          nisn: '0012345678',
+          qr_code: 'SISWA-UJI',
+          participant_phone: '08123456789',
+          birth_place: 'Bandung',
+          birth_date: '2012-04-15',
+          gender: 'Laki-laki',
+          address: 'Jl. Contoh No. 1',
+        }),
+      },
+    );
+    assert.equal(createResponse.status, 201);
+    const created = await createResponse.json();
+    assert.equal(created.participant.birth_place, 'Bandung');
+    assert.equal(created.participant.birth_date, '2012-04-15');
+    assert.equal(created.participant.gender, 'Laki-laki');
+    assert.equal(created.participant.address, 'Jl. Contoh No. 1');
+    const insert = statements.find(({ sql }) => sql.startsWith('INSERT INTO participants'));
+    assert.match(insert.sql, /birth_place, birth_date, gender, address/);
+    assert.deepEqual(insert.parameters.slice(-4), [
+      'Bandung', '2012-04-15', 'Laki-laki', 'Jl. Contoh No. 1',
+    ]);
+
+    const updateResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants/42`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          birth_place: 'Jakarta',
+          birth_date: '2012-05-16',
+          gender: 'Perempuan',
+          address: 'Jl. Baru No. 2',
+        }),
+      },
+    );
+    assert.equal(updateResponse.status, 200);
+    const update = statements.find(({ sql }) => sql.startsWith('UPDATE participants SET'));
+    assert.match(update.sql, /`birth_place` = \?, `birth_date` = \?, `gender` = \?, `address` = \?/);
+    assert.ok(update.parameters.includes('Jakarta'));
+    assert.ok(update.parameters.includes('2012-05-16'));
+    assert.ok(update.parameters.includes('Perempuan'));
+    assert.ok(update.parameters.includes('Jl. Baru No. 2'));
+
+    const invalidDateResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          classroom_id: '3',
+          full_name: 'Tanggal Salah',
+          birth_date: '2012-02-31',
+        }),
+      },
+    );
+    assert.equal(invalidDateResponse.status, 400);
+
+    const importResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants/import`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          participants: [{
+            classroom_id: '3',
+            full_name: 'Siswa Impor',
+            nisn: '0098765432',
+            qr_code: 'SISWA-IMPOR',
+            birth_place: 'Jakarta',
+            birth_date: '2013-09-10',
+            gender: 'Perempuan',
+            address: 'Jl. Impor No. 3',
+          }],
+        }),
+      },
+    );
+    assert.equal(importResponse.status, 200);
+    const importResult = await importResponse.json();
+    assert.equal(importResult.imported, 1, JSON.stringify(importResult));
+    const importInsert = statements.filter(({ sql }) => sql.startsWith('INSERT INTO participants'))[1];
+    assert.deepEqual(importInsert.parameters.slice(-4), [
+      'Jakarta', '2013-09-10', 'Perempuan', 'Jl. Impor No. 3',
+    ]);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test('employee scans use the independent employee attendance table', async (t) => {
   const schoolUser = {
     id: 1,

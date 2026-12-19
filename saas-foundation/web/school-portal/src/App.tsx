@@ -344,7 +344,10 @@ interface Participant {
   participant_phone?: string | null;
   is_active?: boolean | number | string;
   nisn?: string;
+  birth_place?: string | null;
+  birth_date?: string | null;
   gender?: 'Laki-laki' | 'Perempuan' | '';
+  address?: string | null;
 }
 interface ScannableEmployee {
   id: string;
@@ -452,6 +455,10 @@ interface ParticipantImportDraft {
   source_row: string;
   participant_code: string;
   full_name: string;
+  birth_place: string;
+  birth_date: string;
+  gender: string;
+  address: string;
   classroom_id: string;
   qr_code: string;
   participant_phone: string;
@@ -1838,6 +1845,7 @@ export default function App() {
   const [scanClock, setScanClock] = useState(() => new Date());
   const [participantForm, setParticipantForm] = useState({
     full_name: '', nisn: '', gender: '' as '' | 'Laki-laki' | 'Perempuan',
+    birth_place: '', birth_date: '', address: '',
     classroom_id: '', qr_code: '', participant_phone: '',
   });
   const [qrWasEdited, setQrWasEdited] = useState(false);
@@ -5578,6 +5586,10 @@ export default function App() {
           method: isEditing ? 'PUT' : 'POST',
           body: {
             full_name: participantForm.full_name.trim(),
+            birth_place: participantForm.birth_place.trim(),
+            birth_date: participantForm.birth_date,
+            gender: participantForm.gender,
+            address: participantForm.address.trim(),
             classroom_id: participantForm.classroom_id,
             qr_code: participantForm.qr_code,
             participant_code: numericDigits(participantForm.nisn),
@@ -5585,7 +5597,10 @@ export default function App() {
           },
         },
       );
-      setParticipantForm({ full_name: '', nisn: '', gender: '', classroom_id: '', qr_code: '', participant_phone: '' });
+      setParticipantForm({
+        full_name: '', nisn: '', birth_place: '', birth_date: '', gender: '', address: '',
+        classroom_id: '', qr_code: '', participant_phone: '',
+      });
       setQrWasEdited(false);
       setEditingParticipantId('');
       setParticipantModalOpen(false);
@@ -5608,7 +5623,10 @@ export default function App() {
     setParticipantForm({
       full_name: participant.full_name,
       nisn: numericDigits(participant.nisn ?? ''),
+      birth_place: participant.birth_place ?? '',
+      birth_date: participant.birth_date?.slice(0, 10) ?? '',
       gender: participant.gender ?? '',
+      address: participant.address ?? '',
       classroom_id: participant.classroom_id,
       qr_code: participant.qr_code,
       participant_phone: numericDigits(participant.participant_phone ?? ''),
@@ -5619,7 +5637,10 @@ export default function App() {
 
   function openParticipantModal() {
     setEditingParticipantId('');
-    setParticipantForm({ full_name: '', nisn: '', gender: '', classroom_id: '', qr_code: '', participant_phone: '' });
+    setParticipantForm({
+      full_name: '', nisn: '', birth_place: '', birth_date: '', gender: '', address: '',
+      classroom_id: '', qr_code: '', participant_phone: '',
+    });
     setQrWasEdited(false);
     setParticipantModalOpen(true);
   }
@@ -5627,7 +5648,10 @@ export default function App() {
   function closeParticipantModal() {
     setParticipantModalOpen(false);
     setEditingParticipantId('');
-    setParticipantForm({ full_name: '', nisn: '', gender: '', classroom_id: '', qr_code: '', participant_phone: '' });
+    setParticipantForm({
+      full_name: '', nisn: '', birth_place: '', birth_date: '', gender: '', address: '',
+      classroom_id: '', qr_code: '', participant_phone: '',
+    });
     setQrWasEdited(false);
   }
 
@@ -5852,9 +5876,12 @@ export default function App() {
       const participantSheet = workbook.addWorksheet('Siswa');
       participantSheet.columns = [
         { header: 'Nama', key: 'full_name', width: 32 },
-        { header: 'NISN', key: 'nisn', width: 20 },
-        { header: 'Kelas', key: 'classroom_id', width: 24 },
+        { header: 'NISN', key: 'nisn', width: 20, style: { numFmt: '@' } },
+        { header: 'Tempat Lahir', key: 'birth_place', width: 24 },
+        { header: 'Tanggal Lahir', key: 'birth_date', width: 18, style: { numFmt: 'yyyy-mm-dd' } },
         { header: 'Jenis Kelamin', key: 'gender', width: 18 },
+        { header: 'Alamat', key: 'address', width: 36 },
+        { header: 'Kelas', key: 'classroom_id', width: 24 },
         { header: 'QR / Barcode', key: 'qr_code', width: 28 },
         { header: 'No HP', key: 'participant_phone', width: 20 },
       ];
@@ -5868,8 +5895,11 @@ export default function App() {
       participantSheet.addRow({
         full_name: 'Contoh Nama Siswa',
         nisn: '0012345678',
-        classroom_id: classrooms[0]?.name ?? 'Kelas 7A',
+        birth_place: 'Bandung',
+        birth_date: new Date('2012-04-15T00:00:00.000Z'),
         gender: 'Laki-laki',
+        address: 'Jl. Contoh No. 1',
+        classroom_id: classrooms[0]?.name ?? 'Kelas 7A',
         qr_code: 'CONTOH-NAMA-SISWA',
         participant_phone: '081234567890',
       });
@@ -5907,9 +5937,12 @@ export default function App() {
       const sheet = workbook.addWorksheet('Data Siswa');
       sheet.columns = [
         { header: 'Nama', key: 'name', width: 32 },
-        { header: 'NISN', key: 'nisn', width: 20 },
-        { header: 'Kelas', key: 'classroom', width: 24 },
+        { header: 'NISN', key: 'nisn', width: 20, style: { numFmt: '@' } },
+        { header: 'Tempat Lahir', key: 'birth_place', width: 24 },
+        { header: 'Tanggal Lahir', key: 'birth_date', width: 18, style: { numFmt: 'yyyy-mm-dd' } },
         { header: 'Jenis Kelamin', key: 'gender', width: 18 },
+        { header: 'Alamat', key: 'address', width: 36 },
+        { header: 'Kelas', key: 'classroom', width: 24 },
         { header: 'QR / Barcode', key: 'qr_code', width: 28 },
         { header: 'No HP', key: 'phone', width: 20 },
         { header: 'Status', key: 'status', width: 14 },
@@ -5920,8 +5953,11 @@ export default function App() {
       participants.forEach((participant) => sheet.addRow({
         name: participant.full_name,
         nisn: numericDigits(participant.nisn ?? ''),
-        classroom: participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '',
+        birth_place: participant.birth_place ?? '',
+        birth_date: participant.birth_date ? new Date(`${participant.birth_date.slice(0, 10)}T00:00:00.000Z`) : '',
         gender: participant.gender ?? '',
+        address: participant.address ?? '',
+        classroom: participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '',
         qr_code: participant.qr_code,
         phone: participant.participant_phone ?? '',
         status: Number(participant.is_active ?? 1) === 0 ? 'Nonaktif' : 'Aktif',
@@ -6328,6 +6364,10 @@ export default function App() {
         names.map((name) => headerColumns.get(name)).find((column) => column !== undefined);
       const codeColumn = findColumn('nisn', 'n i s n', 'kode peserta', 'participant_code');
       const nameColumn = findColumn('nama lengkap', 'full_name');
+      const birthPlaceColumn = findColumn('tempat lahir', 'birth_place');
+      const birthDateColumn = findColumn('tanggal lahir', 'birth_date');
+      const genderColumn = findColumn('jenis kelamin', 'gender');
+      const addressColumn = findColumn('alamat', 'address');
       const classroomColumn = findColumn('id kelas', 'classroom_id', 'kelas', 'nama kelas');
       const qrColumn = findColumn('qr / barcode', 'qr_code');
       const participantPhoneColumn = findColumn('no wa peserta', 'participant_phone');
@@ -6359,16 +6399,32 @@ export default function App() {
           if (typeof cell.value === 'string') return cell.value.trim();
           return cell.text.trim();
         };
+        const dateValue = (column?: number) => {
+          if (!column) return '';
+          const cell = row.getCell(column);
+          if (cell.value instanceof Date && !Number.isNaN(cell.value.valueOf())) {
+            const year = cell.value.getFullYear();
+            const month = String(cell.value.getMonth() + 1).padStart(2, '0');
+            const day = String(cell.value.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+          }
+          return value(column);
+        };
         const classroomReference = value(classroomColumn);
         const participant = {
           source_row: String(rowNumber),
           participant_code: numericDigits(value(codeColumn)),
           full_name: value(nameColumn),
+          birth_place: value(birthPlaceColumn),
+          birth_date: dateValue(birthDateColumn),
+          gender: value(genderColumn),
+          address: value(addressColumn),
           classroom_id: resolveClassroomId(classroomReference),
           qr_code: value(qrColumn),
           participant_phone: numericDigits(value(participantPhoneColumn)),
         };
         if (![participant.full_name, participant.classroom_id, participant.qr_code,
+          participant.birth_place, participant.birth_date, participant.gender, participant.address,
           participant.participant_phone, participant.participant_code, classroomReference].some(Boolean)) continue;
         rows.push(participant);
         if (rows.length > 500) throw new Error('Impor dibatasi maksimal 500 peserta per file.');
@@ -6400,6 +6456,10 @@ export default function App() {
           participants: participantImportPreview.map((row) => ({
             ...row,
             participant_code: numericDigits(row.participant_code),
+            birth_place: row.birth_place,
+            birth_date: row.birth_date,
+            gender: row.gender,
+            address: row.address,
           })),
         },
       });
@@ -9674,16 +9734,34 @@ export default function App() {
                     </div>
                   </div>
                   {invalidImportRowCount > 0 && <p className="import-preview-warning">Perbaiki {invalidImportRowCount} baris: lengkapi nama/kelas atau hapus NISN/QR/Barcode yang bentrok.</p>}
-                  <div className="table-scroll"><table className="import-preview-table"><thead><tr><th>Baris</th><th>NISN</th><th>Nama peserta</th><th>Kelas</th><th>QR / Barcode</th><th>No. WA peserta</th><th>Aksi</th></tr></thead><tbody>
+                  <div className="table-scroll"><table className="import-preview-table"><thead><tr><th>Baris</th><th>Nama</th><th>NISN</th><th>Tempat Lahir</th><th>Tanggal Lahir</th><th>Jenis Kelamin</th><th>Alamat</th><th>Kelas</th><th>QR / Barcode</th><th>No. HP</th><th>Aksi</th></tr></thead><tbody>
                     {participantImportPreview.map((row) => <tr key={row.source_row}>
                       <td>{row.source_row}</td>
+                      <td><input aria-label={`Nama peserta baris ${row.source_row}`} maxLength={150} value={row.full_name} onChange={(event) => {
+                        setParticipantImportResult(null);
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, full_name: event.target.value } : item));
+                      }} /></td>
                       <td><input type="text" inputMode="numeric" pattern="[0-9]*" aria-label={`NISN baris ${row.source_row}`} maxLength={20} value={row.participant_code} onChange={(event) => {
                         setParticipantImportResult(null);
                         setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, participant_code: numericDigits(event.target.value) } : item));
                       }} /></td>
-                      <td><input aria-label={`Nama peserta baris ${row.source_row}`} maxLength={150} value={row.full_name} onChange={(event) => {
+                      <td><input aria-label={`Tempat lahir baris ${row.source_row}`} maxLength={100} value={row.birth_place} onChange={(event) => {
                         setParticipantImportResult(null);
-                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, full_name: event.target.value } : item));
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, birth_place: event.target.value } : item));
+                      }} /></td>
+                      <td><input type="date" aria-label={`Tanggal lahir baris ${row.source_row}`} value={row.birth_date} onChange={(event) => {
+                        setParticipantImportResult(null);
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, birth_date: event.target.value } : item));
+                      }} /></td>
+                      <td><select aria-label={`Jenis kelamin baris ${row.source_row}`} value={row.gender} onChange={(event) => {
+                        setParticipantImportResult(null);
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, gender: event.target.value } : item));
+                      }}>
+                        <option value="">Pilih</option><option value="Laki-laki">Laki-laki</option><option value="Perempuan">Perempuan</option>
+                      </select></td>
+                      <td><input aria-label={`Alamat baris ${row.source_row}`} maxLength={500} value={row.address} onChange={(event) => {
+                        setParticipantImportResult(null);
+                        setParticipantImportPreview((current) => current.map((item) => item.source_row === row.source_row ? { ...item, address: event.target.value } : item));
                       }} /></td>
                       <td><SearchableDropdown ariaLabel={`Kelas baris ${row.source_row}`} required value={row.classroom_id} options={classrooms.map((classroom) => ({
                         value: classroom.id,
@@ -10799,11 +10877,14 @@ export default function App() {
             </div>
             <div className="participant-detail-grid">
               <div className="participant-detail-item"><span>Nama</span><strong>{formatDisplayName(participantDetail.full_name)}</strong></div>
-              <div className="participant-detail-item"><span>Kelas</span><strong>{participantDetail.classroom_name ?? classrooms.find((item) => item.id === participantDetail.classroom_id)?.name ?? '—'}</strong></div>
-              <div className="participant-detail-item"><span>Jenis Kelamin</span><strong>{participantDetail.gender || '—'}</strong></div>
               <div className="participant-detail-item"><span>NISN</span><strong>{numericDigits(participantDetail.nisn ?? '') || '—'}</strong></div>
+              <div className="participant-detail-item"><span>Tempat Lahir</span><strong>{participantDetail.birth_place || '—'}</strong></div>
+              <div className="participant-detail-item"><span>Tanggal Lahir</span><strong>{participantDetail.birth_date?.slice(0, 10) || '—'}</strong></div>
+              <div className="participant-detail-item"><span>Jenis Kelamin</span><strong>{participantDetail.gender || '—'}</strong></div>
+              <div className="participant-detail-item"><span>Alamat</span><strong>{participantDetail.address || '—'}</strong></div>
+              <div className="participant-detail-item"><span>Kelas</span><strong>{participantDetail.classroom_name ?? classrooms.find((item) => item.id === participantDetail.classroom_id)?.name ?? '—'}</strong></div>
               <div className="participant-detail-item"><span>QR / Barcode</span><strong>{participantDetail.qr_code || '—'}</strong></div>
-              <div className="participant-detail-item"><span>Nomor HP</span><strong><PhoneDisplay value={participantDetail.participant_phone} /></strong></div>
+              <div className="participant-detail-item"><span>No HP</span><strong><PhoneDisplay value={participantDetail.participant_phone} /></strong></div>
             </div>
           </section>
         </div>,
@@ -10825,8 +10906,11 @@ export default function App() {
               }));
             }} /></label>
             <label>NISN<input type="text" maxLength={20} inputMode="numeric" pattern="[0-9]*" value={participantForm.nisn} onChange={(event) => setParticipantForm((current) => ({ ...current, nisn: numericDigits(event.target.value) }))} placeholder="Nomor Induk Siswa Nasional" /></label>
-            <label>Kelas<SearchableDropdown required value={participantForm.classroom_id} options={classrooms.map((item) => ({ value: item.id, label: item.name }))} placeholder="Pilih kelas" searchPlaceholder="Cari kelas" ariaLabel="Pilih kelas" onChange={(classroomId) => setParticipantForm((current) => ({ ...current, classroom_id: classroomId }))} /></label>
+            <label>Tempat Lahir<input maxLength={100} value={participantForm.birth_place} onChange={(event) => setParticipantForm((current) => ({ ...current, birth_place: event.target.value }))} placeholder="Kota tempat lahir" /></label>
+            <label>Tanggal Lahir<input type="date" value={participantForm.birth_date} onChange={(event) => setParticipantForm((current) => ({ ...current, birth_date: event.target.value }))} /></label>
             <label>Jenis Kelamin<SearchableDropdown required value={participantForm.gender} options={[{value:'Laki-laki',label:'Laki-laki'}, {value:'Perempuan',label:'Perempuan'}]} placeholder="Pilih jenis kelamin" searchPlaceholder="Cari jenis kelamin" ariaLabel="Pilih jenis kelamin" onChange={(gender) => setParticipantForm((current) => ({ ...current, gender: gender as '' | 'Laki-laki' | 'Perempuan' }))} /></label>
+            <label>Alamat<textarea maxLength={500} rows={3} value={participantForm.address} onChange={(event) => setParticipantForm((current) => ({ ...current, address: event.target.value }))} placeholder="Alamat lengkap siswa" /></label>
+            <label>Kelas<SearchableDropdown required value={participantForm.classroom_id} options={classrooms.map((item) => ({ value: item.id, label: item.name }))} placeholder="Pilih kelas" searchPlaceholder="Cari kelas" ariaLabel="Pilih kelas" onChange={(classroomId) => setParticipantForm((current) => ({ ...current, classroom_id: classroomId }))} /></label>
             <label>QR / Barcode<input required value={participantForm.qr_code} onChange={(event) => {
               setQrWasEdited(true);
               setParticipantForm((current) => ({ ...current, qr_code: event.target.value }));

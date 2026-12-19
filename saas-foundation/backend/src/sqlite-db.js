@@ -433,6 +433,15 @@ export function createSqlitePool(sqlitePath) {
         }
       }
 
+      const participantColumns = new Set(database.prepare(
+        'PRAGMA table_info("participants")',
+      ).all().map((column) => column.name));
+      for (const column of ['birth_place', 'birth_date', 'gender', 'address']) {
+        if (participantColumns.size && !participantColumns.has(column)) {
+          database.exec(`ALTER TABLE participants ADD COLUMN "${column}" TEXT DEFAULT NULL`);
+        }
+      }
+
       const paymentOrderColumns = database.prepare(
         "SELECT name FROM pragma_table_info('subscription_payment_orders')",
       ).all();

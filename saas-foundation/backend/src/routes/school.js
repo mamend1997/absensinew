@@ -66,6 +66,35 @@ function string(value, field, max = 150) {
   return value.trim();
 }
 
+function optionalString(value, field, max = 150) {
+  if (value == null || (typeof value === 'string' && value.trim() === '')) return null;
+  if (typeof value !== 'string' || value.length > max) {
+    throw fail(400, `${field} tidak valid.`, 'VALIDATION_ERROR');
+  }
+  return value.trim();
+}
+
+function optionalDate(value) {
+  const date = optionalString(value, 'Tanggal lahir', 10);
+  if (date === null) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '1000-01-01') {
+    throw fail(400, 'Tanggal lahir tidak valid.', 'VALIDATION_ERROR');
+  }
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw fail(400, 'Tanggal lahir tidak valid.', 'VALIDATION_ERROR');
+  }
+  return date;
+}
+
+function optionalParticipantGender(value) {
+  const gender = optionalString(value, 'Jenis kelamin', 20);
+  if (gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) {
+    throw fail(400, 'Jenis kelamin tidak valid.', 'VALIDATION_ERROR');
+  }
+  return gender;
+}
+
 function canonicalScanCode(value) {
   return String(value ?? '').normalize('NFKC').trim().toLocaleUpperCase('id-ID');
 }
@@ -182,7 +211,7 @@ function currentAcademicYearLabel(timeZone) {
 const trashRestoreTables = {
   role: ['roles', ['id', 'sekolah_id', 'role_key', 'role_name', 'permissions', 'is_system', 'created_at', 'updated_at']],
   classroom: ['classrooms', ['id', 'sekolah_id', 'unit_id', 'name', 'created_at']],
-  participant: ['participants', ['id', 'sekolah_id', 'classroom_id', 'participant_code', 'full_name', 'qr_code', 'participant_phone', 'guardian_phone', 'is_active', 'created_at', 'updated_at']],
+  participant: ['participants', ['id', 'sekolah_id', 'classroom_id', 'participant_code', 'full_name', 'qr_code', 'participant_phone', 'guardian_phone', 'birth_place', 'birth_date', 'gender', 'address', 'is_active', 'created_at', 'updated_at']],
   employee_master: ['employees', ['id', 'sekolah_id', 'name', 'position', 'phone', 'employee_code', 'qr_code', 'gender', 'is_active', 'created_at', 'updated_at']],
   user: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
   employee: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
@@ -2254,7 +2283,8 @@ router.get('/participants', requireSchoolUser,
     const classScope = req.schoolUser.classroom_id === null ? '' : ' AND r.classroom_id = ?';
     const [rows] = await pool.execute(
       `SELECT p.id, r.classroom_id, p.participant_code, p.full_name, p.qr_code,
-              p.participant_phone, r.is_active, c.name AS classroom_name
+              p.participant_phone, p.birth_place, p.birth_date, p.gender, p.address,
+              r.is_active, c.name AS classroom_name
          FROM school_academic_year_roster r
          JOIN participants p
            ON CAST(p.id AS CHAR) = r.person_id AND p.sekolah_id = r.sekolah_id
@@ -2276,7 +2306,8 @@ router.get('/participants', requireSchoolUser,
   const scope = classroomScope(req.schoolUser);
   const [rows] = await pool.execute(
     `SELECT p.id, p.classroom_id, p.participant_code, p.full_name, p.qr_code,
-            p.participant_phone, p.is_active, c.name AS classroom_name
+            p.participant_phone, p.birth_place, p.birth_date, p.gender, p.address,
+            p.is_active, c.name AS classroom_name
        FROM participants p JOIN classrooms c ON c.id = p.classroom_id AND c.sekolah_id = p.sekolah_id
       WHERE p.sekolah_id = ?${scope.sql} ORDER BY p.full_name`,
     [req.schoolUser.sekolah_id, ...scope.params],
@@ -2336,6 +2367,10 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
           ? `SAAS-${randomUUID()}`
           : scanCodeString(record.qr_code, 'QR / Barcode');
         const participantPhone = optionalWhatsappPhone(record.participant_phone);
+        const birthPlace = optionalString(record.birth_place, 'Tempat lahir', 100);
+        const birthDate = optionalDate(record.birth_date);
+        const gender = optionalParticipantGender(record.gender);
+        const address = optionalString(record.address, 'Alamat', 500);
         if (seenCodes.has(participantCode) || seenQrCodes.has(qrCode)) {
           results.push({ row, participant_code: participantCode, status: 'skipped', reason: 'Duplikat di file impor.' });
           continue;
@@ -2354,10 +2389,11 @@ router.post('/participants/import', requireSchoolUser, requirePermission('partic
         }
         const [insertedParticipant] = await connection.execute(
           `INSERT INTO participants
-            (sekolah_id, classroom_id, participant_code, full_name, qr_code, participant_phone)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+            (sekolah_id, classroom_id, participant_code, full_name, qr_code,
+             participant_phone, birth_place, birth_date, gender, address)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [req.schoolUser.sekolah_id, classroomId, participantCode, fullName, qrCode,
-            participantPhone],
+            participantPhone, birthPlace, birthDate, gender, address],
         );
         if (rosterState?.initialized) {
           await connection.execute(
@@ -2412,6 +2448,10 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
   const fullName = string(req.body.full_name, 'full_name', 150);
   const qrCode = req.body.qr_code === undefined ? `SAAS-${randomUUID()}` : scanCodeString(req.body.qr_code, 'qr_code');
   const participantPhone = optionalWhatsappPhone(req.body.participant_phone);
+  const birthPlace = optionalString(req.body.birth_place, 'Tempat lahir', 100);
+  const birthDate = optionalDate(req.body.birth_date);
+  const gender = optionalParticipantGender(req.body.gender);
+  const address = optionalString(req.body.address, 'Alamat', 500);
   const savedParticipant = await inTransaction(async (connection) => {
     await lockSchoolScanCodes(connection, req.schoolUser.sekolah_id);
     await assertScanCodesAvailable(
@@ -2419,10 +2459,11 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
     );
     const [result] = await connection.execute(
       `INSERT INTO participants
-        (sekolah_id, classroom_id, participant_code, full_name, qr_code, participant_phone)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+        (sekolah_id, classroom_id, participant_code, full_name, qr_code,
+         participant_phone, birth_place, birth_date, gender, address)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [req.schoolUser.sekolah_id, req.body.classroom_id, participantCode, fullName, qrCode,
-        participantPhone],
+        participantPhone, birthPlace, birthDate, gender, address],
     );
     await addActiveYearRosterMember(
       connection, req.schoolUser.sekolah_id, 'participant', result.insertId, req.body.classroom_id, true,
@@ -2433,6 +2474,7 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
       nisn: /^\d+$/.test(participantCode) ? participantCode : '',
       full_name: fullName, qr_code: qrCode,
       participant_phone: participantPhone,
+      birth_place: birthPlace, birth_date: birthDate, gender, address,
     };
   });
   res.status(201).json({ participant: {
@@ -2502,7 +2544,10 @@ const updateParticipant = asyncRoute(async (req, res) => {
   if (!/^[1-9]\d*$/.test(String(participantId ?? ''))) {
     throw fail(400, 'id peserta wajib diisi.', 'VALIDATION_ERROR');
   }
-  const allowed = new Set(['classroom_id', 'participant_code', 'nisn', 'full_name', 'qr_code', 'participant_phone', 'is_active']);
+  const allowed = new Set([
+    'classroom_id', 'participant_code', 'nisn', 'full_name', 'qr_code',
+    'participant_phone', 'birth_place', 'birth_date', 'gender', 'address', 'is_active',
+  ]);
   const entries = Object.entries(req.body ?? {}).filter(([key]) => key !== 'id');
   if (!entries.length || entries.some(([key]) => !allowed.has(key))) {
     throw fail(400, 'Field perubahan peserta tidak valid.', 'VALIDATION_ERROR');
@@ -2568,6 +2613,18 @@ const updateParticipant = asyncRoute(async (req, res) => {
       } else if (key === 'participant_phone') {
         values.push(optionalWhatsappPhone(value));
         updates.push('`participant_phone` = ?');
+      } else if (key === 'birth_place') {
+        values.push(optionalString(value, 'Tempat lahir', 100));
+        updates.push('`birth_place` = ?');
+      } else if (key === 'birth_date') {
+        values.push(optionalDate(value));
+        updates.push('`birth_date` = ?');
+      } else if (key === 'gender') {
+        values.push(optionalParticipantGender(value));
+        updates.push('`gender` = ?');
+      } else if (key === 'address') {
+        values.push(optionalString(value, 'Alamat', 500));
+        updates.push('`address` = ?');
       } else if (key === 'nisn') {
         const nisn = String(value ?? '').replace(/\D/g, '');
         values.push(nisn || current.participant_code);
@@ -2605,7 +2662,7 @@ const updateParticipant = asyncRoute(async (req, res) => {
     }
     const [[savedParticipant]] = await connection.execute(
       `SELECT id, classroom_id, participant_code, full_name, qr_code,
-              participant_phone, is_active
+              participant_phone, birth_place, birth_date, gender, address, is_active
          FROM participants WHERE sekolah_id = ? AND id = ?`,
       [req.schoolUser.sekolah_id, participantId],
     );

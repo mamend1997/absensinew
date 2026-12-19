@@ -206,6 +206,18 @@ export async function ensureRuntimeMigrations(pool) {
   if (participantColumns.length && !participantColumns.some((column) => column.COLUMN_NAME === 'participant_phone')) {
     await pool.execute('ALTER TABLE participants ADD COLUMN participant_phone VARCHAR(32) NULL AFTER qr_code');
   }
+  const participantColumnNames = new Set(participantColumns.map((column) => column.COLUMN_NAME));
+  const participantMigrations = [
+    ['birth_place', 'VARCHAR(100) NULL'],
+    ['birth_date', 'DATE NULL'],
+    ['gender', "ENUM('Laki-laki', 'Perempuan') NULL"],
+    ['address', 'TEXT NULL'],
+  ];
+  for (const [name, definition] of participantMigrations) {
+    if (participantColumns.length && !participantColumnNames.has(name)) {
+      await pool.execute(`ALTER TABLE participants ADD COLUMN ${name} ${definition}`);
+    }
+  }
 
   const [operationalColumns] = await pool.execute(
     `SELECT COLUMN_NAME FROM information_schema.COLUMNS
