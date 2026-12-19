@@ -282,10 +282,11 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   gap: 12px;
 }
 .participant-header-actions {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   margin-left: auto;
 }
+.participant-header-actions > .button { padding-inline: 9px; font-size: 11px; white-space: nowrap; }
 .participant-toolbar {
   display: flex;
   align-items: center;
@@ -294,8 +295,8 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 }
 .participant-search {
   display: flex;
-  width: 380px;
-  flex: 0 0 380px;
+  width: 200px;
+  flex: 0 1 200px;
   min-height: 42px;
   align-items: center;
   gap: 8px;
@@ -531,6 +532,51 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .profile-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .profile-photo-actions small { flex-basis: 100%; color: #65758a; font-size: 11px; font-weight: 400; }
 .profile-photo-actions .profile-photo-error { color: #c74654; }
+.participant-photo-field { display: grid; min-width: 0; align-content: start; gap: 8px; color: #34435c; font-size: 12px; font-weight: 500; }
+.participant-photo-control { display: flex; align-items: center; gap: 14px; }
+.participant-photo-preview { display: grid; width: 74px; height: 99px; flex: 0 0 74px; place-items: center; overflow: hidden; border: 1px solid #dce3ef; border-radius: 9px; background: #f4f6f7; color: #65758a; font-size: 11px; }
+.participant-photo-preview img { width: 100%; height: 100%; object-fit: cover; }
+.participant-photo-actions { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; }
+.participant-photo-actions small { flex-basis: 100%; color: #65758a; font-size: 11px; font-weight: 400; }
+.card-design-form { display: grid; gap: 18px; }
+.card-design-form label { display: grid; gap: 7px; color: #34435c; font-size: 12px; font-weight: 500; }
+.card-design-form textarea { min-height: 120px; resize: vertical; }
+.student-card-editor { display: grid; gap: 14px; }
+.card-editor-side-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.card-editor-side-tabs > span { margin-left: auto; color: #53647b; font-size: 12px; }
+.card-editor-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 260px); align-items: start; gap: 18px; }
+.card-editor-canvas { position: relative; width: 100%; max-width: 860px; aspect-ratio: 43 / 27; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 12px; background-position: center; background-repeat: no-repeat; background-size: cover; box-shadow: 0 5px 16px rgba(15, 23, 42, .12); }
+.card-editor-element { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; transform: translate(-50%, -50%); border: 1px dashed transparent; color: #172033; cursor: grab; outline: none; touch-action: none; user-select: none; }
+.card-editor-element:active { cursor: grabbing; }
+.card-editor-element.selected, .card-editor-element:focus-visible { z-index: 2; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .18); }
+.card-editor-school { width: 92%; min-height: 17%; gap: 2%; border-radius: 6px; background: linear-gradient(108deg, #f36d0d, #ffa212); padding: 1.5% 2%; color: #fff; }
+.card-editor-school img, .card-editor-logo-placeholder { width: 11%; height: 85%; flex: 0 0 11%; object-fit: contain; }
+.card-editor-logo-placeholder { display: grid; place-items: center; border: 1px solid rgba(255,255,255,.8); border-radius: 50%; font-size: clamp(6px, 1.1vw, 11px); font-weight: 700; }
+.card-editor-school strong { overflow: hidden; font-size: clamp(9px, 1.65vw, 16px); text-overflow: ellipsis; white-space: nowrap; }
+.card-editor-title { width: 92%; padding: 2px; font-size: clamp(8px, 1.35vw, 13px); font-weight: 800; text-align: center; text-decoration: underline; }
+.card-editor-photo { width: 19.8%; height: 42%; border-color: #9aa8ba; border-radius: 5px; background: rgba(245, 247, 250, .88); color: #64748b; font-size: clamp(7px, 1.05vw, 11px); }
+.card-editor-detail { width: 64%; min-height: 7%; justify-content: flex-start; border-radius: 3px; background: rgba(255, 255, 255, .72); padding: 1px 3px; font-size: clamp(6px, 1.05vw, 10px); text-align: left; }
+.card-editor-guidance { width: 58%; max-height: 68%; justify-content: flex-start; overflow: auto; background: rgba(255, 255, 255, .72); padding: 3px; font-size: clamp(6px, 1.05vw, 10px); line-height: 1.35; }
+.card-editor-guidance ol { margin: 0; padding-left: 1.2em; }
+.card-editor-qr { width: 19.8%; aspect-ratio: 1; border-color: #64748b; background: repeating-conic-gradient(#111 0% 25%, #fff 0% 50%) 0 / 8px 8px; color: transparent; }
+.card-editor-controls { display: grid; align-content: start; gap: 12px; }
+.card-editor-controls > p { margin: 0; color: #53647b; font-size: 12px; line-height: 1.5; }
+.card-editor-position-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.card-editor-position-fields label { min-width: 0; }
+.card-editor-position-fields input { min-width: 0; }
+.card-editor-background-color input { width: 56px; height: 36px; border: 1px solid #d5deeb; border-radius: 7px; padding: 3px; }
+.card-editor-background-image input { width: 100%; min-width: 0; font-size: 11px; }
+.card-editor-error { margin: 0; color: #c74654; font-size: 12px; }
+@media (max-width: 900px) {
+  .card-editor-workspace { grid-template-columns: minmax(0, 1fr); }
+  .card-editor-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card-editor-controls > p, .card-editor-error { grid-column: 1 / -1; }
+}
+@media (max-width: 540px) {
+  .card-editor-controls { grid-template-columns: minmax(0, 1fr); }
+  .card-editor-controls > p, .card-editor-error { grid-column: auto; }
+  .card-editor-side-tabs > span { width: 100%; margin-left: 0; }
+}
 .profile-photo-upload { position: relative; overflow: hidden; }
 .profile-photo-upload input { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; opacity: 0; }
 .profile-photo-upload input:disabled { cursor: not-allowed; }
@@ -1002,6 +1048,7 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .staff-toolbar-actions { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; margin-left: 0; }
   .staff-toolbar-actions > .button { flex: 1 1 auto; }
   .participant-toolbar { flex-wrap: wrap; }
+  .participant-header-actions { flex-wrap: wrap; }
   .participant-search, .staff-search, .classroom-search, .extracurricular-search { width: 100%; flex: 1 1 100%; }
   .account-users-toolbar { flex-wrap: wrap; }
   .account-users-search { width: 100%; flex: 1 1 100%; }

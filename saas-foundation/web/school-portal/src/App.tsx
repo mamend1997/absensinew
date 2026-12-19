@@ -21,6 +21,12 @@ import {
   remainingScanCooldownMs,
   shouldApplyAttendanceCooldown,
 } from './core/attendance.js';
+import { renderStudentCards, type PrintableStudentCard } from './core/student-cards.js';
+import {
+  DEFAULT_STUDENT_CARD_DESIGN,
+  normalizeStudentCardDesign,
+  type StudentCardDesign,
+} from './core/student-card-design.js';
 import { extractSchoolAccessToken } from './core/auth-session.js';
 import {
   cameraRotationForScreen,
@@ -40,7 +46,9 @@ import CustomSchedulePanel, {
 } from './components/CustomSchedulePanel';
 import DatePicker from './components/DatePicker';
 import PhoneDisplay from './components/PhoneDisplay';
+import ParticipantPhotoInput from './components/ParticipantPhotoInput';
 import ProfilePhotoInput from './components/ProfilePhotoInput';
+import StudentCardDesigner from './components/StudentCardDesigner';
 import SearchableDropdown from './components/SearchableDropdown';
 import TablePagination, { TABLE_PAGE_SIZE } from './components/TablePagination';
 import TrashPanel, { type LocalTrashItem } from './components/TrashPanel';
@@ -110,7 +118,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return dataUrl.slice(separatorIndex + 1);
 }
 
-type SettingsModule = 'identity' | 'scanner' | 'attendance' | 'schedule' | 'custom-schedule' | 'gateway' | 'backup' | 'trash' | 'activity-log';
+type SettingsModule = 'identity' | 'scanner' | 'attendance' | 'schedule' | 'custom-schedule' | 'card-design' | 'gateway' | 'backup' | 'trash' | 'activity-log';
 type Page = 'dashboard' | 'scanner' | 'reports' | 'participants' | 'classrooms' | 'extracurriculars' | 'academic-years' | `settings-${SettingsModule}` | 'roles' | 'accounts' | 'downloads' | 'billing';
 type ScannerMenuTarget = Page | 'manual-attendance' | 'reset-history' | 'attendance-mode';
 type ScannerAttendanceMode = 'regular' | 'event';
@@ -173,7 +181,16 @@ interface SchoolBranding {
   application_name: string;
   logo_data_url: string | null;
   theme: SchoolTheme;
+  card_back_text: string;
+  card_design: StudentCardDesign;
 }
+
+const DEFAULT_CARD_BACK_TEXT = [
+  'Kartu tanda pelajar ini wajib dibawa setiap hari ke sekolah.',
+  'Kartu tanda pelajar ini tidak dapat dipindahtangankan.',
+  'Apabila menemukan kartu ini, harap dikembalikan ke alamat sekolah.',
+  'Kartu tanda pelajar ini berlaku selama menjadi peserta didik.',
+].join('\n');
 function schoolThemeFromValue(value: string): SchoolTheme | null {
   switch (value) {
     case 'current':
@@ -348,6 +365,7 @@ interface Participant {
   birth_date?: string | null;
   gender?: 'Laki-laki' | 'Perempuan' | '';
   address?: string | null;
+  photo_data?: string | null;
 }
 interface ScannableEmployee {
   id: string;
@@ -1589,6 +1607,8 @@ export default function App() {
   });
   const [schoolBranding, setSchoolBranding] = useState<SchoolBranding | null>(null);
   const [schoolBrandingName, setSchoolBrandingName] = useState('');
+  const [cardBackText, setCardBackText] = useState(DEFAULT_CARD_BACK_TEXT);
+  const [cardDesign, setCardDesign] = useState(DEFAULT_STUDENT_CARD_DESIGN);
   const [schoolLogoUpload, setSchoolLogoUpload] = useState('');
   const [schoolBrandingBusy, setSchoolBrandingBusy] = useState(false);
   const [schoolIdentityExtra, setSchoolIdentityExtra] = useState({
@@ -1846,7 +1866,7 @@ export default function App() {
   const [participantForm, setParticipantForm] = useState({
     full_name: '', nisn: '', gender: '' as '' | 'Laki-laki' | 'Perempuan',
     birth_place: '', birth_date: '', address: '',
-    classroom_id: '', qr_code: '', participant_phone: '',
+    classroom_id: '', qr_code: '', participant_phone: '', photo_data: null as string | null,
   });
   const [qrWasEdited, setQrWasEdited] = useState(false);
   const [participantImportModalOpen, setParticipantImportModalOpen] = useState(false);
@@ -2371,12 +2391,16 @@ export default function App() {
       setSchoolBranding(null);
       setSchoolBrandingName('');
       setSchoolLogoUpload('');
+      setCardBackText(DEFAULT_CARD_BACK_TEXT);
+      setCardDesign(DEFAULT_STUDENT_CARD_DESIGN);
       return;
     }
     let active = true;
     setSchoolBranding(null);
     setSchoolBrandingName(session.school.name);
     setSchoolLogoUpload('');
+    setCardBackText(DEFAULT_CARD_BACK_TEXT);
+    setCardDesign(DEFAULT_STUDENT_CARD_DESIGN);
     try {
       const cachedIdentity = localStorage.getItem(`${SCHOOL_IDENTITY_EXTRA_KEY_PREFIX}:${session.school.id}`);
       if (cachedIdentity) {
@@ -2402,6 +2426,8 @@ export default function App() {
         if (cachedBranding) {
           setSchoolBranding(cachedBranding);
           setSchoolBrandingName(cachedBranding.application_name);
+          setCardBackText(cachedBranding.card_back_text ?? DEFAULT_CARD_BACK_TEXT);
+          setCardDesign(normalizeStudentCardDesign(cachedBranding.card_design));
         }
       } catch (reason) {
         if (active) setError(reason instanceof Error ? reason.message : 'Identitas sekolah lokal gagal dimuat.');
@@ -2414,6 +2440,8 @@ export default function App() {
         fetchedBranding = branding;
         setSchoolBranding(branding);
         setSchoolBrandingName(branding.application_name);
+        setCardBackText(branding.card_back_text ?? DEFAULT_CARD_BACK_TEXT);
+        setCardDesign(normalizeStudentCardDesign(branding.card_design));
       } catch (reason) {
         if (active && !markOfflineIfNeeded(reason)) {
           setError(reason instanceof Error ? reason.message : 'Identitas sekolah gagal dimuat.');
@@ -5595,12 +5623,13 @@ export default function App() {
             qr_code: participantForm.qr_code,
             participant_code: numericDigits(participantForm.nisn).slice(0, 10),
             participant_phone: numericDigits(participantForm.participant_phone).slice(0, 13),
+            photo_data: participantForm.photo_data,
           },
         },
       );
       setParticipantForm({
         full_name: '', nisn: '', birth_place: '', birth_date: '', gender: '', address: '',
-        classroom_id: '', qr_code: '', participant_phone: '',
+        classroom_id: '', qr_code: '', participant_phone: '', photo_data: null,
       });
       setQrWasEdited(false);
       setEditingParticipantId('');
@@ -5619,7 +5648,20 @@ export default function App() {
     }
   }
 
-  function editParticipant(participant: Participant) {
+  async function editParticipant(participant: Participant) {
+    if (!session) return;
+    let photoData: string | null;
+    try {
+      const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+        '/school/participants/photos',
+        session.token,
+        { method: 'POST', body: { ids: [participant.id] } },
+      );
+      photoData = photos.find((photo) => photo.id === participant.id)?.photo_data ?? null;
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Foto siswa gagal dimuat.', true);
+      return;
+    }
     setEditingParticipantId(participant.id);
     setParticipantForm({
       full_name: participant.full_name,
@@ -5631,6 +5673,7 @@ export default function App() {
       classroom_id: participant.classroom_id,
       qr_code: participant.qr_code,
       participant_phone: numericDigits(participant.participant_phone ?? '').slice(0, 13),
+      photo_data: photoData,
     });
     setQrWasEdited(true);
     setParticipantModalOpen(true);
@@ -5640,7 +5683,7 @@ export default function App() {
     setEditingParticipantId('');
     setParticipantForm({
       full_name: '', nisn: '', birth_place: '', birth_date: '', gender: '', address: '',
-      classroom_id: '', qr_code: '', participant_phone: '',
+      classroom_id: '', qr_code: '', participant_phone: '', photo_data: null,
     });
     setQrWasEdited(false);
     setParticipantModalOpen(true);
@@ -5651,7 +5694,7 @@ export default function App() {
     setEditingParticipantId('');
     setParticipantForm({
       full_name: '', nisn: '', birth_place: '', birth_date: '', gender: '', address: '',
-      classroom_id: '', qr_code: '', participant_phone: '',
+      classroom_id: '', qr_code: '', participant_phone: '', photo_data: null,
     });
     setQrWasEdited(false);
   }
@@ -6738,6 +6781,66 @@ export default function App() {
       qr_code: participant.qr_code,
       detail: `${participant.nisn || '—'} - ${participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}`,
     })));
+  }
+
+  async function printParticipantCards() {
+    if (!session) return;
+    const source = selectedParticipantIds.size
+      ? participants.filter((participant) => selectedParticipantIds.has(participant.id))
+      : filteredParticipants;
+    if (!source.length) {
+      setMessage('Tidak ada siswa yang dapat dicetak sebagai kartu.', true);
+      return;
+    }
+
+    let printWindow: Window | null = null;
+    try {
+      printWindow = window.open('', '_blank');
+      if (!printWindow) throw new Error('Browser memblokir jendela cetak. Izinkan pop-up untuk portal ini lalu coba lagi.');
+      printWindow.opener = null;
+      printWindow.document.write('<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Menyiapkan kartu siswa</title></head><body>Menyiapkan kartu siswa…</body></html>');
+      printWindow.document.close();
+      setBusy(true);
+
+      const photoById = new Map<string, string | null>();
+      for (let offset = 0; offset < source.length; offset += 25) {
+        const ids = source.slice(offset, offset + 25).map((participant) => participant.id);
+        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+          '/school/participants/photos',
+          session.token,
+          { method: 'POST', body: { ids } },
+        );
+        photos.forEach((photo) => photoById.set(photo.id, photo.photo_data));
+      }
+
+      const printable: PrintableStudentCard[] = source.map((participant) => ({
+        id: participant.id,
+        name: formatDisplayName(participant.full_name),
+        nisn: participant.nisn || numericDigits(participant.participant_code),
+        birth_place: participant.birth_place ?? '',
+        birth_date: participant.birth_date ?? '',
+        gender: participant.gender ?? '',
+        address: participant.address ?? '',
+        code: participant.qr_code || participant.participant_code || participant.id,
+        photo_data: photoById.get(participant.id) ?? null,
+      }));
+      await renderStudentCards(
+        printWindow,
+        printable,
+        {
+          application_name: schoolBranding?.application_name || session.school.name,
+          logo_data_url: schoolBranding?.logo_data_url ?? null,
+          card_back_text: schoolBranding?.card_back_text ?? cardBackText,
+          card_design: schoolBranding?.card_design ?? cardDesign,
+        },
+        { npsn: schoolIdentityExtra.npsn, address: schoolIdentityExtra.address },
+      );
+    } catch (reason) {
+      printWindow?.close();
+      setMessage(reason instanceof Error ? reason.message : 'Kartu siswa gagal disiapkan untuk dicetak.', true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveRole(event: FormEvent<HTMLFormElement>) {
@@ -7876,6 +7979,8 @@ export default function App() {
       await db.put('branding', result.branding, 'school');
       setSchoolBranding(result.branding);
       setSchoolBrandingName(result.branding.application_name);
+      setCardBackText(result.branding.card_back_text ?? DEFAULT_CARD_BACK_TEXT);
+      setCardDesign(normalizeStudentCardDesign(result.branding.card_design));
       setSchoolLogoUpload('');
       const identityExtra = {
         ...schoolIdentityExtra,
@@ -7887,6 +7992,33 @@ export default function App() {
       setMessage('Nama aplikasi dan logo sekolah berhasil disimpan.');
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : 'Identitas sekolah gagal disimpan.', true);
+    } finally {
+      setSchoolBrandingBusy(false);
+    }
+  }
+
+  async function saveCardDesign(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session) return;
+    setSchoolBrandingBusy(true);
+    try {
+      const result = await request<{ branding: SchoolBranding }>('/school/branding', session.token, {
+        method: 'PUT',
+        body: {
+          application_name: schoolBrandingName.trim() || session.school.name,
+          theme: schoolBranding?.theme ?? 'current',
+          card_back_text: cardBackText,
+          card_design: cardDesign,
+        },
+      });
+      const db = await database(session.school.id);
+      await db.put('branding', result.branding, 'school');
+      setSchoolBranding(result.branding);
+      setCardBackText(result.branding.card_back_text ?? DEFAULT_CARD_BACK_TEXT);
+      setCardDesign(normalizeStudentCardDesign(result.branding.card_design));
+      setMessage('Desain kartu siswa berhasil disimpan.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Desain kartu siswa gagal disimpan.', true);
     } finally {
       setSchoolBrandingBusy(false);
     }
@@ -7907,6 +8039,8 @@ export default function App() {
       const db = await database(session.school.id);
       await db.put('branding', result.branding, 'school');
       setSchoolBranding(result.branding);
+      setCardBackText(result.branding.card_back_text ?? DEFAULT_CARD_BACK_TEXT);
+      setCardDesign(normalizeStudentCardDesign(result.branding.card_design));
       setSchoolLogoUpload('');
       setMessage('Tema warna scanner berhasil disimpan.');
     } catch (reason) {
@@ -7978,6 +8112,8 @@ export default function App() {
               await db.put('branding', branding, 'school');
               setSchoolBranding(branding);
               setSchoolBrandingName(branding.application_name);
+              setCardBackText(branding.card_back_text ?? DEFAULT_CARD_BACK_TEXT);
+              setCardDesign(normalizeStudentCardDesign(branding.card_design));
             }),
           request<{ settings: SchoolWhatsappGatewaySettings }>('/school/settings/whatsapp-gateway', session.token)
             .then(({ settings }) => setWhatsappSettings(settings)),
@@ -8514,6 +8650,7 @@ export default function App() {
       { id: 'academic-years', label: 'Tahun Pelajaran', group: 'master', permission: 'participants.view' },
       { id: 'settings-scanner', label: 'Pengaturan Scanner', group: 'settings', permission: 'settings.operational.view' },
       { id: 'settings-attendance', label: 'Pengaturan Absensi', group: 'settings', permission: 'settings.operational.view' },
+      { id: 'settings-card-design', label: 'Desain Kartu', group: 'settings', permission: 'settings.operational.view' },
       { id: 'settings-schedule', label: 'Jadwal default', permission: 'settings.operational.view' },
       { id: 'settings-custom-schedule', label: 'Custom Jadwal', permission: 'settings.operational.view' },
       { id: 'accounts', label: 'Manajemen Pengguna', group: 'settings', permission: ['school.users.view', 'school.users.edit', 'school.roles.view', 'school.roles.edit'] },
@@ -9104,6 +9241,7 @@ export default function App() {
             <div className={settingsMenuOpen ? 'nav-submenu is-open' : 'nav-submenu'}>
               <button className={page === 'settings-scanner' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('scanner')} data-tooltip="Pengaturan Scanner"><span className="nav-icon"><SidebarIcon kind="scanner" /></span><span className="nav-label">Pengaturan Scanner</span></button>
               <button className={page === 'settings-attendance' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('attendance')} data-tooltip="Pengaturan Absensi"><span className="nav-icon"><SidebarIcon kind="schedule" /></span><span className="nav-label">Pengaturan Absensi</span></button>
+              <button className={page === 'settings-card-design' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('card-design')} data-tooltip="Desain Kartu"><span className="nav-icon"><SidebarIcon kind="identity" /></span><span className="nav-label">Desain Kartu</span></button>
               {(can('school.users.view') || can('school.users.edit') || can('school.roles.view') || can('school.roles.edit')) && <button className={page === 'accounts' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => { setMobileNavOpen(false); setSettingsMenuOpen(true); setMasterMenuOpen(false); setPage('accounts'); }} data-tooltip="Manajemen Pengguna"><span className="nav-icon"><SidebarIcon kind="accounts" /></span><span className="nav-label">Manajemen Pengguna</span></button>}
               <button className={page === 'settings-gateway' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('gateway')} data-tooltip="WA Gateway"><span className="nav-icon"><SidebarIcon kind="gateway" /></span><span className="nav-label">WA Gateway</span></button>
               {session.user.role_key === 'admin-sekolah' && <button className={page === 'settings-backup' ? 'nav-item subnav-item active' : 'nav-item subnav-item'} onClick={() => openSettingsSection('backup')} data-tooltip="Backup dan Restore"><span className="nav-icon"><SidebarIcon kind="backup" /></span><span className="nav-label">Backup dan Restore</span></button>}
@@ -9882,7 +10020,10 @@ export default function App() {
                     </div>}
                   </div>
                   <div className="heading-actions participant-header-actions">
-                  {can('participants.qr.print') && <button className="button secondary" onClick={() => void printSelectedQrs()}>Cetak QR</button>}
+                  {can('participants.qr.print') && <>
+                    <button className="button secondary" onClick={() => void printSelectedQrs()}>Cetak QR</button>
+                    <button className="button secondary" disabled={busy} onClick={() => void printParticipantCards()}>Cetak Kartu</button>
+                  </>}
                   {can('participants.edit') && <button type="button" className="button secondary" onClick={() => setParticipantImportModalOpen(true)}>Import</button>}
                   {can('participants.view') && <button type="button" className="button secondary" onClick={() => void downloadParticipantsExcel()}>Export Excel</button>}
                   {can('participants.edit') && <button type="button" className="button secondary" onClick={() => {
@@ -9894,7 +10035,7 @@ export default function App() {
                 </div>
                 <div className="table-scroll participant-table-scroll"><table className="participant-table"><thead><tr><th><input type="checkbox" aria-label="Pilih semua peserta" checked={filteredParticipants.length > 0 && filteredParticipants.every((item) => selectedParticipantIds.has(item.id))} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); filteredParticipants.forEach((item) => { if (event.target.checked) next.add(item.id); else next.delete(item.id); }); return next; })} /></th><th>No</th><th>Nama Siswa</th><th>Kelas</th><th>Jenis Kelamin</th><th>NISN</th><th>No HP</th><th className="no-print">Aksi</th></tr></thead><tbody>
                   {visibleParticipants.map((participant, index) => {
-                    return <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${formatDisplayName(participant.full_name)}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{(currentParticipantPage - 1) * TABLE_PAGE_SIZE + index + 1}</td><td><div className="participant-name-cell"><strong>{formatDisplayName(participant.full_name)}</strong></div></td><td><span className="participant-class-badge">{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</span></td><td>{participant.gender || '—'}</td><td>{numericDigits(participant.nisn ?? '') || '—'}</td><td><PhoneDisplay value={participant.participant_phone} /></td><td className="no-print"><div className="participant-actions"><button type="button" className="button secondary small" aria-label={`Detail ${formatDisplayName(participant.full_name)}`} onClick={() => setParticipantDetail(participant)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <><button className="button secondary small" aria-label={`Edit ${formatDisplayName(participant.full_name)}`} onClick={() => editParticipant(participant)}><TableActionIcon kind="edit" /></button><button type="button" className="participant-time-action" aria-label={`Atur jadwal ${formatDisplayName(participant.full_name)}`} onClick={() => openParticipantSchedule(participant.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button></>}{can('participants.delete') && <button className="button danger small" aria-label={`Hapus ${formatDisplayName(participant.full_name)}`} onClick={() => void removeParticipant(participant)}><TableActionIcon kind="delete" /></button>}</div></td></tr>;
+                    return <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${formatDisplayName(participant.full_name)}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{(currentParticipantPage - 1) * TABLE_PAGE_SIZE + index + 1}</td><td><div className="participant-name-cell"><strong>{formatDisplayName(participant.full_name)}</strong></div></td><td><span className="participant-class-badge">{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</span></td><td>{participant.gender || '—'}</td><td>{numericDigits(participant.nisn ?? '') || '—'}</td><td><PhoneDisplay value={participant.participant_phone} /></td><td className="no-print"><div className="participant-actions"><button type="button" className="button secondary small" aria-label={`Detail ${formatDisplayName(participant.full_name)}`} onClick={() => setParticipantDetail(participant)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <><button className="button secondary small" aria-label={`Edit ${formatDisplayName(participant.full_name)}`} onClick={() => void editParticipant(participant)}><TableActionIcon kind="edit" /></button><button type="button" className="participant-time-action" aria-label={`Atur jadwal ${formatDisplayName(participant.full_name)}`} onClick={() => openParticipantSchedule(participant.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button></>}{can('participants.delete') && <button className="button danger small" aria-label={`Hapus ${formatDisplayName(participant.full_name)}`} onClick={() => void removeParticipant(participant)}><TableActionIcon kind="delete" /></button>}</div></td></tr>;
                   })}
                   {!filteredParticipants.length && <tr><td colSpan={8} className="empty">{participants.length ? 'Tidak ada siswa yang cocok dengan filter.' : 'Master peserta belum tersedia. Hubungkan jaringan untuk mengambil data sekolah.'}</td></tr>}
                 </tbody></table></div>
@@ -10029,6 +10170,25 @@ export default function App() {
                   <strong>{schoolBranding?.application_name || session.school.name}</strong>
                   {schoolBranding?.logo_data_url && <img src={schoolBranding.logo_data_url} alt="Logo sekolah" />}
                 </div>}
+              </section>}
+              {page === 'settings-card-design' && can('settings.operational.view') && <section className="panel">
+              <div className="section-title"><div><h2>Desain Kartu Siswa</h2><p>Geser teks, foto, dan QR pada pratinjau. Ukuran cetak setiap sisi 8,6 × 5,4 cm.</p></div></div>
+              <form className="card-design-form" onSubmit={(event) => void saveCardDesign(event)}>
+                <StudentCardDesigner
+                  design={cardDesign}
+                  cardBackText={cardBackText}
+                  schoolName={schoolBranding?.application_name || session?.school.name || 'Nama Sekolah'}
+                  logoDataUrl={schoolBranding?.logo_data_url ?? null}
+                  disabled={!can('settings.operational.edit') || schoolBrandingBusy}
+                  onChange={setCardDesign}
+                />
+                <label>Keterangan sisi belakang
+                  <textarea maxLength={1200} rows={6} value={cardBackText} disabled={!can('settings.operational.edit') || schoolBrandingBusy} onChange={(event) => setCardBackText(event.target.value)} placeholder="Tulis satu keterangan pada setiap baris" />
+                </label>
+                {can('settings.operational.edit') && <div className="heading-actions">
+                  <button className="button primary" disabled={schoolBrandingBusy}>{schoolBrandingBusy ? 'Menyimpan…' : 'Simpan Desain Kartu'}</button>
+                </div>}
+              </form>
               </section>}
               {(page === 'settings-scanner' || page === 'settings-schedule') && can('settings.operational.edit') && <form className="panel settings-form" onSubmit={(event) => void saveSettings(event)}>
                 <div className="form-grid">
@@ -10790,6 +10950,7 @@ export default function App() {
         <div className="selection-float no-print" role="region" aria-label="Peserta didik terpilih">
           <div className="selection-float-count"><span>{selectedParticipantIds.size}</span><strong>peserta didik terpilih</strong></div>
           {can('participants.qr.print') && <button type="button" className="selection-float-print" disabled={busy} onClick={() => void printSelectedQrs()}>Cetak QR terpilih</button>}
+          {can('participants.qr.print') && <button type="button" className="selection-float-print" disabled={busy} onClick={() => void printParticipantCards()}>Cetak kartu terpilih</button>}
           {can('participants.delete') && <button type="button" className="selection-float-delete" disabled={busy} onClick={() => void removeSelectedParticipants()}>
             <TableActionIcon kind="delete" />{busy ? 'Menghapus…' : 'Hapus terpilih'}
           </button>}
@@ -10917,6 +11078,11 @@ export default function App() {
               setParticipantForm((current) => ({ ...current, qr_code: event.target.value }));
             }} /></label>
             <label>No HP<input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={13} placeholder="08xxxxxxxxxxx" value={participantForm.participant_phone} onChange={(event) => setParticipantForm((current) => ({ ...current, participant_phone: numericDigits(event.target.value).slice(0, 13) }))} /></label>
+            <ParticipantPhotoInput
+              value={participantForm.photo_data}
+              disabled={busy}
+              onChange={(photo_data) => setParticipantForm((current) => ({ ...current, photo_data }))}
+            />
           </div>
           <div className="participant-modal-actions">
             <button type="button" className="button secondary" onClick={closeParticipantModal}>Batal</button>

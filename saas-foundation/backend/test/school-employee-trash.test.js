@@ -252,7 +252,7 @@ test('student birth details and gender persist when creating, editing, and impor
     display_name: 'Admin',
     role_key: 'admin-sekolah',
     role_name: 'Admin Sekolah',
-    permissions: JSON.stringify(['participants.edit']),
+    permissions: JSON.stringify(['participants.edit', 'participants.qr.print', 'settings.operational.edit']),
     role_sekolah_id: 1,
     school_code: '1525',
     school_name: 'Sekolah Uji',
@@ -261,6 +261,11 @@ test('student birth details and gender persist when creating, editing, and impor
     subscription_expired: 0,
   };
   const statements = [];
+  const participantPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC';
+  const oversizedPhotoData = Buffer.alloc(250 * 1024 + 1);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(oversizedPhotoData);
+  const oversizedPhoto = `data:image/png;base64,${oversizedPhotoData.toString('base64')}`;
+  let brandingRow = null;
   const connection = {
     async execute(sql, parameters = []) {
       statements.push({ sql, parameters });
@@ -287,10 +292,27 @@ test('student birth details and gender persist when creating, editing, and impor
     async rollback() {},
     release() {},
   };
-  t.mock.method(pool, 'execute', async (sql) => {
+  t.mock.method(pool, 'execute', async (sql, parameters = []) => {
     if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
     if (sql.includes('FROM classrooms WHERE sekolah_id = ? AND id = ?')) return [[{ id: 3 }]];
     if (sql.includes('FROM classrooms c') && sql.includes('WHERE c.sekolah_id = ?')) return [[{ id: 3 }]];
+    if (sql.includes('FROM participants p') && sql.includes('p.photo_data')) {
+      return [[{ id: 42, photo_data: participantPhoto }]];
+    }
+    if (sql.includes('INSERT INTO school_branding_config')) {
+      brandingRow = {
+        application_name: parameters[1],
+        logo_mime_type: null,
+        logo_data: null,
+        theme: parameters[2],
+        card_back_text: parameters[3],
+        card_design: parameters[4],
+      };
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.includes('FROM school_branding_config')) {
+      return [brandingRow ? [brandingRow] : []];
+    }
     if (sql.includes('FROM school_academic_years ay') && sql.includes('school_academic_year_data_state')) return [[]];
     throw new Error(`Unexpected pool query: ${sql}`);
   });
@@ -321,6 +343,7 @@ test('student birth details and gender persist when creating, editing, and impor
           nisn: '0012345678',
           qr_code: 'SISWA-UJI',
           participant_phone: '0812345678901',
+          photo_data: participantPhoto,
           birth_place: 'Bandung',
           birth_date: '2012-04-15',
           gender: 'Laki-laki',
@@ -337,13 +360,23 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.equal(created.participant.participant_phone, '+62812345678901');
     const insert = statements.find(({ sql }) => sql.startsWith('INSERT INTO participants'));
     assert.match(insert.sql, /birth_place, birth_date, gender, address/);
+    assert.match(insert.sql, /participant_phone, photo_data, birth_place/);
+    assert.equal(insert.parameters[6], participantPhoto);
     assert.deepEqual(insert.parameters.slice(-4), [
       'Bandung', '2012-04-15', 'Laki-laki', 'Jl. Contoh No. 1',
     ]);
 
+    const photoResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/participants/photos`,
+      { method: 'POST', headers, body: JSON.stringify({ ids: ['42'] }) },
+    );
+    assert.equal(photoResponse.status, 200);
+    assert.deepEqual((await photoResponse.json()).photos, [{ id: '42', photo_data: participantPhoto }]);
+
     for (const invalidStudent of [
       { nisn: '12345678901' },
       { participant_phone: '08123456789012' },
+      { photo_data: oversizedPhoto },
     ]) {
       const invalidResponse = await fetch(
         `http://127.0.0.1:${server.address().port}/api/school/participants`,
@@ -371,6 +404,7 @@ test('student birth details and gender persist when creating, editing, and impor
           birth_date: '2012-05-16',
           gender: 'Perempuan',
           address: 'Jl. Baru No. 2',
+          photo_data: participantPhoto,
         }),
       },
     );
@@ -381,6 +415,7 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.ok(update.parameters.includes('2012-05-16'));
     assert.ok(update.parameters.includes('Perempuan'));
     assert.ok(update.parameters.includes('Jl. Baru No. 2'));
+    assert.ok(update.parameters.includes(participantPhoto));
 
     const invalidNisnUpdateResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/participants/42`,
@@ -459,6 +494,70 @@ test('student birth details and gender persist when creating, editing, and impor
     const invalidImportResult = await invalidImportResponse.json();
     assert.equal(invalidImportResult.imported, 0);
     assert.equal(invalidImportResult.skipped, 2);
+
+    const brandingGetResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/branding`,
+      { headers },
+    );
+    assert.equal(brandingGetResponse.status, 200);
+    const brandingGetResult = await brandingGetResponse.json();
+    assert.match(brandingGetResult.branding.card_back_text, /wajib dibawa/);
+    assert.equal(brandingGetResult.branding.card_design.width_cm, 8.6);
+    assert.equal(brandingGetResult.branding.card_design.height_cm, 5.4);
+    const updatedCardDesign = {
+      front: {
+        background_color: '#dbeafe',
+        background_image_data_url: participantPhoto,
+        positions: { photo: { x: 18, y: 62 } },
+      },
+      back: {
+        background_color: '#fff7ed',
+        positions: { qr: { x: 82, y: 65 } },
+      },
+    };
+    const brandingPutResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/branding`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          application_name: 'Sekolah Uji',
+          card_back_text: 'Dibawa setiap hari.\nDikembalikan jika ditemukan.',
+          card_design: updatedCardDesign,
+        }),
+      },
+    );
+    assert.equal(brandingPutResponse.status, 200, await brandingPutResponse.clone().text());
+    assert.equal(
+      (await brandingPutResponse.json()).branding.card_back_text,
+      'Dibawa setiap hari.\nDikembalikan jika ditemukan.',
+    );
+    const invalidCardDesignResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/branding`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          application_name: 'Sekolah Uji',
+          card_design: {
+            ...updatedCardDesign,
+            front: {
+              ...updatedCardDesign.front,
+              positions: { photo: { x: 101, y: 62 } },
+            },
+          },
+        }),
+      },
+    );
+    assert.equal(invalidCardDesignResponse.status, 400);
+    const savedBranding = await (await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/branding`,
+      { headers },
+    )).json();
+    assert.equal(savedBranding.branding.card_design.front.background_color, '#dbeafe');
+    assert.equal(savedBranding.branding.card_design.front.background_image_data_url, participantPhoto);
+    assert.deepEqual(savedBranding.branding.card_design.front.positions.photo, { x: 18, y: 62 });
+    assert.deepEqual(savedBranding.branding.card_design.back.positions.qr, { x: 82, y: 65 });
   } finally {
     await closeServer(server);
   }

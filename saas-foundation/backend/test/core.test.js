@@ -892,6 +892,7 @@ test('clean page slugs resolve independently and map back to canonical paths', (
     ['/master-data/data-kelas', 'classrooms'],
     ['/pengaturan/scanner', 'settings-scanner'],
     ['/pengaturan/absensi', 'settings-attendance'],
+    ['/pengaturan/desain-kartu', 'settings-card-design'],
     ['/pengaturan/jadwal', 'settings-schedule'],
     ['/pengaturan/manajemen-pengguna', 'accounts'],
     ['/pengaturan/wa-gateway', 'settings-gateway'],

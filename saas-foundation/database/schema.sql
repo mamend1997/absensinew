@@ -157,6 +157,8 @@ CREATE TABLE IF NOT EXISTS school_branding_config (
     logo_mime_type VARCHAR(32) NULL,
     logo_data MEDIUMBLOB NULL,
     theme VARCHAR(16) NOT NULL DEFAULT 'current',
+    card_back_text TEXT NULL,
+    card_design MEDIUMTEXT NULL,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (sekolah_id),
     CONSTRAINT fk_school_branding_school FOREIGN KEY (sekolah_id)
@@ -406,6 +408,7 @@ CREATE TABLE IF NOT EXISTS participants (
     full_name VARCHAR(150) NOT NULL,
     qr_code VARCHAR(160) NOT NULL,
     participant_phone VARCHAR(32) NULL,
+    photo_data MEDIUMTEXT NULL,
     guardian_phone VARCHAR(32) NULL,
     birth_place VARCHAR(100) NULL,
     birth_date DATE NULL,

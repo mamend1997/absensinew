@@ -169,6 +169,122 @@ function optionalParticipantPhone(value) {
   return optionalWhatsappPhone(value);
 }
 
+function optionalParticipantPhoto(value) {
+  if (value == null || value === '') return null;
+  const { mimeType, data } = parseImageDataUrl(value, 'Foto siswa');
+  if (data.length > 250 * 1024) {
+    throw fail(400, 'Ukuran foto siswa maksimal 250 KB.', 'VALIDATION_ERROR');
+  }
+  return `data:${mimeType};base64,${data.toString('base64')}`;
+}
+
+const DEFAULT_CARD_BACK_TEXT = [
+  'Kartu tanda pelajar ini wajib dibawa setiap hari ke sekolah.',
+  'Kartu tanda pelajar ini tidak dapat dipindahtangankan.',
+  'Apabila menemukan kartu ini, harap dikembalikan ke alamat sekolah.',
+  'Kartu tanda pelajar ini berlaku selama menjadi peserta didik.',
+].join('\n');
+
+const DEFAULT_CARD_DESIGN = {
+  width_cm: 8.6,
+  height_cm: 5.4,
+  front: {
+    background_color: '#ffffff',
+    background_image_data_url: null,
+    positions: {
+      school_header: { x: 50, y: 13 },
+      title: { x: 50, y: 29 },
+      photo: { x: 13, y: 66 },
+      name: { x: 60, y: 42 },
+      nisn: { x: 60, y: 53 },
+      birth: { x: 60, y: 63 },
+      gender: { x: 60, y: 73 },
+      address: { x: 60, y: 84 },
+    },
+  },
+  back: {
+    background_color: '#ffffff',
+    background_image_data_url: null,
+    positions: {
+      school_header: { x: 50, y: 13 },
+      title: { x: 50, y: 34 },
+      guidance: { x: 34, y: 64 },
+      qr: { x: 83, y: 64 },
+    },
+  },
+};
+
+function cardBackText(value) {
+  if (typeof value !== 'string' || value.length > 1200) {
+    throw fail(400, 'Keterangan desain kartu maksimal 1.200 karakter.', 'VALIDATION_ERROR');
+  }
+  return value.trim();
+}
+
+function cardDesign(value) {
+  if (value == null) return DEFAULT_CARD_DESIGN;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw fail(400, 'Desain kartu tidak valid.', 'VALIDATION_ERROR');
+  }
+  const normalizeSide = (side, fallback, allowedPositions) => {
+    if (side == null) return fallback;
+    if (typeof side !== 'object' || Array.isArray(side)) {
+      throw fail(400, 'Sisi desain kartu tidak valid.', 'VALIDATION_ERROR');
+    }
+    const backgroundColor = side.background_color ?? fallback.background_color;
+    if (typeof backgroundColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(backgroundColor)) {
+      throw fail(400, 'Warna latar desain kartu tidak valid.', 'VALIDATION_ERROR');
+    }
+    let backgroundImage = null;
+    if (side.background_image_data_url != null && side.background_image_data_url !== '') {
+      const { mimeType, data } = parseImageDataUrl(side.background_image_data_url, 'Gambar latar kartu');
+      if (data.length > 400 * 1024) {
+        throw fail(400, 'Ukuran gambar latar kartu maksimal 400 KB.', 'VALIDATION_ERROR');
+      }
+      backgroundImage = `data:${mimeType};base64,${data.toString('base64')}`;
+    }
+    const suppliedPositions = side.positions ?? {};
+    if (typeof suppliedPositions !== 'object' || Array.isArray(suppliedPositions)) {
+      throw fail(400, 'Posisi elemen kartu tidak valid.', 'VALIDATION_ERROR');
+    }
+    const positions = { ...fallback.positions };
+    for (const key of allowedPositions) {
+      if (suppliedPositions[key] === undefined) continue;
+      const position = suppliedPositions[key];
+      if (typeof position !== 'object' || position === null || Array.isArray(position) ||
+          !Number.isFinite(position.x) || !Number.isFinite(position.y) ||
+          position.x < 0 || position.x > 100 || position.y < 0 || position.y > 100) {
+        throw fail(400, `Posisi elemen kartu ${key} tidak valid.`, 'VALIDATION_ERROR');
+      }
+      positions[key] = { x: position.x, y: position.y };
+    }
+    return {
+      background_color: backgroundColor,
+      background_image_data_url: backgroundImage,
+      positions,
+    };
+  };
+  return {
+    width_cm: 8.6,
+    height_cm: 5.4,
+    front: normalizeSide(value.front, DEFAULT_CARD_DESIGN.front,
+      ['school_header', 'title', 'photo', 'name', 'nisn', 'birth', 'gender', 'address']),
+    back: normalizeSide(value.back, DEFAULT_CARD_DESIGN.back,
+      ['school_header', 'title', 'guidance', 'qr']),
+  };
+}
+
+function storedCardDesign(value) {
+  if (value == null || value === '') return DEFAULT_CARD_DESIGN;
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('Desain kartu yang tersimpan tidak dapat dibaca.');
+  }
+  return cardDesign(parsed);
+}
+
 function scopedClassroom(user, classroomId) {
   if (user.classroom_id !== null && String(classroomId) !== user.classroom_id) {
     throw fail(403, 'Akses kelas di luar cakupan akun ditolak.', 'FORBIDDEN');
@@ -227,7 +343,7 @@ function currentAcademicYearLabel(timeZone) {
 const trashRestoreTables = {
   role: ['roles', ['id', 'sekolah_id', 'role_key', 'role_name', 'permissions', 'is_system', 'created_at', 'updated_at']],
   classroom: ['classrooms', ['id', 'sekolah_id', 'unit_id', 'name', 'created_at']],
-  participant: ['participants', ['id', 'sekolah_id', 'classroom_id', 'participant_code', 'full_name', 'qr_code', 'participant_phone', 'guardian_phone', 'birth_place', 'birth_date', 'gender', 'address', 'is_active', 'created_at', 'updated_at']],
+  participant: ['participants', ['id', 'sekolah_id', 'classroom_id', 'participant_code', 'full_name', 'qr_code', 'participant_phone', 'photo_data', 'guardian_phone', 'birth_place', 'birth_date', 'gender', 'address', 'is_active', 'created_at', 'updated_at']],
   employee_master: ['employees', ['id', 'sekolah_id', 'name', 'position', 'phone', 'employee_code', 'qr_code', 'gender', 'is_active', 'created_at', 'updated_at']],
   user: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
   employee: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
@@ -278,6 +394,11 @@ async function restoreTrashEntry(connection, schoolId, entry) {
   const snapshot = parseTrashSnapshot(entry.snapshot_json);
   const row = snapshot?.row;
   const [table, columns] = descriptor;
+  if (entry.item_type === 'participant' && row && typeof row === 'object' && !Array.isArray(row)) {
+    for (const column of ['photo_data', 'birth_place', 'birth_date', 'gender', 'address']) {
+      if (!Object.hasOwn(row, column)) row[column] = null;
+    }
+  }
   if (!row || String(row.sekolah_id) !== String(schoolId) ||
       columns.some((column) => row[column] === undefined)) {
     throw fail(500, 'Snapshot kotak sampah tidak lengkap atau tidak valid.', 'INVALID_TRASH_SNAPSHOT');
@@ -2339,6 +2460,36 @@ router.get('/participants', requireSchoolUser,
   });
 }));
 
+router.post('/participants/photos', requireSchoolUser,
+  requireAnyPermission('participants.qr.print', 'participants.view', 'participants.read', 'participants.edit'),
+  asyncRoute(async (req, res) => {
+    const requestedIds = req.body?.ids;
+    if (!Array.isArray(requestedIds) || requestedIds.length < 1 || requestedIds.length > 25 ||
+        requestedIds.some((id) => !/^[1-9]\d*$/.test(String(id)))) {
+      throw fail(400, 'IDs foto harus berisi 1–25 siswa yang valid.', 'VALIDATION_ERROR');
+    }
+    const ids = [...new Set(requestedIds.map(String))];
+    const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'participants');
+    const rosterJoin = rosterState?.initialized
+      ? `JOIN school_academic_year_roster r
+           ON r.sekolah_id = p.sekolah_id
+          AND r.person_type = 'participant'
+          AND r.person_id = CAST(p.id AS CHAR)
+          AND r.academic_year_id = ?`
+      : '';
+    const scope = classroomScope(req.schoolUser, rosterState?.initialized ? 'r' : 'p');
+    const rosterParams = rosterState?.initialized ? [rosterState.academicYearId] : [];
+    const [rows] = await pool.execute(
+      `SELECT p.id, p.photo_data
+         FROM participants p ${rosterJoin}
+        WHERE p.sekolah_id = ? AND p.id IN (${ids.map(() => '?').join(', ')})${scope.sql}`,
+      [...rosterParams, req.schoolUser.sekolah_id, ...ids, ...scope.params],
+    );
+    res.json({
+      photos: rows.map((row) => ({ id: String(row.id), photo_data: row.photo_data ?? null })),
+    });
+  }));
+
 router.post('/participants/import', requireSchoolUser, requirePermission('participants.edit'), asyncRoute(async (req, res) => {
   const records = req.body?.participants;
   if (!Array.isArray(records) || records.length < 1 || records.length > 500) {
@@ -2464,6 +2615,7 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
   const fullName = string(req.body.full_name, 'full_name', 150);
   const qrCode = req.body.qr_code === undefined ? `SAAS-${randomUUID()}` : scanCodeString(req.body.qr_code, 'qr_code');
   const participantPhone = optionalParticipantPhone(req.body.participant_phone);
+  const photoData = optionalParticipantPhoto(req.body.photo_data);
   const birthPlace = optionalString(req.body.birth_place, 'Tempat lahir', 100);
   const birthDate = optionalDate(req.body.birth_date);
   const gender = optionalParticipantGender(req.body.gender);
@@ -2476,10 +2628,10 @@ router.post('/participants', requireSchoolUser, requirePermission('participants.
     const [result] = await connection.execute(
       `INSERT INTO participants
         (sekolah_id, classroom_id, participant_code, full_name, qr_code,
-         participant_phone, birth_place, birth_date, gender, address)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         participant_phone, photo_data, birth_place, birth_date, gender, address)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [req.schoolUser.sekolah_id, req.body.classroom_id, participantCode, fullName, qrCode,
-        participantPhone, birthPlace, birthDate, gender, address],
+        participantPhone, photoData, birthPlace, birthDate, gender, address],
     );
     await addActiveYearRosterMember(
       connection, req.schoolUser.sekolah_id, 'participant', result.insertId, req.body.classroom_id, true,
@@ -2562,7 +2714,7 @@ const updateParticipant = asyncRoute(async (req, res) => {
   }
   const allowed = new Set([
     'classroom_id', 'participant_code', 'nisn', 'full_name', 'qr_code',
-    'participant_phone', 'birth_place', 'birth_date', 'gender', 'address', 'is_active',
+    'participant_phone', 'photo_data', 'birth_place', 'birth_date', 'gender', 'address', 'is_active',
   ]);
   const entries = Object.entries(req.body ?? {}).filter(([key]) => key !== 'id');
   if (!entries.length || entries.some(([key]) => !allowed.has(key))) {
@@ -2629,6 +2781,9 @@ const updateParticipant = asyncRoute(async (req, res) => {
       } else if (key === 'participant_phone') {
         values.push(optionalParticipantPhone(value));
         updates.push('`participant_phone` = ?');
+      } else if (key === 'photo_data') {
+        values.push(optionalParticipantPhoto(value));
+        updates.push('`photo_data` = ?');
       } else if (key === 'birth_place') {
         values.push(optionalString(value, 'Tempat lahir', 100));
         updates.push('`birth_place` = ?');
@@ -2763,7 +2918,7 @@ router.delete('/participants', requireSchoolUser, requirePermission('participant
 
 router.get('/branding', requireSchoolUser, asyncRoute(async (req, res) => {
   const [[branding]] = await pool.execute(
-    `SELECT application_name, logo_mime_type, logo_data, theme
+    `SELECT application_name, logo_mime_type, logo_data, theme, card_back_text, card_design
        FROM school_branding_config WHERE sekolah_id = ?`,
     [req.schoolUser.sekolah_id],
   );
@@ -2774,6 +2929,8 @@ router.get('/branding', requireSchoolUser, asyncRoute(async (req, res) => {
         ? `data:${branding.logo_mime_type};base64,${Buffer.from(branding.logo_data).toString('base64')}`
         : null,
       theme: branding?.theme ?? 'current',
+      card_back_text: branding?.card_back_text ?? DEFAULT_CARD_BACK_TEXT,
+      card_design: storedCardDesign(branding?.card_design),
     },
   });
 }));
@@ -2781,35 +2938,47 @@ router.get('/branding', requireSchoolUser, asyncRoute(async (req, res) => {
 router.put('/branding', requireSchoolUser, requirePermission('settings.operational.edit'), asyncRoute(async (req, res) => {
   const applicationName = string(req.body?.application_name, 'Nama aplikasi', 120);
   const [[existingBranding]] = await pool.execute(
-    'SELECT theme FROM school_branding_config WHERE sekolah_id = ?',
+    'SELECT theme, card_back_text, card_design FROM school_branding_config WHERE sekolah_id = ?',
     [req.schoolUser.sekolah_id],
   );
   const theme = req.body?.theme ?? existingBranding?.theme ?? 'current';
   if (!['current', 'orange', 'white', 'white_blue', 'white_orange'].includes(theme)) {
     throw fail(400, 'Tema aplikasi tidak valid.', 'VALIDATION_ERROR');
   }
+  const savedCardBackText = req.body?.card_back_text === undefined
+    ? existingBranding?.card_back_text ?? DEFAULT_CARD_BACK_TEXT
+    : cardBackText(req.body.card_back_text);
+  const savedCardDesign = req.body?.card_design === undefined
+    ? storedCardDesign(existingBranding?.card_design)
+    : cardDesign(req.body.card_design);
+  const serializedCardDesign = JSON.stringify(savedCardDesign);
   const logoDataUrl = req.body?.logo_data_url;
   if (logoDataUrl !== undefined && logoDataUrl !== null && logoDataUrl !== '') {
     const { mimeType, data } = parseLogoDataUrl(logoDataUrl);
     await pool.execute(
       `INSERT INTO school_branding_config
-         (sekolah_id, application_name, logo_mime_type, logo_data, theme)
-       VALUES (?, ?, ?, ?, ?)
+         (sekolah_id, application_name, logo_mime_type, logo_data, theme, card_back_text, card_design)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE application_name = VALUES(application_name),
                                logo_mime_type = VALUES(logo_mime_type),
-                               logo_data = VALUES(logo_data), theme = VALUES(theme)`,
-      [req.schoolUser.sekolah_id, applicationName, mimeType, data, theme],
+                               logo_data = VALUES(logo_data), theme = VALUES(theme),
+                               card_back_text = VALUES(card_back_text),
+                               card_design = VALUES(card_design)`,
+      [req.schoolUser.sekolah_id, applicationName, mimeType, data, theme, savedCardBackText, serializedCardDesign],
     );
   } else {
     await pool.execute(
-      `INSERT INTO school_branding_config (sekolah_id, application_name, theme)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE application_name = VALUES(application_name), theme = VALUES(theme)`,
-      [req.schoolUser.sekolah_id, applicationName, theme],
+      `INSERT INTO school_branding_config
+         (sekolah_id, application_name, theme, card_back_text, card_design)
+       VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE application_name = VALUES(application_name), theme = VALUES(theme),
+                               card_back_text = VALUES(card_back_text),
+                               card_design = VALUES(card_design)`,
+      [req.schoolUser.sekolah_id, applicationName, theme, savedCardBackText, serializedCardDesign],
     );
   }
   const [[branding]] = await pool.execute(
-    `SELECT application_name, logo_mime_type, logo_data, theme
+    `SELECT application_name, logo_mime_type, logo_data, theme, card_back_text, card_design
        FROM school_branding_config WHERE sekolah_id = ?`,
     [req.schoolUser.sekolah_id],
   );
@@ -2820,6 +2989,8 @@ router.put('/branding', requireSchoolUser, requirePermission('settings.operation
         ? `data:${branding.logo_mime_type};base64,${Buffer.from(branding.logo_data).toString('base64')}`
         : null,
       theme: branding.theme,
+      card_back_text: branding.card_back_text ?? DEFAULT_CARD_BACK_TEXT,
+      card_design: storedCardDesign(branding.card_design),
     },
     message: 'Identitas aplikasi sekolah berhasil disimpan.',
   });

@@ -1,0 +1,223 @@
+import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import type { CardPosition, StudentCardDesign, StudentCardDesignSide } from '../core/student-card-design';
+
+type CardSide = 'front' | 'back';
+type ElementKey = string;
+
+interface CardElementOption {
+  key: ElementKey;
+  label: string;
+  preview: string;
+  className: string;
+}
+
+interface StudentCardDesignerProps {
+  design: StudentCardDesign;
+  cardBackText: string;
+  schoolName: string;
+  logoDataUrl: string | null;
+  disabled?: boolean;
+  onChange: (design: StudentCardDesign) => void;
+}
+
+const FRONT_ELEMENTS: CardElementOption[] = [
+  { key: 'school_header', label: 'Identitas sekolah', preview: '', className: 'card-editor-school' },
+  { key: 'title', label: 'Judul kartu', preview: 'KARTU TANDA PELAJAR', className: 'card-editor-title' },
+  { key: 'photo', label: 'Foto siswa', preview: 'FOTO 3 × 4', className: 'card-editor-photo' },
+  { key: 'name', label: 'Nama', preview: 'NAMA : Nama Siswa', className: 'card-editor-detail' },
+  { key: 'nisn', label: 'NISN', preview: 'NISN : 1234567890', className: 'card-editor-detail' },
+  { key: 'birth', label: 'Tempat, tanggal lahir', preview: 'TTL : Bandung, 1 Januari 2010', className: 'card-editor-detail' },
+  { key: 'gender', label: 'Jenis kelamin', preview: 'JENIS KELAMIN : Laki-laki', className: 'card-editor-detail' },
+  { key: 'address', label: 'Alamat', preview: 'ALAMAT : Jalan Contoh', className: 'card-editor-detail' },
+];
+
+const BACK_ELEMENTS: CardElementOption[] = [
+  { key: 'school_header', label: 'Identitas sekolah', preview: '', className: 'card-editor-school' },
+  { key: 'title', label: 'Judul sisi belakang', preview: 'KETERANGAN', className: 'card-editor-title' },
+  { key: 'guidance', label: 'Keterangan kartu', preview: '', className: 'card-editor-guidance' },
+  { key: 'qr', label: 'QR siswa', preview: 'QR', className: 'card-editor-qr' },
+];
+
+const MAX_BACKGROUND_BYTES = 400 * 1024;
+const BACKGROUND_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+export default function StudentCardDesigner({
+  design,
+  cardBackText,
+  schoolName,
+  logoDataUrl,
+  disabled = false,
+  onChange,
+}: StudentCardDesignerProps) {
+  const [side, setSide] = useState<CardSide>('front');
+  const [selected, setSelected] = useState<ElementKey>('school_header');
+  const [fileError, setFileError] = useState('');
+  const [dragPosition, setDragPosition] = useState<{ key: ElementKey; position: CardPosition } | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const sideDesign = design[side];
+  const elements = side === 'front' ? FRONT_ELEMENTS : BACK_ELEMENTS;
+  const selectedPosition = dragPosition?.key === selected
+    ? dragPosition.position
+    : sideDesign.positions[selected] ?? { x: 50, y: 50 };
+  const cardStyle: CSSProperties = {
+    backgroundColor: sideDesign.background_color,
+    backgroundImage: sideDesign.background_image_data_url
+      ? `url("${sideDesign.background_image_data_url}")`
+      : undefined,
+  };
+
+  function updateSide(nextSide: StudentCardDesignSide) {
+    onChange({ ...design, [side]: nextSide });
+  }
+
+  function updatePosition(key: ElementKey, position: CardPosition) {
+    updateSide({
+      ...sideDesign,
+      positions: {
+        ...sideDesign.positions,
+        [key]: {
+          x: Math.min(100, Math.max(0, position.x)),
+          y: Math.min(100, Math.max(0, position.y)),
+        },
+      },
+    });
+  }
+
+  function positionFromPointer(event: PointerEvent<HTMLDivElement>): CardPosition | null {
+    const bounds = cardRef.current?.getBoundingClientRect();
+    if (!bounds || !bounds.width || !bounds.height) return null;
+    return {
+      x: Math.min(100, Math.max(0, ((event.clientX - bounds.left) / bounds.width) * 100)),
+      y: Math.min(100, Math.max(0, ((event.clientY - bounds.top) / bounds.height) * 100)),
+    };
+  }
+
+  function moveElement(event: PointerEvent<HTMLDivElement>, key: ElementKey) {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const position = positionFromPointer(event);
+    if (position) setDragPosition({ key, position });
+  }
+
+  function finishDrag(key: ElementKey) {
+    if (dragPosition?.key === key) updatePosition(key, dragPosition.position);
+    setDragPosition(null);
+  }
+
+  function onBackgroundFileChange(file: File | undefined) {
+    setFileError('');
+    if (!file) return;
+    if (!BACKGROUND_TYPES.includes(file.type)) {
+      setFileError('Latar harus berupa PNG, JPEG, atau WebP.');
+      return;
+    }
+    if (file.size > MAX_BACKGROUND_BYTES) {
+      setFileError('Ukuran file latar maksimal 400 KB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setFileError('File latar gagal dibaca.');
+        return;
+      }
+      updateSide({ ...sideDesign, background_image_data_url: reader.result });
+    };
+    reader.onerror = () => setFileError('File latar gagal dibaca.');
+    reader.readAsDataURL(file);
+  }
+
+  function renderElement(element: CardElementOption) {
+    const position = dragPosition?.key === element.key
+      ? dragPosition.position
+      : sideDesign.positions[element.key] ?? { x: 50, y: 50 };
+    const style: CSSProperties = { left: `${position.x}%`, top: `${position.y}%` };
+    const className = [
+      'card-editor-element',
+      element.className,
+      selected === element.key ? 'selected' : '',
+    ].filter(Boolean).join(' ');
+
+    return (
+      <div
+        key={element.key}
+        className={className}
+        style={style}
+        role="button"
+        tabIndex={0}
+        aria-label={`Posisi ${element.label}`}
+        aria-pressed={selected === element.key}
+        onClick={() => setSelected(element.key)}
+        onKeyDown={(event) => {
+          if (disabled) return;
+          if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+          event.preventDefault();
+          const change = event.shiftKey ? 5 : 1;
+          updatePosition(element.key, {
+            x: Math.min(100, Math.max(0, position.x + (event.key === 'ArrowRight' ? change : event.key === 'ArrowLeft' ? -change : 0))),
+            y: Math.min(100, Math.max(0, position.y + (event.key === 'ArrowDown' ? change : event.key === 'ArrowUp' ? -change : 0))),
+          });
+        }}
+        onPointerDown={(event) => {
+          if (disabled) return;
+          event.preventDefault();
+          setSelected(element.key);
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDragPosition({ key: element.key, position });
+        }}
+        onPointerMove={(event) => moveElement(event, element.key)}
+        onPointerUp={() => finishDrag(element.key)}
+        onPointerCancel={() => finishDrag(element.key)}
+      >
+        {element.key === 'school_header' ? (
+          <>
+            {logoDataUrl ? <img src={logoDataUrl} alt="" /> : <span className="card-editor-logo-placeholder">LOGO</span>}
+            <strong>{schoolName || 'Nama Sekolah'}</strong>
+          </>
+        ) : element.key === 'photo' ? (
+          <span>{element.preview}</span>
+        ) : element.key === 'guidance' ? (
+          <ol>{(cardBackText || 'Keterangan kartu siswa').split(/\r?\n/).filter(Boolean).map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}</ol>
+        ) : element.key === 'qr' ? (
+          <span>{element.preview}</span>
+        ) : (
+          <span>{element.preview}</span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="student-card-editor">
+      <div className="card-editor-side-tabs" role="group" aria-label="Pilih sisi kartu">
+        <button type="button" className={side === 'front' ? 'button primary' : 'button'} onClick={() => { setSide('front'); setSelected('school_header'); }}>Sisi depan</button>
+        <button type="button" className={side === 'back' ? 'button primary' : 'button'} onClick={() => { setSide('back'); setSelected('school_header'); }}>Sisi belakang</button>
+        <span>Ukuran kartu: <strong>8,6 × 5,4 cm</strong></span>
+      </div>
+      <div className="card-editor-workspace">
+        <div
+          ref={cardRef}
+          className="card-editor-canvas"
+          style={cardStyle}
+          aria-label={`Pratinjau kartu sisi ${side === 'front' ? 'depan' : 'belakang'}`}
+        >
+          {elements.map(renderElement)}
+        </div>
+        <div className="card-editor-controls">
+          <p>Seret elemen pada kartu untuk mengubah posisinya. Gunakan tombol panah untuk penyesuaian presisi.</p>
+          <div className="card-editor-position-fields">
+            <label>Posisi X (%)<input type="number" min={0} max={100} value={Math.round(selectedPosition.x)} disabled={disabled} onChange={(event) => updatePosition(selected, { ...selectedPosition, x: Number(event.target.value) })} /></label>
+            <label>Posisi Y (%)<input type="number" min={0} max={100} value={Math.round(selectedPosition.y)} disabled={disabled} onChange={(event) => updatePosition(selected, { ...selectedPosition, y: Number(event.target.value) })} /></label>
+          </div>
+          <label className="card-editor-background-color">Warna latar
+            <input type="color" value={sideDesign.background_color} disabled={disabled} onChange={(event) => updateSide({ ...sideDesign, background_color: event.target.value })} />
+          </label>
+          <label className="card-editor-background-image">Gambar latar (maks. 400 KB)
+            <input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={(event) => onBackgroundFileChange(event.target.files?.[0])} />
+          </label>
+          {sideDesign.background_image_data_url && <button type="button" className="button danger small" disabled={disabled} onClick={() => updateSide({ ...sideDesign, background_image_data_url: null })}>Hapus gambar latar</button>}
+          {fileError && <p className="card-editor-error" role="alert">{fileError}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}

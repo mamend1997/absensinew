@@ -37,12 +37,17 @@ test('SQLite adapter initializes the SaaS schema without overwriting existing ro
   const [backupSettings] = await pool.execute(
     'SELECT id FROM platform_backup_settings WHERE id = 1',
   );
+  const participantColumns = await pool.getTableColumns('participants');
+  const schoolBrandingColumns = await pool.getTableColumns('school_branding_config');
   assert.ok(tables.some(({ table_name: name }) => name === 'schools'));
   assert.ok(tables.some(({ table_name: name }) => name === 'attendance_logs'));
   assert.ok(tables.some(({ table_name: name }) => name === 'school_trash'));
   assert.ok(tables.some(({ table_name: name }) => name === 'custom_event_attendance'));
   assert.equal(branding[0].application_name, 'Preserved name');
   assert.equal(backupSettings.length, 1);
+  assert.ok(participantColumns.some(({ column_name: name }) => name === 'photo_data'));
+  assert.ok(schoolBrandingColumns.some(({ column_name: name }) => name === 'card_back_text'));
+  assert.ok(schoolBrandingColumns.some(({ column_name: name }) => name === 'card_design'));
 });
 
 test('SQLite binds booleans as integers and provisions the initial roles and schedules', async (t) => {

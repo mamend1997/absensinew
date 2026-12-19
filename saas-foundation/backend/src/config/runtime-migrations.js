@@ -212,6 +212,7 @@ export async function ensureRuntimeMigrations(pool) {
     ['birth_date', 'DATE NULL'],
     ['gender', "ENUM('Laki-laki', 'Perempuan') NULL"],
     ['address', 'TEXT NULL'],
+    ['photo_data', 'MEDIUMTEXT NULL'],
   ];
   for (const [name, definition] of participantMigrations) {
     if (participantColumns.length && !participantColumnNames.has(name)) {
@@ -674,6 +675,8 @@ export async function ensureRuntimeMigrations(pool) {
       logo_mime_type VARCHAR(32) NULL,
       logo_data MEDIUMBLOB NULL,
       theme VARCHAR(16) NOT NULL DEFAULT 'current',
+      card_back_text TEXT NULL,
+      card_design MEDIUMTEXT NULL,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (sekolah_id),
       CONSTRAINT fk_school_branding_school FOREIGN KEY (sekolah_id)
@@ -686,6 +689,12 @@ export async function ensureRuntimeMigrations(pool) {
   );
   if (!schoolBrandingColumns.some((column) => column.COLUMN_NAME === 'theme')) {
     await pool.execute("ALTER TABLE school_branding_config ADD COLUMN theme VARCHAR(16) NOT NULL DEFAULT 'current'");
+  }
+  if (!schoolBrandingColumns.some((column) => column.COLUMN_NAME === 'card_back_text')) {
+    await pool.execute('ALTER TABLE school_branding_config ADD COLUMN card_back_text TEXT NULL');
+  }
+  if (!schoolBrandingColumns.some((column) => column.COLUMN_NAME === 'card_design')) {
+    await pool.execute('ALTER TABLE school_branding_config ADD COLUMN card_design MEDIUMTEXT NULL');
   }
 
   await pool.execute(`

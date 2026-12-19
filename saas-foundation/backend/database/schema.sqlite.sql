@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS "participants" (
   "full_name" TEXT NOT NULL,
   "qr_code" TEXT NOT NULL,
   "participant_phone" TEXT DEFAULT NULL,
+  "photo_data" TEXT DEFAULT NULL,
   "guardian_phone" TEXT DEFAULT NULL,
   "birth_place" TEXT DEFAULT NULL,
   "birth_date" TEXT DEFAULT NULL,
@@ -344,6 +345,8 @@ CREATE TABLE IF NOT EXISTS "school_branding_config" (
   "logo_data" BLOB,
   "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "theme" TEXT NOT NULL DEFAULT 'current',
+  "card_back_text" TEXT DEFAULT NULL,
+  "card_design" TEXT DEFAULT NULL,
   PRIMARY KEY ("sekolah_id"),
   CONSTRAINT "fk_school_branding_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
 );
