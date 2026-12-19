@@ -208,8 +208,8 @@ const DEFAULT_CARD_DESIGN = {
     text_styles: {
       title: { font_size_pt: 12, bold: true, italic: false },
       name: { font_size_pt: 6, bold: false, italic: false },
-      nisn: { font_size_pt: 4.5, bold: false, italic: false },
-      birth: { font_size_pt: 4.5, bold: false, italic: false },
+      nisn: { font_size_pt: 6, bold: false, italic: false },
+      birth: { font_size_pt: 6, bold: false, italic: false },
       gender: { font_size_pt: 6, bold: false, italic: false },
       address: { font_size_pt: 6, bold: false, italic: false },
     },
@@ -238,6 +238,8 @@ const DEFAULT_CARD_DESIGN = {
 const LEGACY_DEFAULT_CARD_TEXT_STYLES = {
   title: { font_size_pt: 6.2, bold: true, italic: false },
   name: { font_size_pt: 6, bold: true, italic: false },
+  nisn: { font_size_pt: 4.5, bold: false, italic: false },
+  birth: { font_size_pt: 4.5, bold: false, italic: false },
   gender: { font_size_pt: 4.5, bold: false, italic: false },
   address: { font_size_pt: 4.5, bold: false, italic: false },
 };

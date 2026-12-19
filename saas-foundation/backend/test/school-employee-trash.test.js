@@ -509,6 +509,8 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.deepEqual(brandingGetResult.branding.card_design.front.text_styles.name, {
       font_size_pt: 6, bold: false, italic: false,
     });
+    assert.equal(brandingGetResult.branding.card_design.front.text_styles.nisn.font_size_pt, 6);
+    assert.equal(brandingGetResult.branding.card_design.front.text_styles.birth.font_size_pt, 6);
     assert.deepEqual(brandingGetResult.branding.card_design.front.text_styles.gender, {
       font_size_pt: 6, bold: false, italic: false,
     });
@@ -537,8 +539,9 @@ test('student birth details and gender persist when creating, editing, and impor
         text_styles: {
           title: { font_size_pt: 6.2, bold: true, italic: false },
           name: { font_size_pt: 6, bold: true, italic: false },
-          nisn: { font_size_pt: 8, bold: true, italic: true },
-          gender: { font_size_pt: 4.5, bold: false, italic: false },
+          nisn: { font_size_pt: 4.5, bold: false, italic: false },
+          birth: { font_size_pt: 4.5, bold: false, italic: false },
+          gender: { font_size_pt: 8, bold: true, italic: true },
           address: { font_size_pt: 4.5, bold: false, italic: false },
         },
       },
@@ -574,7 +577,9 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.deepEqual(brandingPutResult.branding.card_design.front.text_styles.name, {
       font_size_pt: 6, bold: false, italic: false,
     });
-    assert.deepEqual(brandingPutResult.branding.card_design.front.text_styles.nisn, {
+    assert.equal(brandingPutResult.branding.card_design.front.text_styles.nisn.font_size_pt, 6);
+    assert.equal(brandingPutResult.branding.card_design.front.text_styles.birth.font_size_pt, 6);
+    assert.deepEqual(brandingPutResult.branding.card_design.front.text_styles.gender, {
       font_size_pt: 8, bold: true, italic: true,
     });
     assert.deepEqual(brandingPutResult.branding.card_design.back.text_styles.title, {
@@ -611,7 +616,11 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.deepEqual(savedBranding.branding.card_design.front.text_styles.name, {
       font_size_pt: 6, bold: false, italic: false,
     });
-    assert.equal(savedBranding.branding.card_design.front.text_styles.gender.font_size_pt, 6);
+    assert.deepEqual(savedBranding.branding.card_design.front.text_styles.gender, {
+      font_size_pt: 8, bold: true, italic: true,
+    });
+    assert.equal(savedBranding.branding.card_design.front.text_styles.nisn.font_size_pt, 6);
+    assert.equal(savedBranding.branding.card_design.front.text_styles.birth.font_size_pt, 6);
     assert.equal(savedBranding.branding.card_design.front.text_styles.address.font_size_pt, 6);
     assert.deepEqual(savedBranding.branding.card_design.back.positions.qr, { x: 82, y: 65 });
     assert.equal(savedBranding.branding.card_design.back.qr_size_mm, 25);

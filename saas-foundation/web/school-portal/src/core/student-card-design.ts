@@ -46,6 +46,8 @@ const regularTextStyle = (font_size_pt: number): CardTextStyle => ({
 const LEGACY_DEFAULT_TEXT_STYLES: Record<string, CardTextStyle> = {
   title: { font_size_pt: 6.2, bold: true, italic: false },
   name: { font_size_pt: 6, bold: true, italic: false },
+  nisn: { font_size_pt: 4.5, bold: false, italic: false },
+  birth: { font_size_pt: 4.5, bold: false, italic: false },
   gender: { font_size_pt: 4.5, bold: false, italic: false },
   address: { font_size_pt: 4.5, bold: false, italic: false },
 };
@@ -73,8 +75,8 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
     text_styles: {
       title: { font_size_pt: 12, bold: true, italic: false },
       name: regularTextStyle(6),
-      nisn: regularTextStyle(4.5),
-      birth: regularTextStyle(4.5),
+      nisn: regularTextStyle(6),
+      birth: regularTextStyle(6),
       gender: regularTextStyle(6),
       address: regularTextStyle(6),
     },
