@@ -29,7 +29,7 @@ const TEXT_FIELDS = [
 ] as const;
 const MAX_BACKGROUND_BYTES = 400 * 1024;
 const CARD_GRID_STEP = 2;
-const EMPLOYEE_HEADER_TEXT_WIDTH_MM = 35;
+const EMPLOYEE_HEADER_TEXT_WIDTH_MM = 37;
 
 export default function EmployeeCardDesigner({
   design,

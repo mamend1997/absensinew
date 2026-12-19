@@ -603,10 +603,10 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .employee-card-editor-element:active { cursor: grabbing; }
 .employee-card-editor-element.selected, .employee-card-editor-element:focus-visible { z-index: 2; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .18); }
 .employee-card-element-school_header { width: 88%; min-height: 18.6%; gap: 3%; border-radius: 6px; background: linear-gradient(108deg, #f36d0d, #ffa212); padding: 2%; color: #fff; white-space: nowrap; }
-.employee-card-element-school_header img, .employee-card-logo-placeholder { width: 17%; height: 62%; flex: 0 0 17%; object-fit: contain; }
+.employee-card-element-school_header img, .employee-card-logo-placeholder { width: 12%; height: 62%; flex: 0 0 12%; object-fit: contain; }
 .employee-card-logo-placeholder { display: grid; place-items: center; border: 1px solid rgba(255,255,255,.8); border-radius: 50%; font-size: 8px; font-weight: 700; }
-.employee-card-header-lines { display: flex; min-width: 0; flex-direction: column; justify-content: center; overflow: hidden; line-height: 1.05; text-align: left; }
-.employee-card-header-lines > span { overflow: hidden; max-width: 100%; white-space: nowrap; }
+.employee-card-header-lines { display: flex; width: 0; min-width: 0; flex: 1 1 0; flex-direction: column; justify-content: center; overflow: hidden; font-family: Arial, sans-serif; line-height: 1.05; text-align: left; }
+.employee-card-header-lines > span { display: block; width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; }
 .employee-card-element-photo { width: 42%; height: 35.2%; border-color: #9aa8ba; border-radius: 8px; background: rgba(245,247,250,.88); color: #64748b; font-size: clamp(8px, 1.1vw, 13px); }
 .employee-card-element-name, .employee-card-element-position { width: 90%; min-height: 8%; border-radius: 3px; background: rgba(255,255,255,.76); padding: 2px; text-align: center; white-space: nowrap; }
 .employee-card-element-qr { width: 29%; aspect-ratio: 1; border-color: #64748b; background: repeating-conic-gradient(#111 0% 25%, #fff 0% 50%) 0 / 8px 8px; }
