@@ -14,6 +14,10 @@ export async function ensureRuntimeMigrations(pool) {
     if (!paymentOrderColumns.some((column) => column.column_name === 'hidden_at')) {
       await pool.execute('ALTER TABLE subscription_payment_orders ADD COLUMN hidden_at TEXT DEFAULT NULL');
     }
+    const employeeColumns = await pool.getTableColumns('employees');
+    if (!employeeColumns.some((column) => column.column_name === 'photo_data')) {
+      await pool.execute('ALTER TABLE employees ADD COLUMN photo_data TEXT DEFAULT NULL');
+    }
     return;
   }
 
@@ -338,6 +342,7 @@ export async function ensureRuntimeMigrations(pool) {
       employee_code VARCHAR(80) NULL,
       qr_code VARCHAR(160) NOT NULL,
       gender ENUM('Laki-laki','Perempuan') NULL,
+      photo_data MEDIUMTEXT NULL,
       is_active BOOLEAN NOT NULL DEFAULT TRUE,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -349,6 +354,13 @@ export async function ensureRuntimeMigrations(pool) {
           REFERENCES schools (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  const [employeeColumns] = await pool.execute(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employees'`,
+  );
+  if (!employeeColumns.some((column) => column.COLUMN_NAME === 'photo_data')) {
+    await pool.execute('ALTER TABLE employees ADD COLUMN photo_data MEDIUMTEXT NULL AFTER gender');
+  }
 
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS staff_operational_overrides (

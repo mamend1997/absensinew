@@ -35,6 +35,7 @@ export interface StudentCardDesign {
   header: StudentCardHeaderDesign | null;
   front: StudentCardDesignSide;
   back: StudentCardDesignSide;
+  employee: StudentCardDesignSide;
 }
 
 const regularTextStyle = (font_size_pt: number): CardTextStyle => ({
@@ -104,6 +105,26 @@ export const DEFAULT_STUDENT_CARD_DESIGN: StudentCardDesign = {
     },
     qr_size_mm: 21,
   },
+  employee: {
+    background_color: '#ffffff',
+    background_image_data_url: null,
+    footer_start_color: '#ff9d12',
+    footer_end_color: '#f26e0d',
+    show_header: true,
+    positions: {
+      school_header: { x: 50, y: 12 },
+      photo: { x: 50, y: 36 },
+      name: { x: 50, y: 60 },
+      position: { x: 50, y: 70 },
+      qr: { x: 50, y: 85 },
+    },
+    text_styles: {
+      school_name: { font_size_pt: 8, bold: true, italic: false },
+      name: { font_size_pt: 7, bold: true, italic: false },
+      position: regularTextStyle(6),
+    },
+    qr_size_mm: 13,
+  },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -133,6 +154,7 @@ function normalizedTextStyle(value: unknown, fallback: CardTextStyle): CardTextS
 function normalizedSide(
   value: unknown,
   fallback: StudentCardDesignSide,
+  migrateLegacyDefaults = true,
 ): StudentCardDesignSide {
   if (!isRecord(value)) return fallback;
   const positions = isRecord(value.positions) ? value.positions : {};
@@ -165,7 +187,7 @@ function normalizedSide(
     positions: Object.fromEntries(
       Object.entries(fallback.positions).map(([key, position]) => [
         key,
-        key === 'photo' &&
+        migrateLegacyDefaults && key === 'photo' &&
           isRecord(positions[key]) &&
           Number(positions[key].x) === 13 &&
           Number(positions[key].y) === 66
@@ -176,7 +198,7 @@ function normalizedSide(
     text_styles: Object.fromEntries(
       Object.entries(fallback.text_styles).map(([key, textStyle]) => {
         const candidate = textStyles[key];
-        const usesLegacyDefault = isRecord(candidate) &&
+        const usesLegacyDefault = migrateLegacyDefaults && isRecord(candidate) &&
           (LEGACY_DEFAULT_TEXT_STYLES[key] ?? []).some((legacyStyle) =>
             Number(candidate.font_size_pt) === legacyStyle.font_size_pt &&
             candidate.bold === legacyStyle.bold &&
@@ -187,7 +209,7 @@ function normalizedSide(
         ];
       }),
     ),
-    qr_size_mm: !Number.isFinite(qrSize) || qrSize === 17
+    qr_size_mm: !Number.isFinite(qrSize) || (migrateLegacyDefaults && qrSize === 17)
       ? fallback.qr_size_mm
       : Math.min(35, Math.max(10, qrSize)),
   };
@@ -240,5 +262,6 @@ export function normalizeStudentCardDesign(value: unknown): StudentCardDesign {
     header: normalizedHeader(value.header),
     front: normalizedSide(value.front, DEFAULT_STUDENT_CARD_DESIGN.front),
     back: normalizedSide(value.back, DEFAULT_STUDENT_CARD_DESIGN.back),
+    employee: normalizedSide(value.employee, DEFAULT_STUDENT_CARD_DESIGN.employee, false),
   };
 }

@@ -146,6 +146,8 @@ test('creating a staff record does not create a login account', async (t) => {
     subscription_expired: 0,
   };
   const statements = [];
+  let savedEmployeePhoto = null;
+  let savedEmployeeQr = null;
   const execute = async (sql, parameters = []) => {
     statements.push({ sql, parameters });
     if (sql.includes('SELECT id FROM schools WHERE id = ?')) return [[]];
@@ -156,16 +158,28 @@ test('creating a staff record does not create a login account', async (t) => {
     if (sql.includes('SELECT id, qr_code FROM employees') ||
         sql.includes('SELECT id, qr_code FROM users')) return [[]];
     if (sql.includes('FROM school_academic_years ay') && sql.includes('school_academic_year_data_state')) return [[]];
-    if (sql.startsWith('INSERT INTO employees')) return [{ affectedRows: 1 }];
+    if (sql.startsWith('INSERT INTO employees')) {
+      savedEmployeeQr = parameters[6];
+      savedEmployeePhoto = parameters[8];
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.startsWith('UPDATE employees')) {
+      savedEmployeePhoto = parameters[6];
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.includes('FROM employees e') && sql.includes('e.photo_data')) {
+      return [[{ id: parameters[1], photo_data: savedEmployeePhoto }]];
+    }
     if (sql.includes('FROM employees WHERE sekolah_id = ? AND id = ?')) {
       return [[{
         id: parameters[1],
         name: 'Pegawai Uji',
-        position: 'Guru',
+        position: 'Guru Senior',
         phone: null,
         employee_code: null,
-        qr_code: parameters[6],
+        qr_code: savedEmployeeQr,
         gender: null,
+        photo_data: savedEmployeePhoto,
         is_active: 1,
       }]];
     }
@@ -200,7 +214,11 @@ test('creating a staff record does not create a login account', async (t) => {
           authorization: `Bearer ${token}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ name: 'Pegawai Uji', position: 'Guru' }),
+        body: JSON.stringify({
+          name: 'Pegawai Uji',
+          position: 'Guru',
+          photo_data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC',
+        }),
       },
     );
     assert.equal(response.status, 201);
@@ -208,7 +226,38 @@ test('creating a staff record does not create a login account', async (t) => {
     assert.match(payload.employee.id, /^[0-9a-f-]{36}$/i);
     assert.equal(payload.employee.name, 'Pegawai Uji');
     assert.ok(statements.some(({ sql }) => sql.startsWith('INSERT INTO employees')));
+    assert.ok(statements.find(({ sql }) => sql.startsWith('INSERT INTO employees'))
+      .parameters.includes('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC'));
     assert.ok(!statements.some(({ sql }) => sql.startsWith('INSERT INTO users')));
+    const employeeId = payload.employee.id;
+    const photoResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/employees/photos`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ids: [employeeId] }),
+      },
+    );
+    assert.equal(photoResponse.status, 200);
+    assert.equal((await photoResponse.json()).photos[0].photo_data,
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC');
+    const editResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/employees/${employeeId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ position: 'Guru Senior' }),
+      },
+    );
+    assert.equal(editResponse.status, 200);
+    assert.equal((await editResponse.json()).employee.photo_data,
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC');
     const schoolLockIndex = statements.findIndex(({ sql }) =>
       sql.includes('SELECT id FROM schools WHERE id = ?'));
     const scanCodeLookupIndex = statements.findIndex(({ sql }) =>
@@ -235,6 +284,26 @@ test('creating a staff record does not create a login account', async (t) => {
     assert.equal(duplicateResponse.status, 409);
     assert.match((await duplicateResponse.json()).error.message, /QR\/Barcode sudah digunakan oleh siswa/);
     assert.equal(statements.filter(({ sql }) => sql.startsWith('INSERT INTO employees')).length, 1);
+
+    const oversizedEmployeePhotoData = Buffer.alloc(250 * 1024 + 1);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(oversizedEmployeePhotoData);
+    const oversizedPhotoResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/employees`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: 'Foto Terlalu Besar',
+          position: 'Guru',
+          photo_data: `data:image/png;base64,${oversizedEmployeePhotoData.toString('base64')}`,
+        }),
+      },
+    );
+    assert.equal(oversizedPhotoResponse.status, 400);
+    assert.match((await oversizedPhotoResponse.json()).error.message, /maksimal 250 KB/);
   } finally {
     await closeServer(server);
   }
@@ -563,6 +632,12 @@ test('student birth details and gender persist when creating, editing, and impor
         },
         qr_size_mm: 25,
       },
+      employee: {
+        background_color: '#fef3c7',
+        positions: { photo: { x: 50, y: 38 } },
+        text_styles: { name: { font_size_pt: 9, bold: true, italic: false } },
+        qr_size_mm: 16,
+      },
     };
     const brandingPutResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/branding`,
@@ -597,6 +672,10 @@ test('student birth details and gender persist when creating, editing, and impor
     assert.deepEqual(brandingPutResult.branding.card_design.back.text_styles.title, {
       font_size_pt: 9, bold: true, italic: false,
     });
+    assert.equal(brandingPutResult.branding.card_design.employee.background_color, '#fef3c7');
+    assert.deepEqual(brandingPutResult.branding.card_design.employee.positions.photo, { x: 50, y: 38 });
+    assert.equal(brandingPutResult.branding.card_design.employee.text_styles.name.font_size_pt, 9);
+    assert.equal(brandingPutResult.branding.card_design.employee.qr_size_mm, 16);
     const invalidCardDesignResponse = await fetch(
       `http://127.0.0.1:${server.address().port}/api/school/branding`,
       {

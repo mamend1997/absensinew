@@ -893,6 +893,7 @@ test('clean page slugs resolve independently and map back to canonical paths', (
     ['/pengaturan/scanner', 'settings-scanner'],
     ['/pengaturan/absensi', 'settings-attendance'],
     ['/pengaturan/desain-kartu', 'settings-card-design'],
+    ['/pengaturan/desain-kartu-pegawai', 'settings-employee-card-design'],
     ['/pengaturan/desain-kop', 'settings-card-header'],
     ['/pengaturan/jadwal', 'settings-schedule'],
     ['/pengaturan/manajemen-pengguna', 'accounts'],

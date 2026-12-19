@@ -633,6 +633,7 @@ CREATE TABLE IF NOT EXISTS "employees" (
   "employee_code" TEXT DEFAULT NULL,
   "qr_code" TEXT NOT NULL,
   "gender" TEXT DEFAULT NULL,
+  "photo_data" TEXT DEFAULT NULL,
   "is_active" INTEGER NOT NULL DEFAULT '1',
   "created_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

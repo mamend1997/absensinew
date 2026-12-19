@@ -178,6 +178,15 @@ function optionalParticipantPhoto(value) {
   return `data:${mimeType};base64,${data.toString('base64')}`;
 }
 
+function optionalEmployeePhoto(value) {
+  if (value == null || value === '') return null;
+  const { mimeType, data } = parseImageDataUrl(value, 'Foto pegawai');
+  if (data.length > 250 * 1024) {
+    throw fail(400, 'Ukuran foto pegawai maksimal 250 KB.', 'VALIDATION_ERROR');
+  }
+  return `data:${mimeType};base64,${data.toString('base64')}`;
+}
+
 const DEFAULT_CARD_BACK_TEXT = [
   'Kartu tanda pelajar ini wajib dibawa setiap hari ke sekolah.',
   'Kartu tanda pelajar ini tidak dapat dipindahtangankan.',
@@ -232,6 +241,26 @@ const DEFAULT_CARD_DESIGN = {
       guidance: { font_size_pt: 6, bold: false, italic: false },
     },
     qr_size_mm: 21,
+  },
+  employee: {
+    background_color: '#ffffff',
+    background_image_data_url: null,
+    footer_start_color: '#ff9d12',
+    footer_end_color: '#f26e0d',
+    show_header: true,
+    positions: {
+      school_header: { x: 50, y: 12 },
+      photo: { x: 50, y: 36 },
+      name: { x: 50, y: 60 },
+      position: { x: 50, y: 70 },
+      qr: { x: 50, y: 85 },
+    },
+    text_styles: {
+      school_name: { font_size_pt: 8, bold: true, italic: false },
+      name: { font_size_pt: 7, bold: true, italic: false },
+      position: { font_size_pt: 6, bold: false, italic: false },
+    },
+    qr_size_mm: 13,
   },
 };
 
@@ -293,7 +322,7 @@ function cardDesign(value) {
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw fail(400, 'Desain kartu tidak valid.', 'VALIDATION_ERROR');
   }
-  const normalizeSide = (side, fallback, allowedPositions, allowedTextStyles) => {
+  const normalizeSide = (side, fallback, allowedPositions, allowedTextStyles, migrateLegacyDefaults = true) => {
     if (side == null) return fallback;
     if (typeof side !== 'object' || Array.isArray(side)) {
       throw fail(400, 'Sisi desain kartu tidak valid.', 'VALIDATION_ERROR');
@@ -333,7 +362,7 @@ function cardDesign(value) {
           position.x < 0 || position.x > 100 || position.y < 0 || position.y > 100) {
         throw fail(400, `Posisi elemen kartu ${key} tidak valid.`, 'VALIDATION_ERROR');
       }
-      if (key === 'photo' && position.x === 13 && position.y === 66) continue;
+      if (migrateLegacyDefaults && key === 'photo' && position.x === 13 && position.y === 66) continue;
       positions[key] = { x: position.x, y: position.y };
     }
     const suppliedTextStyles = side.text_styles ?? {};
@@ -350,7 +379,7 @@ function cardDesign(value) {
         throw fail(400, `Format teks ${key} tidak valid.`, 'VALIDATION_ERROR');
       }
       const legacyDefaults = LEGACY_DEFAULT_CARD_TEXT_STYLES[key] ?? [];
-      const usesLegacyDefault = legacyDefaults.some((legacyDefault) =>
+      const usesLegacyDefault = migrateLegacyDefaults && legacyDefaults.some((legacyDefault) =>
         style.font_size_pt === legacyDefault.font_size_pt &&
         style.bold === legacyDefault.bold &&
         style.italic === legacyDefault.italic);
@@ -362,7 +391,9 @@ function cardDesign(value) {
         italic: style.italic,
         };
     }
-    const qrSize = side.qr_size_mm === 17 ? fallback.qr_size_mm : side.qr_size_mm ?? fallback.qr_size_mm;
+    const qrSize = migrateLegacyDefaults && side.qr_size_mm === 17
+      ? fallback.qr_size_mm
+      : side.qr_size_mm ?? fallback.qr_size_mm;
     if (!Number.isFinite(qrSize) || qrSize < 10 || qrSize > 35) {
       throw fail(400, 'Ukuran QR kartu harus antara 10 sampai 35 mm.', 'VALIDATION_ERROR');
     }
@@ -386,6 +417,9 @@ function cardDesign(value) {
       ['title', 'name', 'nisn', 'birth', 'gender', 'address']),
     back: normalizeSide(value.back, DEFAULT_CARD_DESIGN.back,
       ['school_header', 'title', 'guidance', 'qr'], ['title', 'guidance']),
+    employee: normalizeSide(value.employee, DEFAULT_CARD_DESIGN.employee,
+      ['school_header', 'photo', 'name', 'position', 'qr'],
+      ['school_name', 'name', 'position'], false),
   };
 }
 
@@ -459,7 +493,7 @@ const trashRestoreTables = {
   role: ['roles', ['id', 'sekolah_id', 'role_key', 'role_name', 'permissions', 'is_system', 'created_at', 'updated_at']],
   classroom: ['classrooms', ['id', 'sekolah_id', 'unit_id', 'name', 'created_at']],
   participant: ['participants', ['id', 'sekolah_id', 'classroom_id', 'participant_code', 'full_name', 'qr_code', 'participant_phone', 'photo_data', 'guardian_phone', 'birth_place', 'birth_date', 'gender', 'address', 'is_active', 'created_at', 'updated_at']],
-  employee_master: ['employees', ['id', 'sekolah_id', 'name', 'position', 'phone', 'employee_code', 'qr_code', 'gender', 'is_active', 'created_at', 'updated_at']],
+  employee_master: ['employees', ['id', 'sekolah_id', 'name', 'position', 'phone', 'employee_code', 'qr_code', 'gender', 'photo_data', 'is_active', 'created_at', 'updated_at']],
   user: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
   employee: ['users', ['id', 'sekolah_id', 'role_id', 'classroom_id', 'username', 'display_name', 'whatsapp_phone', 'profile_photo_data', 'qr_code', 'password_hash', 'auth_version', 'is_active', 'created_at', 'updated_at']],
   attendance_log: ['attendance_logs', ['id', 'sekolah_id', 'id_unik', 'participant_id', 'device_id', 'recorded_by', 'participant_code_snapshot', 'participant_name_snapshot', 'classroom_name_snapshot', 'attendance_date', 'event_type', 'client_timestamp_utc', 'scheduled_check_out', 'server_received_at', 'attendance_status', 'late_minutes', 'scan_method']],
@@ -1720,6 +1754,34 @@ router.get('/employees', requireSchoolUser,
     res.json({ employees });
   }));
 
+router.post('/employees/photos', requireSchoolUser,
+  requireAnyPermission('school.users.view', 'school.users.edit'), asyncRoute(async (req, res) => {
+    const requestedIds = req.body?.ids;
+    if (!Array.isArray(requestedIds) || requestedIds.length < 1 || requestedIds.length > 25 ||
+        requestedIds.some((id) => !UUID.test(String(id)))) {
+      throw fail(400, 'IDs foto harus berisi 1–25 pegawai yang valid.', 'VALIDATION_ERROR');
+    }
+    const ids = [...new Set(requestedIds.map(String))];
+    const rosterState = await activeAcademicYearRosterState(req.schoolUser.sekolah_id, 'employees');
+    const rosterJoin = rosterState?.initialized
+      ? `JOIN school_academic_year_roster r
+           ON r.sekolah_id = e.sekolah_id
+          AND r.person_type = 'employee'
+          AND r.person_id = e.id
+          AND r.academic_year_id = ?`
+      : '';
+    const rosterParams = rosterState?.initialized ? [rosterState.academicYearId] : [];
+    const [rows] = await pool.execute(
+      `SELECT e.id, e.photo_data
+         FROM employees e ${rosterJoin}
+        WHERE e.sekolah_id = ? AND e.id IN (${ids.map(() => '?').join(', ')})`,
+      [...rosterParams, req.schoolUser.sekolah_id, ...ids],
+    );
+    res.json({
+      photos: rows.map((row) => ({ id: String(row.id), photo_data: row.photo_data ?? null })),
+    });
+  }));
+
 router.post('/employees', requireSchoolUser, requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
   requireFields(req.body, ['name', 'position']);
   const name = string(req.body.name, 'Nama pegawai', 150);
@@ -1730,6 +1792,7 @@ router.post('/employees', requireSchoolUser, requirePermission('school.users.edi
   const qrCode = req.body.qr_code == null || req.body.qr_code === ''
     ? `EMP-${randomUUID().replace(/-/g, '')}` : scanCodeString(req.body.qr_code);
   const gender = req.body.gender == null || req.body.gender === '' ? null : req.body.gender;
+  const photoData = optionalEmployeePhoto(req.body.photo_data);
   if (gender !== null && !['Laki-laki', 'Perempuan'].includes(gender)) {
     throw fail(400, 'Jenis kelamin tidak valid.', 'VALIDATION_ERROR');
   }
@@ -1739,13 +1802,13 @@ router.post('/employees', requireSchoolUser, requirePermission('school.users.edi
     await assertScanCodesAvailable(connection, req.schoolUser.sekolah_id, [qrCode]);
     await connection.execute(
       `INSERT INTO employees
-        (id, sekolah_id, name, position, phone, employee_code, qr_code, gender, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
-      [id, req.schoolUser.sekolah_id, name, position, phone, employeeCode, qrCode, gender],
+        (id, sekolah_id, name, position, phone, employee_code, qr_code, gender, photo_data, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
+      [id, req.schoolUser.sekolah_id, name, position, phone, employeeCode, qrCode, gender, photoData],
     );
     await addActiveYearRosterMember(connection, req.schoolUser.sekolah_id, 'employee', id, null, true);
     const [[savedEmployee]] = await connection.execute(
-      `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
+      `SELECT id, name, position, phone, employee_code, qr_code, gender, photo_data, is_active, created_at, updated_at
          FROM employees WHERE sekolah_id = ? AND id = ?`,
       [req.schoolUser.sekolah_id, id],
     );
@@ -1788,6 +1851,9 @@ router.patch('/employees/:id', requireSchoolUser, requirePermission('school.user
     await assertScanCodesAvailable(connection, req.schoolUser.sekolah_id, [qrCode], { employeeId });
     const gender = body.gender === undefined ? current.gender
       : body.gender == null || body.gender === '' ? null : body.gender;
+    const photoData = body.photo_data === undefined
+      ? current.photo_data ?? null
+      : optionalEmployeePhoto(body.photo_data);
     const isActive = body.is_active === undefined
       ? (yearMember?.is_active ?? current.is_active)
       : body.is_active;
@@ -1797,11 +1863,11 @@ router.patch('/employees/:id', requireSchoolUser, requirePermission('school.user
     }
     await connection.execute(
       `UPDATE employees
-          SET name = ?, position = ?, phone = ?, employee_code = ?, qr_code = ?, gender = ?,
+          SET name = ?, position = ?, phone = ?, employee_code = ?, qr_code = ?, gender = ?, photo_data = ?,
               ${rosterState?.initialized ? '' : 'is_active = ?, '}updated_at = CURRENT_TIMESTAMP
         WHERE sekolah_id = ? AND id = ?`,
       [
-        name, position, phone, employeeCode, qrCode, gender,
+        name, position, phone, employeeCode, qrCode, gender, photoData,
         ...(rosterState?.initialized ? [] : [Number(Boolean(isActive))]),
         req.schoolUser.sekolah_id, employeeId,
       ],
@@ -1821,7 +1887,7 @@ router.patch('/employees/:id', requireSchoolUser, requirePermission('school.user
       }
     }
     const [[savedEmployee]] = await connection.execute(
-      `SELECT id, name, position, phone, employee_code, qr_code, gender, is_active, created_at, updated_at
+      `SELECT id, name, position, phone, employee_code, qr_code, gender, photo_data, is_active, created_at, updated_at
          FROM employees WHERE sekolah_id = ? AND id = ?`,
       [req.schoolUser.sekolah_id, employeeId],
     );

@@ -90,7 +90,8 @@ export default function StudentCardDesigner({
       ? `url("${sideDesign.background_image_data_url}")`
       : undefined,
   };
-  const isDefaultLayout = JSON.stringify({ ...design, header: null }) === JSON.stringify(DEFAULT_STUDENT_CARD_DESIGN);
+  const isDefaultLayout = JSON.stringify({ front: design.front, back: design.back }) ===
+    JSON.stringify({ front: DEFAULT_STUDENT_CARD_DESIGN.front, back: DEFAULT_STUDENT_CARD_DESIGN.back });
 
   useEffect(() => {
     snapshotRef.current = { design, cardBackText };
@@ -142,7 +143,7 @@ export default function StudentCardDesigner({
 
   function resetDesign() {
     applySnapshot({
-      design: { ...DEFAULT_STUDENT_CARD_DESIGN, header: design.header },
+      design: { ...DEFAULT_STUDENT_CARD_DESIGN, header: design.header, employee: design.employee },
       cardBackText,
     });
   }

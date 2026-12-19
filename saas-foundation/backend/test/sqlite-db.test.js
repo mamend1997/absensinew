@@ -95,6 +95,17 @@ test('SQLite adapter adds the profile photo column to existing users tables', as
   assert.ok(columns.some((column) => column.column_name === 'profile_photo_data'));
 });
 
+test('SQLite adapter adds the photo column to existing employee tables', async (t) => {
+  const pool = createTestPool(t);
+  await pool.initializeSchema();
+  await pool.execute('ALTER TABLE employees DROP COLUMN photo_data');
+
+  await pool.initializeSchema();
+
+  const columns = await pool.getTableColumns('employees');
+  assert.ok(columns.some((column) => column.column_name === 'photo_data'));
+});
+
 test('SQLite adapter adds checkout enforcement to existing operational settings', async (t) => {
   const pool = createTestPool(t);
   await pool.initializeSchema();
@@ -204,6 +215,11 @@ test('MySQL runtime migrations upgrade operational settings for online saves', a
   assert.ok(holidayMigration);
   assert.match(holidayMigration, /PRIMARY KEY \(sekolah_id, holiday_date\)/);
   assert.match(holidayMigration, /REFERENCES users \(sekolah_id, id\)/);
+  const employeeMigration = statements.find((sql) =>
+    /CREATE TABLE IF NOT EXISTS employees/i.test(sql),
+  );
+  assert.match(employeeMigration, /photo_data MEDIUMTEXT NULL/);
+  assert.ok(statements.includes('ALTER TABLE employees ADD COLUMN photo_data MEDIUMTEXT NULL AFTER gender'));
   assert.ok(statements.some((sql) =>
     /CREATE TABLE IF NOT EXISTS custom_event_attendance/i.test(sql),
   ));

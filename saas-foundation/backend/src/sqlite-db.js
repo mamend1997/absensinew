@@ -442,6 +442,13 @@ export function createSqlitePool(sqlitePath) {
         }
       }
 
+      const employeeColumns = new Set(database.prepare(
+        'PRAGMA table_info("employees")',
+      ).all().map((column) => column.name));
+      if (employeeColumns.size && !employeeColumns.has('photo_data')) {
+        database.exec('ALTER TABLE employees ADD COLUMN "photo_data" TEXT DEFAULT NULL');
+      }
+
       const schoolBrandingColumns = new Set(database.prepare(
         'PRAGMA table_info("school_branding_config")',
       ).all().map((column) => column.name));

@@ -4,6 +4,7 @@ interface ParticipantPhotoInputProps {
   value: string | null;
   onChange: (value: string | null) => void;
   disabled?: boolean;
+  label?: string;
 }
 
 const MAX_PHOTO_BYTES = 250 * 1024;
@@ -13,6 +14,7 @@ export default function ParticipantPhotoInput({
   value,
   onChange,
   disabled = false,
+  label = 'Foto Siswa (3x4)',
 }: ParticipantPhotoInputProps) {
   const [error, setError] = useState('');
 
@@ -24,7 +26,7 @@ export default function ParticipantPhotoInput({
       return;
     }
     if (file.size > MAX_PHOTO_BYTES) {
-      setError('Ukuran foto siswa maksimal 250 KB.');
+      setError('Ukuran foto maksimal 250 KB.');
       return;
     }
 
@@ -45,11 +47,11 @@ export default function ParticipantPhotoInput({
 
   return (
     <div className="participant-photo-field">
-      <span>Foto Siswa (3x4)</span>
+      <span>{label}</span>
       <div className="participant-photo-control">
-        <div className="participant-photo-preview" aria-label="Pratinjau foto siswa 3 kali 4">
+        <div className="participant-photo-preview" aria-label="Pratinjau foto 3 kali 4">
           {value
-            ? <img src={value} alt="Pratinjau foto siswa" />
+            ? <img src={value} alt="Pratinjau foto" />
             : <span aria-hidden="true">3 x 4</span>}
         </div>
         <div className="participant-photo-actions">
