@@ -8903,6 +8903,10 @@ export default function App() {
     .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   const unreadNotificationCount = visibleNotifications.filter((entry) =>
     !readNotificationIds.includes(entry.id)).length;
+  const participantSortCollator = new Intl.Collator('id', { numeric: true, sensitivity: 'base' });
+  const classroomNameById = new Map(classrooms.map((classroom) => [String(classroom.id), classroom.name]));
+  const participantClassName = (participant: Participant) =>
+    participant.classroom_name ?? classroomNameById.get(String(participant.classroom_id)) ?? '';
   const filteredParticipants = participants
     .filter((participant) => {
       const query = participantSearch.trim().toLocaleLowerCase('id');
@@ -8910,7 +8914,14 @@ export default function App() {
         .some((value) => String(value ?? '').toLocaleLowerCase('id').includes(query));
     })
     .filter((participant) => !participantClassFilter || participant.classroom_id === participantClassFilter)
-    .filter((participant) => !participantGenderFilter || participant.gender === participantGenderFilter);
+    .filter((participant) => !participantGenderFilter || participant.gender === participantGenderFilter)
+    .sort((left, right) => {
+      const classOrder = participantSortCollator.compare(
+        participantClassName(left) || '\uffff',
+        participantClassName(right) || '\uffff',
+      );
+      return classOrder || participantSortCollator.compare(left.full_name, right.full_name);
+    });
   const participantPageCount = Math.max(1, Math.ceil(filteredParticipants.length / TABLE_PAGE_SIZE));
   const currentParticipantPage = Math.min(participantTablePage, participantPageCount);
   const visibleParticipants = filteredParticipants.slice(
