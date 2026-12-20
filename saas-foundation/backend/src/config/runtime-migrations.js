@@ -91,6 +91,29 @@ export async function ensureRuntimeMigrations(pool) {
         REFERENCES school_academic_years (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS employee_positions (
+      id CHAR(36) NOT NULL,
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      name VARCHAR(100) NOT NULL,
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+        ON UPDATE CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_employee_position_school_name (sekolah_id, name),
+      CONSTRAINT fk_employee_positions_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS employee_position_catalog_state (
+      sekolah_id BIGINT UNSIGNED NOT NULL,
+      initialized_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (sekolah_id),
+      CONSTRAINT fk_employee_position_catalog_state_school FOREIGN KEY (sekolah_id)
+        REFERENCES schools (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 
   const [academicYearColumns] = await pool.execute(
     `SELECT COLUMN_NAME FROM information_schema.COLUMNS

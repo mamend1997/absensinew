@@ -1842,6 +1842,113 @@ router.get('/employees', requireSchoolUser,
     res.json({ employees });
   }));
 
+router.get('/employees/positions', requireSchoolUser,
+  requireAnyPermission('school.users.view', 'school.users.edit'), asyncRoute(async (req, res) => {
+    const [[catalogState]] = await pool.execute(
+      'SELECT sekolah_id FROM employee_position_catalog_state WHERE sekolah_id = ?',
+      [req.schoolUser.sekolah_id],
+    );
+    const [employees] = await pool.execute(
+      'SELECT DISTINCT position FROM employees WHERE sekolah_id = ? ORDER BY position',
+      [req.schoolUser.sekolah_id],
+    );
+    const names = new Set([
+      ...(!catalogState ? ['Kepala Sekolah', 'Guru', 'TU'] : []),
+      ...employees.map((employee) => String(employee.position ?? '').trim()).filter(Boolean),
+    ]);
+    for (const name of names) {
+      await pool.execute(
+        `INSERT INTO employee_positions (id, sekolah_id, name)
+         SELECT ?, ?, ?
+          WHERE NOT EXISTS (
+            SELECT 1 FROM employee_positions
+             WHERE sekolah_id = ? AND LOWER(name) = LOWER(?)
+          )`,
+        [randomUUID(), req.schoolUser.sekolah_id, name, req.schoolUser.sekolah_id, name],
+      );
+    }
+    if (!catalogState) {
+      await pool.execute(
+        'INSERT INTO employee_position_catalog_state (sekolah_id) VALUES (?)',
+        [req.schoolUser.sekolah_id],
+      );
+    }
+    const [positions] = await pool.execute(
+      'SELECT id, name FROM employee_positions WHERE sekolah_id = ? ORDER BY name, id',
+      [req.schoolUser.sekolah_id],
+    );
+    res.json({ positions });
+  }));
+
+router.post('/employees/positions', requireSchoolUser,
+  requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+    requireFields(req.body, ['name']);
+    const name = string(req.body.name, 'Jabatan', 100);
+    const [existing] = await pool.execute(
+      'SELECT id FROM employee_positions WHERE sekolah_id = ? AND LOWER(name) = LOWER(?)',
+      [req.schoolUser.sekolah_id, name],
+    );
+    if (existing.length) throw fail(409, 'Jabatan tersebut sudah terdaftar.', 'DUPLICATE_EMPLOYEE_POSITION');
+    const id = randomUUID();
+    await pool.execute(
+      'INSERT INTO employee_positions (id, sekolah_id, name) VALUES (?, ?, ?)',
+      [id, req.schoolUser.sekolah_id, name],
+    );
+    res.status(201).json({ position: { id, name } });
+  }));
+
+router.patch('/employees/positions/:id', requireSchoolUser,
+  requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+    const { id } = req.params;
+    if (!UUID.test(id)) throw fail(400, 'ID jabatan tidak valid.', 'VALIDATION_ERROR');
+    requireFields(req.body, ['name']);
+    const name = string(req.body.name, 'Jabatan', 100);
+    const [[current]] = await pool.execute(
+      'SELECT id, name FROM employee_positions WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, id],
+    );
+    if (!current) throw fail(404, 'Jabatan tidak ditemukan.', 'NOT_FOUND');
+    const [duplicates] = await pool.execute(
+      'SELECT id FROM employee_positions WHERE sekolah_id = ? AND id <> ? AND LOWER(name) = LOWER(?)',
+      [req.schoolUser.sekolah_id, id, name],
+    );
+    if (duplicates.length) throw fail(409, 'Jabatan tersebut sudah terdaftar.', 'DUPLICATE_EMPLOYEE_POSITION');
+    await inTransaction(async (connection) => {
+      await connection.execute(
+        'UPDATE employees SET position = ?, updated_at = CURRENT_TIMESTAMP WHERE sekolah_id = ? AND LOWER(position) = LOWER(?)',
+        [name, req.schoolUser.sekolah_id, current.name],
+      );
+      await connection.execute(
+        'UPDATE employee_positions SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE sekolah_id = ? AND id = ?',
+        [name, req.schoolUser.sekolah_id, id],
+      );
+    });
+    res.json({ position: { id, name } });
+  }));
+
+router.delete('/employees/positions/:id', requireSchoolUser,
+  requirePermission('school.users.edit'), asyncRoute(async (req, res) => {
+    const { id } = req.params;
+    if (!UUID.test(id)) throw fail(400, 'ID jabatan tidak valid.', 'VALIDATION_ERROR');
+    const [[position]] = await pool.execute(
+      'SELECT id, name FROM employee_positions WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, id],
+    );
+    if (!position) throw fail(404, 'Jabatan tidak ditemukan.', 'NOT_FOUND');
+    const [employees] = await pool.execute(
+      'SELECT COUNT(*) AS count FROM employees WHERE sekolah_id = ? AND LOWER(position) = LOWER(?)',
+      [req.schoolUser.sekolah_id, position.name],
+    );
+    if (Number(employees[0]?.count) > 0) {
+      throw fail(409, 'Jabatan masih digunakan pegawai. Ubah jabatan pegawai terlebih dahulu.', 'EMPLOYEE_POSITION_IN_USE');
+    }
+    await pool.execute(
+      'DELETE FROM employee_positions WHERE sekolah_id = ? AND id = ?',
+      [req.schoolUser.sekolah_id, id],
+    );
+    res.json({ message: 'Jabatan berhasil dihapus.' });
+  }));
+
 router.post('/employees/photos', requireSchoolUser,
   requireAnyPermission('school.users.view', 'school.users.edit'), asyncRoute(async (req, res) => {
     const requestedIds = req.body?.ids;

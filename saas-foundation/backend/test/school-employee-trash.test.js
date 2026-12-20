@@ -309,6 +309,152 @@ test('creating a staff record does not create a login account', async (t) => {
   }
 });
 
+test('employee position catalog supports create, rename, and safe deletion', async (t) => {
+  const schoolUser = {
+    id: 1,
+    sekolah_id: 1,
+    role_id: 1,
+    classroom_id: null,
+    username: 'admin',
+    auth_version: 0,
+    display_name: 'Admin',
+    role_key: 'admin-sekolah',
+    role_name: 'Admin Sekolah',
+    permissions: JSON.stringify(['school.users.view', 'school.users.edit']),
+    role_sekolah_id: 1,
+    school_code: '1525',
+    school_name: 'Sekolah Uji',
+    timezone: 'Asia/Jakarta',
+    subscription_status: 'aktif',
+    subscription_expired: 0,
+  };
+  const positions = [];
+  const employees = ['Guru Senior'];
+  let catalogInitialized = false;
+  const execute = async (sql, parameters = []) => {
+    if (sql.includes('FROM users u') && sql.includes('JOIN schools s')) return [[schoolUser]];
+    if (sql.includes('SELECT role_key FROM roles')) return [[{ role_key: 'admin-sekolah' }]];
+    if (sql.includes('FROM employee_position_catalog_state')) {
+      return [catalogInitialized ? [{ sekolah_id: 1 }] : []];
+    }
+    if (sql.includes('SELECT DISTINCT position FROM employees')) {
+      return [[...new Set(employees)].map((position) => ({ position }))];
+    }
+    if (sql.startsWith('INSERT INTO employee_positions') && sql.includes('SELECT')) {
+      const [, schoolId, name] = parameters;
+      if (!positions.some((position) => position.sekolah_id === schoolId &&
+          position.name.toLowerCase() === name.toLowerCase())) {
+        positions.push({ id: parameters[0], sekolah_id: schoolId, name });
+      }
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.startsWith('INSERT INTO employee_position_catalog_state')) {
+      catalogInitialized = true;
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.includes('SELECT id, name FROM employee_positions') && sql.includes(' AND id = ?')) {
+      return [positions.filter((position) => position.sekolah_id === parameters[0] &&
+        position.id === parameters[1])];
+    }
+    if (sql.includes('SELECT id FROM employee_positions') && sql.includes('id <> ?')) {
+      return [positions.filter((position) => position.sekolah_id === parameters[0] &&
+        position.id !== parameters[1] && position.name.toLowerCase() === parameters[2].toLowerCase())];
+    }
+    if (sql.includes('SELECT id FROM employee_positions') && sql.includes('LOWER(name) = LOWER(?)')) {
+      return [positions.filter((position) => position.sekolah_id === parameters[0] &&
+        position.name.toLowerCase() === parameters[1].toLowerCase())];
+    }
+    if (sql.startsWith('INSERT INTO employee_positions')) {
+      positions.push({ id: parameters[0], sekolah_id: parameters[1], name: parameters[2] });
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.startsWith('SELECT id, name FROM employee_positions')) {
+      return [positions.filter((position) => position.sekolah_id === parameters[0])];
+    }
+    if (sql.startsWith('UPDATE employees SET position')) {
+      const [name, , previousName] = parameters;
+      for (let index = 0; index < employees.length; index += 1) {
+        if (employees[index].toLowerCase() === previousName.toLowerCase()) employees[index] = name;
+      }
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.startsWith('UPDATE employee_positions SET name')) {
+      const [name, schoolId, id] = parameters;
+      const position = positions.find((item) => item.sekolah_id === schoolId && item.id === id);
+      if (position) position.name = name;
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.includes('SELECT COUNT(*) AS count FROM employees')) {
+      return [[{ count: employees.filter((name) => name.toLowerCase() === parameters[1].toLowerCase()).length }]];
+    }
+    if (sql.startsWith('DELETE FROM employee_positions')) {
+      const [schoolId, id] = parameters;
+      const index = positions.findIndex((position) => position.sekolah_id === schoolId && position.id === id);
+      if (index >= 0) positions.splice(index, 1);
+      return [{ affectedRows: 1 }];
+    }
+    throw new Error(`Unexpected pool query: ${sql}`);
+  };
+  t.mock.method(pool, 'execute', execute);
+  const connection = { execute };
+  if (pool.dialect === 'sqlite') {
+    t.mock.method(pool, 'transaction', async (work) => work(connection));
+  } else {
+    t.mock.method(pool, 'getConnection', async () => ({
+      ...connection,
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+    }));
+  }
+  const server = await startServer();
+  const token = signToken({
+    kind: 'school_user',
+    sub: '1',
+    schoolId: '1',
+    schoolCode: '1525',
+    authVersion: 0,
+  });
+  const call = (path, method, body) => fetch(
+    `http://127.0.0.1:${server.address().port}/api/school${path}`,
+    {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    },
+  );
+  try {
+    const listResponse = await call('/employees/positions', 'GET');
+    assert.equal(listResponse.status, 200);
+    const initialNames = (await listResponse.json()).positions.map((position) => position.name);
+    assert.ok(initialNames.includes('Guru Senior'));
+    assert.ok(initialNames.includes('Guru'));
+
+    const createResponse = await call('/employees/positions', 'POST', { name: 'Wakil Kepala Sekolah' });
+    assert.equal(createResponse.status, 201);
+    const { position } = await createResponse.json();
+    employees.push('Wakil Kepala Sekolah');
+
+    const renameResponse = await call(`/employees/positions/${position.id}`, 'PATCH', { name: 'Wakil Kepala' });
+    assert.equal(renameResponse.status, 200);
+    assert.ok(employees.includes('Wakil Kepala'));
+
+    const inUseResponse = await call(`/employees/positions/${position.id}`, 'DELETE');
+    assert.equal(inUseResponse.status, 409);
+
+    employees.splice(employees.indexOf('Wakil Kepala'), 1);
+    const deleteResponse = await call(`/employees/positions/${position.id}`, 'DELETE');
+    assert.equal(deleteResponse.status, 200);
+    assert.ok(!positions.some((item) => item.id === position.id));
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test('student birth details and gender persist when creating, editing, and importing students', async (t) => {
   const schoolUser = {
     id: 1,

@@ -644,6 +644,24 @@ CREATE TABLE IF NOT EXISTS "employees" (
   CONSTRAINT "fk_employees_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS "employee_positions" (
+  "id" TEXT NOT NULL,
+  "sekolah_id" INTEGER NOT NULL,
+  "name" TEXT NOT NULL,
+  "created_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("id"),
+  UNIQUE ("sekolah_id", "name"),
+  CONSTRAINT "fk_employee_positions_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "employee_position_catalog_state" (
+  "sekolah_id" INTEGER NOT NULL,
+  "initialized_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("sekolah_id"),
+  CONSTRAINT "fk_employee_position_catalog_state_school" FOREIGN KEY ("sekolah_id") REFERENCES "schools" ("id") ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS "staff_operational_overrides" (
   "sekolah_id" INTEGER NOT NULL,
   "user_id" INTEGER NOT NULL,

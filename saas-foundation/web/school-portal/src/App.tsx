@@ -331,6 +331,10 @@ interface EmployeeRecord {
   photo_data?: string | null;
   is_active: boolean | number;
 }
+interface EmployeePositionRecord {
+  id: string;
+  name: string;
+}
 interface LocalEmployeeTrashRecord {
   id: string;
   staff: StaffExtra;
@@ -1767,6 +1771,9 @@ export default function App() {
   const [localEmployeeTrash, setLocalEmployeeTrash] = useState<LocalEmployeeTrashRecord[]>(() =>
     session ? readLocalEmployeeTrash(String(session.school.id)) : []);
   const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [staffPositionManagerOpen, setStaffPositionManagerOpen] = useState(false);
+  const [staffPositions, setStaffPositions] = useState<EmployeePositionRecord[]>([]);
+  const [staffPositionForm, setStaffPositionForm] = useState({ id: '', name: '' });
   const [staffDetail, setStaffDetail] = useState<Record<string, unknown> | StaffExtra | null>(null);
   const [staffImportModalOpen, setStaffImportModalOpen] = useState(false);
   const [staffImportRows, setStaffImportRows] = useState<StaffExtra[]>([]);
@@ -1776,7 +1783,7 @@ export default function App() {
   });
   const [staffQrWasEdited, setStaffQrWasEdited] = useState(false);
   useEffect(() => {
-    if (!staffModalOpen && !staffDetail && !staffImportModalOpen) return;
+    if (!staffModalOpen && !staffPositionManagerOpen && !staffDetail && !staffImportModalOpen) return;
     const bodyOverflow = document.body.style.overflow;
     const htmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -1785,7 +1792,7 @@ export default function App() {
       document.body.style.overflow = bodyOverflow;
       document.documentElement.style.overflow = htmlOverflow;
     };
-  }, [staffModalOpen, staffDetail, staffImportModalOpen]);
+  }, [staffModalOpen, staffPositionManagerOpen, staffDetail, staffImportModalOpen]);
   useEffect(() => {
     if (!scheduleEmployeeId) return;
     const bodyOverflow = document.body.style.overflow;
@@ -2064,6 +2071,20 @@ export default function App() {
   }, []);
   const [confirmationDialog, setConfirmationDialog] = useState<ConfirmationDialog | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
+  useEffect(() => {
+    if (!session || page !== 'roles' ||
+        !hasPermission(session.user.permissions, 'school.users.view') ||
+        !online || offlineMode) return;
+    let active = true;
+    void request<unknown>('/school/employees/positions', session.token)
+      .then((result) => {
+        if (active) setStaffPositions(unwrapArray<EmployeePositionRecord>(result, 'positions'));
+      })
+      .catch((reason: unknown) => {
+        if (active) setMessage(reason instanceof Error ? reason.message : 'Daftar jabatan gagal dimuat.', true);
+      });
+    return () => { active = false; };
+  }, [page, session?.school.id, session?.token, session?.user.permissions, online, offlineMode]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const cameraFrameRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
@@ -6882,11 +6903,11 @@ export default function App() {
       const photoById = new Map<string, string | null>();
       for (let offset = 0; offset < source.length; offset += 25) {
         const ids = source.slice(offset, offset + 25).map((participant) => participant.id);
-        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+        const photos = unwrapArray<{ id: string; photo_data: string | null }>(await request<unknown>(
           '/school/participants/photos',
           session.token,
           { method: 'POST', body: { ids } },
-        );
+        ), 'photos');
         photos.forEach((photo) => photoById.set(photo.id, photo.photo_data));
       }
 
@@ -6992,6 +7013,76 @@ export default function App() {
     setStaffModalOpen(true);
   }
 
+  function openStaffPositionManager() {
+    setStaffPositionForm({ id: '', name: '' });
+    setStaffPositionManagerOpen(true);
+  }
+
+  async function saveStaffPosition(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || !staffPositionForm.name.trim()) return;
+    if (!online || offlineMode) {
+      setMessage('Mengelola daftar jabatan memerlukan koneksi internet.', true);
+      return;
+    }
+    const name = staffPositionForm.name.trim();
+    const previous = staffPositions.find((position) => position.id === staffPositionForm.id);
+    setBusy(true);
+    try {
+      const result = staffPositionForm.id
+        ? await request<{ position: EmployeePositionRecord }>(
+          `/school/employees/positions/${encodeURIComponent(staffPositionForm.id)}`,
+          session.token,
+          { method: 'PATCH', body: { name } },
+        )
+        : await request<{ position: EmployeePositionRecord }>(
+          '/school/employees/positions',
+          session.token,
+          { method: 'POST', body: { name } },
+        );
+      setStaffPositions((current) => staffPositionForm.id
+        ? current.map((position) => position.id === staffPositionForm.id ? result.position : position)
+        : [...current, result.position]);
+      if (previous && previous.name !== result.position.name) {
+        setStaffRecords((current) => current.map((staff) =>
+          staff.position === previous.name ? { ...staff, position: result.position.name } : staff));
+        setStaffPositionFilter((current) => current === previous.name ? result.position.name : current);
+      }
+      setStaffPositionForm({ id: '', name: '' });
+      setMessage(previous ? 'Jabatan berhasil diperbarui.' : 'Jabatan berhasil ditambahkan.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Jabatan gagal disimpan.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteStaffPosition(position: EmployeePositionRecord) {
+    if (!session || !online || offlineMode) {
+      setMessage('Mengelola daftar jabatan memerlukan koneksi internet.', true);
+      return;
+    }
+    if (!await requestConfirmation({
+      title: 'Hapus jenis jabatan',
+      message: `Hapus jabatan "${position.name}" dari daftar?`,
+      confirmLabel: 'Hapus jabatan',
+    })) return;
+    setBusy(true);
+    try {
+      await request(`/school/employees/positions/${encodeURIComponent(position.id)}`, session.token, {
+        method: 'DELETE',
+      });
+      setStaffPositions((current) => current.filter((item) => item.id !== position.id));
+      setStaffPositionFilter((current) => current === position.name ? '' : current);
+      setStaffPositionForm((current) => current.id === position.id ? { id: '', name: '' } : current);
+      setMessage('Jabatan berhasil dihapus.');
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'Jabatan gagal dihapus.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openEditStaff(user: {
     id: string;
     name: string;
@@ -7014,11 +7105,11 @@ export default function App() {
     setStaffModalOpen(true);
     if (session && !user.photo_data) {
       try {
-        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+        const photos = unwrapArray<{ id: string; photo_data: string | null }>(await request<unknown>(
           '/school/employees/photos',
           session.token,
           { method: 'POST', body: { ids: [user.id] } },
-        );
+        ), 'photos');
         const photo = photos.find((item) => item.id === user.id)?.photo_data ?? null;
         setStaffForm((current) => current.id === user.id ? { ...current, photo_data: photo } : current);
       } catch (reason) {
@@ -8813,11 +8904,11 @@ export default function App() {
     let active = true;
     void (async () => {
       for (let offset = 0; offset < ids.length; offset += 25) {
-        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+        const photos = unwrapArray<{ id: string; photo_data: string | null }>(await request<unknown>(
           '/school/participants/photos',
           session.token,
           { method: 'POST', body: { ids: ids.slice(offset, offset + 25) } },
-        );
+        ), 'photos');
         photos.forEach((photo) => { photosById[photo.id] = photo.photo_data; });
       }
       if (active) setParticipantPhotoPreviews(photosById);
@@ -8879,11 +8970,11 @@ export default function App() {
     let active = true;
     void (async () => {
       for (let offset = 0; offset < ids.length; offset += 25) {
-        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+        const photos = unwrapArray<{ id: string; photo_data: string | null }>(await request<unknown>(
           '/school/employees/photos',
           session.token,
           { method: 'POST', body: { ids: ids.slice(offset, offset + 25) } },
-        );
+        ), 'photos');
         photos.forEach((photo) => { photosById[photo.id] = photo.photo_data; });
       }
       if (active) setStaffPhotoPreviews(photosById);
@@ -9177,6 +9268,12 @@ export default function App() {
     ];
   }
   const employeeRows = allStaffRows;
+  const staffPositionNames = [...new Set([
+    ...staffPositions.map((position) => position.name),
+    ...allStaffRows.map((staff) => staff.position),
+  ].map((name) => name.trim()).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right, 'id'));
+  const staffPositionOptions = staffPositionNames.map((name) => ({ value: name, label: name }));
   const filteredStaffRows = employeeRows
     .filter((staff) => !staffPositionFilter || staff.position === staffPositionFilter)
     .filter((staff) => {
@@ -9283,11 +9380,11 @@ export default function App() {
       const remoteStaff = selected.filter((staff) => !staff.is_local);
       for (let offset = 0; offset < remoteStaff.length; offset += 25) {
         const ids = remoteStaff.slice(offset, offset + 25).map((staff) => String(staff.id));
-        const { photos } = await request<{ photos: Array<{ id: string; photo_data: string | null }> }>(
+        const photos = unwrapArray<{ id: string; photo_data: string | null }>(await request<unknown>(
           '/school/employees/photos',
           session.token,
           { method: 'POST', body: { ids } },
-        );
+        ), 'photos');
         photos.forEach((photo) => photoById.set(photo.id, photo.photo_data));
       }
 
@@ -10902,12 +10999,13 @@ export default function App() {
                     </button>
                     {staffFilterOpen && <div className="participant-filter-popover">
                       <div className="participant-filter-head"><strong>Filter</strong><button type="button" onClick={() => { setStaffPositionFilter(''); setStaffTablePage(1); }}>Reset</button></div>
-                      <label>Jabatan<SearchableDropdown value={staffPositionFilter} options={[{value:'',label:'Semua jabatan'}, {value:'Kepala Sekolah',label:'Kepala Sekolah'}, {value:'Guru',label:'Guru'}, {value:'TU',label:'TU'}]} placeholder="Semua jabatan" searchPlaceholder="Cari jabatan" ariaLabel="Filter jabatan pegawai" onChange={(value) => { setStaffPositionFilter(value); setStaffTablePage(1); }} /></label>
+                      <label>Jabatan<SearchableDropdown value={staffPositionFilter} options={[{ value: '', label: 'Semua jabatan' }, ...staffPositionOptions]} placeholder="Semua jabatan" searchPlaceholder="Cari jabatan" ariaLabel="Filter jabatan pegawai" onChange={(value) => { setStaffPositionFilter(value); setStaffTablePage(1); }} /></label>
                       <div className="participant-filter-footer"><button type="button" className="button secondary" onClick={() => { setStaffPositionFilter(''); setStaffTablePage(1); }}>Bersihkan</button><button type="button" className="button primary" onClick={() => setStaffFilterOpen(false)}>Selesai</button></div>
                     </div>}
                   </div>
                   <div className="staff-toolbar-actions">
                     {can('school.users.view') && <button type="button" className="button secondary" onClick={() => void printSelectedStaffQrs()}>Cetak QR</button>}
+                    {can('school.users.edit') && <button type="button" className="button secondary" onClick={openStaffPositionManager}>Jenis Jabatan</button>}
                     {can('school.users.view') && <button type="button" className="button secondary" onClick={() => void printSelectedStaffCards()}>Cetak Kartu</button>}
                     {can('school.users.edit') && <button type="button" className="button secondary" onClick={() => setStaffImportModalOpen(true)}>Import</button>}
                     {can('school.users.view') && <button type="button" className="button secondary" onClick={() => void downloadStaffExcel()}>Export Excel</button>}
@@ -11349,6 +11447,41 @@ export default function App() {
         </div>,
         document.body,
       )}
+      {staffPositionManagerOpen && createPortal(
+        <div className="staff-modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !busy) setStaffPositionManagerOpen(false);
+        }}>
+          <section className="staff-modal staff-position-modal" role="dialog" aria-modal="true" aria-labelledby="staff-position-title">
+            <div className="staff-modal-heading">
+              <h2 id="staff-position-title">Jenis Jabatan</h2>
+              <button type="button" aria-label="Tutup daftar jabatan" disabled={busy} onClick={() => setStaffPositionManagerOpen(false)}>×</button>
+            </div>
+            <div className="staff-position-list">
+              {staffPositions.map((position) => (
+                <div className="staff-position-row" key={position.id}>
+                  <span>{position.name}</span>
+                  <div>
+                    <button type="button" className="button secondary small" disabled={busy} onClick={() => setStaffPositionForm(position)}>Edit</button>
+                    <button type="button" className="button danger small" disabled={busy} onClick={() => void deleteStaffPosition(position)}>Hapus</button>
+                  </div>
+                </div>
+              ))}
+              {!staffPositions.length && <p className="staff-position-empty">Belum ada jenis jabatan.</p>}
+            </div>
+            <form className="staff-position-form" onSubmit={(event) => void saveStaffPosition(event)}>
+              <label>Nama jabatan
+                <input required maxLength={100} value={staffPositionForm.name} onChange={(event) =>
+                  setStaffPositionForm((current) => ({ ...current, name: event.target.value }))} placeholder="Contoh: Wakil Kepala Sekolah" />
+              </label>
+              <div className="staff-position-form-actions">
+                {staffPositionForm.id && <button type="button" className="button secondary" disabled={busy} onClick={() => setStaffPositionForm({ id: '', name: '' })}>Batal edit</button>}
+                <button type="submit" className="button primary" disabled={busy}>{busy ? 'Menyimpan…' : staffPositionForm.id ? 'Simpan Perubahan' : 'Tambah Jabatan'}</button>
+              </div>
+            </form>
+          </section>
+        </div>,
+        document.body,
+      )}
       {staffModalOpen && createPortal(
         <div className="staff-modal-backdrop" role="presentation">
           <form className="staff-modal" onSubmit={(event) => void saveStaff(event)} role="dialog" aria-modal="true" aria-labelledby="staff-modal-title">
@@ -11362,7 +11495,9 @@ export default function App() {
                   qr_code: staffQrWasEdited ? current.qr_code : name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase(),
                 }));
               }} placeholder="Nama lengkap pegawai" /></label>
-              <label>Jabatan*<SearchableDropdown required value={staffForm.position} options={[{value:'Kepala Sekolah',label:'Kepala Sekolah'}, {value:'Guru',label:'Guru'}, {value:'TU',label:'TU'}]} placeholder="Pilih jabatan" searchPlaceholder="Cari jabatan" ariaLabel="Pilih jabatan pegawai" onChange={(position) => setStaffForm((current) => ({ ...current, position }))} /></label>
+              <label>Jabatan*<SearchableDropdown required value={staffForm.position} options={staffPositionOptions.some((option) => option.value === staffForm.position) || !staffForm.position
+                ? staffPositionOptions
+                : [...staffPositionOptions, { value: staffForm.position, label: staffForm.position }]} placeholder="Pilih jabatan" searchPlaceholder="Cari jabatan" ariaLabel="Pilih jabatan pegawai" onChange={(position) => setStaffForm((current) => ({ ...current, position }))} /></label>
               <label>Nomor HP<input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={32} value={staffForm.phone} onChange={(event) => setStaffForm((current) => ({ ...current, phone: numericDigits(event.target.value) }))} placeholder="08xxxxxxxxxxx" /></label>
               <label>Jenis Kelamin<SearchableDropdown required value={staffForm.gender} options={[{value:'Laki-laki',label:'Laki-laki'}, {value:'Perempuan',label:'Perempuan'}]} placeholder="Pilih jenis kelamin" searchPlaceholder="Cari jenis kelamin" ariaLabel="Pilih jenis kelamin pegawai" onChange={(gender) => setStaffForm((current) => ({ ...current, gender: gender as '' | 'Laki-laki' | 'Perempuan' }))} /></label>
               <label className="staff-modal-wide">QR / Barcode<input value={staffForm.qr_code} onChange={(event) => {

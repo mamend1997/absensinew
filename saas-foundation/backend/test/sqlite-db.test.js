@@ -42,6 +42,8 @@ test('SQLite adapter initializes the SaaS schema without overwriting existing ro
   assert.ok(tables.some(({ table_name: name }) => name === 'schools'));
   assert.ok(tables.some(({ table_name: name }) => name === 'attendance_logs'));
   assert.ok(tables.some(({ table_name: name }) => name === 'school_trash'));
+  assert.ok(tables.some(({ table_name: name }) => name === 'employee_positions'));
+  assert.ok(tables.some(({ table_name: name }) => name === 'employee_position_catalog_state'));
   assert.ok(tables.some(({ table_name: name }) => name === 'custom_event_attendance'));
   assert.equal(branding[0].application_name, 'Preserved name');
   assert.equal(backupSettings.length, 1);
