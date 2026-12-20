@@ -56,6 +56,13 @@ function positionStyle(side: StudentCardDesignSide, key: string) {
   return `left:${x}%;top:${y}%`;
 }
 
+function guidancePositionStyle(side: StudentCardDesignSide) {
+  const position = side.positions.guidance ?? { x: 50, y: 50 };
+  const x = Number.isFinite(position.x) ? Math.min(71, Math.max(29, position.x)) : 50;
+  const y = Number.isFinite(position.y) ? Math.min(66, Math.max(34, position.y)) : 50;
+  return `left:${x}%;top:${y}%`;
+}
+
 function backgroundStyle(side: StudentCardDesignSide) {
   const color = /^#[0-9a-f]{6}$/i.test(side.background_color) ? side.background_color : '#ffffff';
   const image = side.background_image_data_url
@@ -148,7 +155,7 @@ export async function renderStudentCards(
         <article class="student-card back" style="${backgroundStyle(branding.card_design.back)}">
           ${branding.card_design.back.show_header ? cardHeaderHtml(branding, school, branding.card_design.back) : ''}
           <h2 class="card-positioned" style="${positionStyle(branding.card_design.back, 'title')};${textStyle(branding.card_design.back, 'title')}">KETERANGAN</h2>
-          <div class="back-guidance card-positioned" style="${positionStyle(branding.card_design.back, 'guidance')};${textStyle(branding.card_design.back, 'guidance')}"><ol>${rules}</ol></div>
+          <div class="back-guidance card-positioned" style="${guidancePositionStyle(branding.card_design.back)};${textStyle(branding.card_design.back, 'guidance')}"><ol>${rules}</ol></div>
           <img class="card-qr card-positioned" style="${positionStyle(branding.card_design.back, 'qr')};width:${branding.card_design.back.qr_size_mm}mm;height:${branding.card_design.back.qr_size_mm}mm" src="${qrImage}" alt="QR siswa ${escapeHtml(student.name)}">
           ${cardFooterHtml(branding.card_design.back)}
         </article>
@@ -161,8 +168,8 @@ export async function renderStudentCards(
   printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Cetak Kartu Siswa</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet"><style>
     @page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}
     html,body{margin:0;padding:0;color:#231f20;font-family:Inter,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    body{background:#e8e8e8}.sheet{width:194mm;height:281mm;margin:10mm auto;display:grid;grid-template-columns:1fr;grid-template-rows:repeat(5,54mm);align-content:center;justify-items:center;gap:1.25mm;break-after:page;page-break-after:always}
-    .sheet:last-child{break-after:auto;page-break-after:auto}.card-pair{width:174mm;height:54mm;display:grid;grid-template-columns:86mm 86mm;gap:2mm}
+    body{background:#e8e8e8}.sheet{width:194mm;height:281mm;margin:10mm auto;display:grid;grid-template-columns:1fr;grid-template-rows:repeat(5,54mm);align-content:center;justify-items:center;gap:2mm;break-after:page;page-break-after:always}
+    .sheet:last-child{break-after:auto;page-break-after:auto}.card-pair{width:176mm;height:54mm;display:grid;grid-template-columns:86mm 86mm;gap:4mm}
     .student-card{position:relative;width:86mm;height:54mm;overflow:hidden;border:.35mm solid #ed7a13;border-radius:2mm;background-color:#fff;background-position:center;background-repeat:no-repeat;background-size:cover}
     .card-positioned{position:absolute;z-index:1;transform:translate(-50%,-50%)}
     .card-header{width:92%;height:12mm;display:flex;align-items:center;gap:1.5mm;padding:1mm 2mm;border-radius:1.5mm;background:linear-gradient(108deg,#f36d0d,#ffa212);color:#fff}
