@@ -1,0 +1,85 @@
+name: Absensi CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-and-saas-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            saas-foundation/backend/package-lock.json
+      - name: Install and test standalone backend
+        working-directory: backend
+        run: |
+          npm.cmd ci
+          npm.cmd test
+      - name: Install and test SaaS backend
+        working-directory: saas-foundation/backend
+        env:
+          JWT_SECRET: ci-test-secret-at-least-32-random-characters
+        run: |
+          npm.cmd ci
+          npm.cmd test
+
+  portal-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            saas-foundation/web/package-lock.json
+      - name: Build standalone web
+        working-directory: web
+        run: |
+          npm.cmd ci
+          npm.cmd run build
+      - name: Build SaaS workspaces
+        working-directory: saas-foundation/web
+        run: |
+          npm.cmd ci
+          npm.cmd run test --workspace school-portal
+          npm.cmd run build --workspace school-portal
+          npm.cmd run test --workspace super-admin
+          npm.cmd run build --workspace super-admin
+
+  android-debug:
+    runs-on: windows-latest
+    needs: portal-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+          cache-dependency-path: saas-foundation/web/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build debug APK
+        working-directory: saas-foundation/web
+        run: |
+          npm.cmd ci
+          npm.cmd run android:sync --workspace school-portal
+          Set-Location school-portal/android
+          .\gradlew.bat assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: school-portal-debug-apk
+          path: saas-foundation/web/school-portal/android/app/build/outputs/apk/debug/app-debug.apk

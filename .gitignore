@@ -20,3 +20,5 @@ web/android/app/src/main/assets/capacitor.config.json
 web/android/app/src/main/assets/capacitor.plugins.json
 *.jks
 *.keystore
+*.aab
+*.apk

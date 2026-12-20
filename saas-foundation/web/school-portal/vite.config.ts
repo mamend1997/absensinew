@@ -6,6 +6,17 @@ export default defineConfig(({ mode }) => {
   return {
     base: '/',
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/exceljs')) return 'exceljs';
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) return 'react';
+            if (id.includes('node_modules/@zxing')) return 'barcode';
+          },
+        },
+      },
+    },
     server: {
       proxy: {
         '/api': {

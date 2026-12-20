@@ -40,6 +40,17 @@ export const requireSchoolUser = asyncRoute(async (req, res, next) => {
       !/^[1-9]\d*$/.test(String(claims.schoolId))) {
     throw fail(401, 'Autentikasi sekolah wajib.', 'UNAUTHENTICATED');
   }
+  const allowSuspended = /^[1-9]\d*$/.test(String(claims.impersonatedBySuperAdminId ?? '')) &&
+    claims.impersonatedBySuperAdminId != null;
+  if (allowSuspended) {
+    const [[superAdmin]] = await pool.execute(
+      'SELECT id FROM super_admins WHERE id = ? AND is_active = TRUE',
+      [claims.impersonatedBySuperAdminId],
+    );
+    if (!superAdmin) {
+      throw fail(401, 'Sesi Super Admin tidak lagi aktif.', 'UNAUTHENTICATED');
+    }
+  }
   const [rows] = await pool.execute(
     `SELECT u.id, u.sekolah_id, u.role_id, u.classroom_id, u.username, u.whatsapp_phone, u.auth_version,
             u.display_name, r.role_key, r.role_name, r.permissions, r.sekolah_id AS role_sekolah_id,
@@ -53,7 +64,7 @@ export const requireSchoolUser = asyncRoute(async (req, res, next) => {
        JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
        JOIN schools s ON s.id = u.sekolah_id
       WHERE u.id = ? AND u.sekolah_id = ? AND u.is_active = TRUE
-        AND s.is_active = TRUE AND s.subscription_status <> 'suspend'`,
+         AND s.is_active = TRUE ${allowSuspended ? '' : "AND s.subscription_status <> 'suspend'"} `,
     [claims.sub, claims.schoolId],
   );
   const row = rows[0];

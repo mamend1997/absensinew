@@ -44,7 +44,7 @@ import {
   aggregatePermissionAttendanceReport,
 } from '../core/attendance-report.js';
 import { config } from '../config.js';
-import { createDeviceApiKey, hashPassword, signToken, verifyPassword } from '../security.js';
+import { createDeviceApiKey, hashPassword, signToken, verifyPassword, verifyToken } from '../security.js';
 import { getPlatformPaymentSettings } from '../core/platform-payment-settings.js';
 import {
   createLateAttendanceMessage,
@@ -1300,6 +1300,66 @@ router.post('/auth/password-reset/verify', asyncRoute(async (req, res) => {
   });
   if (result.error) throw fail(400, result.error, 'INVALID_OTP');
   res.json({ message: 'Kata sandi berhasil direset. Silakan masuk dengan kata sandi baru.' });
+}));
+
+router.post('/auth/impersonate/redeem', asyncRoute(async (req, res) => {
+  requireFields(req.body, ['exchange_code']);
+  if (typeof req.body.exchange_code !== 'string') {
+    throw fail(400, 'Kode login tenant tidak valid.', 'INVALID_IMPERSONATION_CODE');
+  }
+
+  let claims;
+  try {
+    claims = verifyToken(req.body.exchange_code);
+  } catch {
+    throw fail(401, 'Kode login tenant tidak valid atau sudah kedaluwarsa.', 'INVALID_IMPERSONATION_CODE');
+  }
+  if (claims.kind !== 'tenant_impersonation' ||
+      !/^[1-9]\d*$/.test(String(claims.sub)) ||
+      !/^[1-9]\d*$/.test(String(claims.schoolId)) ||
+      !/^[1-9]\d*$/.test(String(claims.superAdminId))) {
+    throw fail(401, 'Kode login tenant tidak valid.', 'INVALID_IMPERSONATION_CODE');
+  }
+
+  const [[superAdmin]] = await pool.execute(
+    'SELECT id FROM super_admins WHERE id = ? AND is_active = TRUE',
+    [claims.superAdminId],
+  );
+  if (!superAdmin) {
+    throw fail(401, 'Sesi Super Admin tidak lagi aktif.', 'UNAUTHENTICATED');
+  }
+
+  const [rows] = await pool.execute(
+    `SELECT u.id, u.sekolah_id, u.username, u.display_name, u.whatsapp_phone,
+            u.profile_photo_data, u.auth_version, u.is_active,
+            s.school_code, s.name AS school_name, s.timezone,
+            s.subscription_status, s.subscription_expires_at,
+            r.role_name, r.role_key, r.permissions
+       FROM schools s JOIN users u ON u.sekolah_id = s.id
+       JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+      WHERE s.id = ? AND s.school_code = ? AND s.is_active = TRUE
+        AND u.id = ? AND u.is_active = TRUE
+        AND r.role_key = 'admin-sekolah'
+      LIMIT 1`,
+    [claims.schoolId, claims.schoolCode, claims.sub],
+  );
+  const user = rows[0];
+  if (!user || Number(user.auth_version ?? 0) !== Number(claims.adminAuthVersion ?? -1)) {
+    throw fail(401, 'Akun tenant tidak lagi aktif atau sesi tidak valid.', 'UNAUTHENTICATED');
+  }
+
+  res.json({
+    access_token: signToken({
+      kind: 'school_user',
+      sub: String(user.id),
+      schoolId: String(user.sekolah_id),
+      schoolCode: user.school_code,
+      authVersion: Number(user.auth_version ?? 0),
+      impersonatedBySuperAdminId: claims.superAdminId,
+    }, config.schoolJwtTtl),
+    token_type: 'Bearer',
+    expires_in: config.schoolJwtTtl,
+  });
 }));
 
 router.post('/auth/login', asyncRoute(async (req, res) => {

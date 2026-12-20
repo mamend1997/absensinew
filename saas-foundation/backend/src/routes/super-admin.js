@@ -896,6 +896,48 @@ router.get('/schools', asyncRoute(async (req, res) => {
   });
 }));
 
+router.post('/schools/:id/login-as', asyncRoute(async (req, res) => {
+  const schoolId = req.params.id;
+  if (!/^[1-9]\d*$/.test(schoolId)) {
+    throw fail(400, 'ID sekolah tidak valid.', 'VALIDATION_ERROR');
+  }
+
+  const [[school]] = await pool.execute(
+    `SELECT s.id, s.name, s.school_code, s.slug, s.is_active,
+            u.id AS admin_id, u.username, u.auth_version
+       FROM schools s
+       JOIN users u ON u.sekolah_id = s.id
+       JOIN roles r ON r.id = u.role_id AND r.sekolah_id = u.sekolah_id
+      WHERE s.id = ? AND r.role_key = 'admin-sekolah'
+        AND u.is_active = TRUE
+      ORDER BY u.id LIMIT 1`,
+    [schoolId],
+  );
+  if (!school || !school.is_active) {
+    throw fail(404, 'Sekolah atau akun Admin sekolah aktif tidak ditemukan.', 'NOT_FOUND');
+  }
+
+  const exchangeCode = signToken({
+    kind: 'tenant_impersonation',
+    sub: String(school.admin_id),
+    schoolId: String(school.id),
+    schoolCode: school.school_code,
+    adminAuthVersion: Number(school.auth_version ?? 0),
+    superAdminId: String(req.superAdmin.id),
+  }, '5m');
+  const portalBase = config.publicWebUrl.trim().replace(/\/+$/, '');
+  if (!portalBase) {
+    throw fail(500, 'PUBLIC_WEB_URL belum dikonfigurasi untuk membuka portal sekolah.', 'PORTAL_URL_NOT_CONFIGURED');
+  }
+
+  res.json({
+    exchange_code: exchangeCode,
+    portal_url: `${portalBase}/#impersonate=${encodeURIComponent(exchangeCode)}`,
+    school: { id: String(school.id), name: school.name, school_code: school.school_code },
+    expires_in: '5m',
+  });
+}));
+
 router.get('/subscription-payments', asyncRoute(async (req, res) => {
   const { page, pageSize, search } = parsePageQuery(req.query);
   const status = req.query.status === undefined ? 'all' : req.query.status;

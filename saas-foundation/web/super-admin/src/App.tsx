@@ -1626,6 +1626,39 @@ export default function App() {
     }
   }
 
+  async function loginAsTenant(school: School) {
+    if (!await requestConfirmation({
+      title: `Masuk sebagai ${school.name}?`,
+      message: `Portal sekolah akan dibuka sebagai akun Admin ${school.name}. Tindakan ini dicatat dalam audit Super Admin.`,
+      confirmLabel: 'Masuk sebagai tenant',
+    })) {
+      return;
+    }
+
+    const popup = window.open('about:blank', '_blank');
+    if (!popup) {
+      setError('Browser memblokir tab baru. Izinkan popup untuk portal sekolah lalu coba lagi.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await request<{ portal_url: string; expires_in: string }>(
+        `/super-admin/schools/${school.id}/login-as`,
+        token,
+        { method: 'POST' },
+      );
+      popup.location.replace(result.portal_url);
+      setNotice(`Portal ${school.name} dibuka sebagai tenant. Kode akses berlaku ${result.expires_in}.`);
+    } catch (reason) {
+      popup.close();
+      setError(reason instanceof Error ? reason.message : 'Login sebagai tenant gagal.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function resetCode(school: School) {
     const entered = (manualCodes[school.id] ?? '').trim();
     const manualCode = entered || undefined;
@@ -2330,6 +2363,7 @@ export default function App() {
                     </td>
                     <td>
                       <div className="school-actions">
+                        <button className="button primary small" type="button" disabled={busy} onClick={() => void loginAsTenant(school)}>Masuk tenant</button>
                         <button className="button secondary small icon-action" type="button" aria-label={`Edit ${school.name}`} title="Edit sekolah" disabled={busy} onClick={() => openSchoolEditor(school)}><SchoolActionIcon kind="edit" /></button>
                         <button className="button secondary small icon-action" type="button" aria-label={`Reset login ${school.name}`} title="Reset login" disabled={busy} onClick={() => openSchoolPasswordReset(school)}><SchoolActionIcon kind="reset" /></button>
                         <button className="button danger small icon-action" type="button" aria-label={`Hapus ${school.name}`} title="Hapus sekolah" disabled={busy} onClick={() => { setDeleteTarget(school); setDeleteConfirmation(''); }}><SchoolActionIcon kind="delete" /></button>

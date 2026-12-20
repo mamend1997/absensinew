@@ -2010,6 +2010,58 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  useEffect(() => {
+    const exchangeCode = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('impersonate');
+    if (!exchangeCode) return;
+    let cancelled = false;
+    setBusy(true);
+    setError('');
+    setNotice('Memproses login tenant dari Super Admin…');
+
+    void (async () => {
+      try {
+        const result = await request<{ access_token: string }>(
+          '/school/auth/impersonate/redeem',
+          undefined,
+          { method: 'POST', body: { exchange_code: exchangeCode } },
+        );
+        const accessToken = extractSchoolAccessToken(result);
+        if (!accessToken) throw new Error('Kode login tenant tidak menghasilkan sesi valid.');
+        const current = await request<{ user?: UserInfo; school?: SchoolInfo }>(
+          '/school/auth/me',
+          accessToken,
+        );
+        if (!current.user || !current.school || !Array.isArray(current.user.permissions)) {
+          throw new Error('Profil sesi tenant tidak lengkap.');
+        }
+        if (cancelled) return;
+        const nextSession: SchoolSession = {
+          token: accessToken,
+          school: current.school,
+          user: current.user,
+        };
+        setSession(nextSession);
+        localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+        setNotice('Login tenant Super Admin berhasil.');
+        setPage(initialPage(nextSession));
+      } catch (reason) {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : 'Login tenant gagal.');
+          setNotice('');
+        }
+      } finally {
+        if (!cancelled) setBusy(false);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('impersonate');
+        url.hash = '';
+        window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [confirmationDialog, setConfirmationDialog] = useState<ConfirmationDialog | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);

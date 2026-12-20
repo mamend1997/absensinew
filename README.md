@@ -1,5 +1,17 @@
 # Sistem Absensi Semi-Online
 
+## Deployment terpisah
+
+Repository memiliki dua lini yang tidak boleh memakai database atau domain
+deployment yang sama secara bergantian:
+
+- **Standalone:** `backend/` + `web/` untuk instalasi lokal atau deployment legacy.
+- **SaaS:** `saas-foundation/backend/` + `saas-foundation/web/` untuk multi-tenant.
+
+Deploy satu lini per service. Jangan menyalin `.env` lintas lini atau mengubah
+`JWT_SECRET` yang sudah dipakai; secret itu juga digunakan untuk kredensial
+gateway dan backup terenkripsi.
+
 Proyek ini disiapkan agar logika dan web dapat dibangun tanpa Flutter SDK. Tahap 1
 menyediakan skema serta domain scanner, Tahap 2 backend, dan Tahap 3 dashboard
 serta scanner web. Tahap 4 menyiapkan panduan pembungkus Android Capacitor.

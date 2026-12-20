@@ -1,4 +1,5 @@
 import express from 'express';
+import helmet from 'helmet';
 import paymentRoutes from './routes/payments.js';
 import superAdminRoutes from './routes/super-admin.js';
 import schoolRoutes from './routes/school.js';
@@ -7,7 +8,17 @@ import { asyncRoute } from './http.js';
 
 export const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+const trustProxy = process.env.TRUST_PROXY?.trim();
+if (trustProxy === 'loopback') {
+  app.set('trust proxy', 'loopback');
+} else if (/^[1-9]\d*$/.test(trustProxy ?? '')) {
+  app.set('trust proxy', Number(trustProxy));
+} else if (trustProxy) {
+  throw new Error('TRUST_PROXY harus bernilai "loopback" atau jumlah hop positif.');
+} else {
+  app.set('trust proxy', 'loopback');
+}
+app.use(helmet());
 const allowedOrigins = new Set(
   [
     ...(process.env.CORS_ORIGINS ?? 'http://localhost:5174,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175').split(','),

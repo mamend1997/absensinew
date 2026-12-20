@@ -3,9 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
 process.env.JWT_SECRET ??= randomBytes(48).toString('base64url');
+process.env.PUBLIC_WEB_URL ??= 'https://portal.example';
 const { app } = await import('../src/app.js');
 const { pool } = await import('../src/db.js');
-const { hashPassword, signToken } = await import('../src/security.js');
+const { hashPassword, signToken, verifyToken } = await import('../src/security.js');
 
 async function startServer() {
   const server = app.listen(0, '127.0.0.1');
@@ -327,6 +328,120 @@ test('Super Admin dashboard returns aggregated metrics and recent webhook status
       status_code: 200,
       created_at: '2026-11-21 10:00:00',
     }]);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test('Super Admin can create and redeem a short-lived tenant login', async (t) => {
+  t.mock.method(pool, 'execute', async (sql, params = []) => {
+    if (sql.includes('FROM super_admins WHERE id = ? AND is_active = TRUE')) {
+      return [[{
+        id: 1,
+        username: 'operator',
+        display_name: 'Operator',
+        whatsapp_phone: null,
+        auth_version: 0,
+      }], []];
+    }
+    if (sql.includes('SELECT id FROM super_admins WHERE id = ? AND is_active = TRUE')) {
+      return [[{ id: 1 }], []];
+    }
+    if (sql.includes('WHERE s.id = ? AND s.school_code = ?') &&
+        sql.includes("r.role_key = 'admin-sekolah'")) {
+      return [[{
+        id: 21,
+        sekolah_id: 8,
+        username: 'admin',
+        display_name: 'Admin Demo',
+        whatsapp_phone: '628123456789',
+        profile_photo_data: null,
+        auth_version: 3,
+        is_active: 1,
+        school_code: '4829',
+        school_name: 'Demo School',
+        timezone: 'Asia/Jakarta',
+        subscription_status: 'aktif',
+        subscription_expires_at: null,
+        role_name: 'Admin Sekolah',
+        role_key: 'admin-sekolah',
+        permissions: '[]',
+      }], []];
+    }
+    if (sql.includes('JOIN users u ON u.sekolah_id = s.id') &&
+        sql.includes("r.role_key = 'admin-sekolah'")) {
+      return [[{
+        id: 8,
+        name: 'Demo School',
+        school_code: '4829',
+        slug: 'demo-school',
+        is_active: 1,
+        admin_id: 21,
+        username: 'admin',
+        auth_version: 3,
+      }], []];
+    }
+    if (sql.includes('SELECT id FROM super_admins WHERE id = ? AND is_active = TRUE')) {
+      return [[{ id: 1 }], []];
+    }
+    if (sql.includes('FROM schools s JOIN users u ON u.sekolah_id = s.id') &&
+        sql.includes("r.role_key = 'admin-sekolah'")) {
+      return [[{
+        id: 21,
+        sekolah_id: 8,
+        username: 'admin',
+        display_name: 'Admin Demo',
+        whatsapp_phone: '628123456789',
+        profile_photo_data: null,
+        auth_version: 3,
+        is_active: 1,
+        school_code: '4829',
+        school_name: 'Demo School',
+        timezone: 'Asia/Jakarta',
+        subscription_status: 'aktif',
+        subscription_expires_at: null,
+        role_name: 'Admin Sekolah',
+        role_key: 'admin-sekolah',
+        permissions: '[]',
+      }], []];
+    }
+    if (sql.includes('INSERT INTO platform_audit_logs')) return [{ affectedRows: 1 }, []];
+    throw new Error(`Unexpected SQL in tenant login test: ${sql}`);
+  });
+
+  const server = await startServer();
+  try {
+    const createResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/super-admin/schools/8/login-as`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${adminToken()}` },
+      },
+    );
+    assert.equal(createResponse.status, 200);
+    const created = await createResponse.json();
+    assert.match(created.portal_url, /^https:\/\/portal\.example\/#impersonate=/);
+    assert.equal(created.expires_in, '5m');
+    const claims = verifyToken(created.exchange_code);
+    assert.equal(claims.kind, 'tenant_impersonation');
+    assert.equal(claims.schoolId, '8');
+    assert.equal(claims.sub, '21');
+    assert.equal(claims.superAdminId, '1');
+
+    const redeemResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/school/auth/impersonate/redeem`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ exchange_code: created.exchange_code }),
+      },
+    );
+    assert.equal(redeemResponse.status, 200);
+    const redeemed = await redeemResponse.json();
+    const schoolClaims = verifyToken(redeemed.access_token);
+    assert.equal(schoolClaims.kind, 'school_user');
+    assert.equal(schoolClaims.schoolId, '8');
+    assert.equal(schoolClaims.impersonatedBySuperAdminId, '1');
   } finally {
     await closeServer(server);
   }
