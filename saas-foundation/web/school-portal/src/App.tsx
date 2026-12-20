@@ -8896,22 +8896,31 @@ export default function App() {
     const ids = visibleRows
       .filter((participant) => !participant.photo_data && /^[1-9]\d*$/.test(participant.id))
       .map((participant) => participant.id);
+    setParticipantPhotoPreviews(photosById);
     if (!online || offlineMode || !ids.length) {
-      setParticipantPhotoPreviews(photosById);
       return;
     }
 
     let active = true;
     void (async () => {
+      const batches = [];
       for (let offset = 0; offset < ids.length; offset += 25) {
+        batches.push(ids.slice(offset, offset + 25));
+      }
+      await Promise.all(batches.map(async (batch) => {
         const photos = unwrapArray<{ id: string; photo_data: string | null }>(await request<unknown>(
           '/school/participants/photos',
           session.token,
-          { method: 'POST', body: { ids: ids.slice(offset, offset + 25) } },
+          { method: 'POST', body: { ids: batch } },
         ), 'photos');
-        photos.forEach((photo) => { photosById[photo.id] = photo.photo_data; });
-      }
-      if (active) setParticipantPhotoPreviews(photosById);
+        if (active) {
+          setParticipantPhotoPreviews((current) => {
+            const next = { ...current };
+            photos.forEach((photo) => { next[photo.id] = photo.photo_data; });
+            return next;
+          });
+        }
+      }));
     })().catch((reason: unknown) => {
       if (active) setMessage(reason instanceof Error ? reason.message : 'Foto siswa gagal dimuat.', true);
     });
@@ -8962,22 +8971,31 @@ export default function App() {
       .filter((staff) => !staff.is_local && !staff.photo_data &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(staff.id))
       .map((staff) => staff.id);
+    setStaffPhotoPreviews(photosById);
     if (!online || offlineMode || !ids.length) {
-      setStaffPhotoPreviews(photosById);
       return;
     }
 
     let active = true;
     void (async () => {
+      const batches = [];
       for (let offset = 0; offset < ids.length; offset += 25) {
+        batches.push(ids.slice(offset, offset + 25));
+      }
+      await Promise.all(batches.map(async (batch) => {
         const photos = unwrapArray<{ id: string; photo_data: string | null }>(await request<unknown>(
           '/school/employees/photos',
           session.token,
-          { method: 'POST', body: { ids: ids.slice(offset, offset + 25) } },
+          { method: 'POST', body: { ids: batch } },
         ), 'photos');
-        photos.forEach((photo) => { photosById[photo.id] = photo.photo_data; });
-      }
-      if (active) setStaffPhotoPreviews(photosById);
+        if (active) {
+          setStaffPhotoPreviews((current) => {
+            const next = { ...current };
+            photos.forEach((photo) => { next[photo.id] = photo.photo_data; });
+            return next;
+          });
+        }
+      }));
     })().catch((reason: unknown) => {
       if (active) setMessage(reason instanceof Error ? reason.message : 'Foto pegawai gagal dimuat.', true);
     });
@@ -10471,7 +10489,7 @@ export default function App() {
                 <div className="table-scroll participant-table-scroll"><table className="participant-table"><thead><tr><th><input type="checkbox" aria-label="Pilih semua peserta" checked={filteredParticipants.length > 0 && filteredParticipants.every((item) => selectedParticipantIds.has(item.id))} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); filteredParticipants.forEach((item) => { if (event.target.checked) next.add(item.id); else next.delete(item.id); }); return next; })} /></th><th>No</th><th>Foto</th><th>Nama Siswa</th><th>Kelas</th><th>Jenis Kelamin</th><th>NISN</th><th>No HP</th><th className="no-print">Aksi</th></tr></thead><tbody>
                   {visibleParticipants.map((participant, index) => {
                     const photoData = participantPhotoPreviews[participant.id] ?? participant.photo_data;
-                    return <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${formatDisplayName(participant.full_name)}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{(currentParticipantPage - 1) * TABLE_PAGE_SIZE + index + 1}</td><td className="table-photo-cell">{photoData ? <img className="table-photo-preview" src={photoData} alt={`Foto ${formatDisplayName(participant.full_name)}`} loading="lazy" decoding="async" /> : <span className="table-photo-placeholder" role="img" aria-label={`Foto ${formatDisplayName(participant.full_name)} belum tersedia`}>—</span>}</td><td><div className="participant-name-cell"><strong>{formatDisplayName(participant.full_name)}</strong></div></td><td><span className="participant-class-badge">{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</span></td><td>{participant.gender || '—'}</td><td>{numericDigits(participant.nisn ?? '') || '—'}</td><td><PhoneDisplay value={participant.participant_phone} /></td><td className="no-print"><div className="participant-actions"><button type="button" className="button secondary small" aria-label={`Detail ${formatDisplayName(participant.full_name)}`} onClick={() => setParticipantDetail(participant)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <><button className="button secondary small" aria-label={`Edit ${formatDisplayName(participant.full_name)}`} onClick={() => void editParticipant(participant)}><TableActionIcon kind="edit" /></button><button type="button" className="participant-time-action" aria-label={`Atur jadwal ${formatDisplayName(participant.full_name)}`} onClick={() => openParticipantSchedule(participant.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button></>}{can('participants.delete') && <button className="button danger small" aria-label={`Hapus ${formatDisplayName(participant.full_name)}`} onClick={() => void removeParticipant(participant)}><TableActionIcon kind="delete" /></button>}</div></td></tr>;
+                    return <tr key={participant.id}><td><input type="checkbox" aria-label={`Pilih ${formatDisplayName(participant.full_name)}`} checked={selectedParticipantIds.has(participant.id)} onChange={(event) => setSelectedParticipantIds((current) => { const next = new Set(current); if (event.target.checked) next.add(participant.id); else next.delete(participant.id); return next; })} /></td><td>{(currentParticipantPage - 1) * TABLE_PAGE_SIZE + index + 1}</td><td className="table-photo-cell">{photoData ? <img className="table-photo-preview" src={photoData} alt={`Foto ${formatDisplayName(participant.full_name)}`} loading={index < 10 ? 'eager' : 'lazy'} decoding="async" /> : <span className="table-photo-placeholder" role="img" aria-label={`Foto ${formatDisplayName(participant.full_name)} belum tersedia`}>—</span>}</td><td><div className="participant-name-cell"><strong>{formatDisplayName(participant.full_name)}</strong></div></td><td><span className="participant-class-badge">{participant.classroom_name ?? classrooms.find((item) => item.id === participant.classroom_id)?.name ?? '—'}</span></td><td>{participant.gender || '—'}</td><td>{numericDigits(participant.nisn ?? '') || '—'}</td><td><PhoneDisplay value={participant.participant_phone} /></td><td className="no-print"><div className="participant-actions"><button type="button" className="button secondary small" aria-label={`Detail ${formatDisplayName(participant.full_name)}`} onClick={() => setParticipantDetail(participant)}><TableActionIcon kind="view" /></button>{can('participants.edit') && <><button className="button secondary small" aria-label={`Edit ${formatDisplayName(participant.full_name)}`} onClick={() => void editParticipant(participant)}><TableActionIcon kind="edit" /></button><button type="button" className="participant-time-action" aria-label={`Atur jadwal ${formatDisplayName(participant.full_name)}`} onClick={() => openParticipantSchedule(participant.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 8v5l3 2"/></svg></button></>}{can('participants.delete') && <button className="button danger small" aria-label={`Hapus ${formatDisplayName(participant.full_name)}`} onClick={() => void removeParticipant(participant)}><TableActionIcon kind="delete" /></button>}</div></td></tr>;
                   })}
                   {!filteredParticipants.length && <tr><td colSpan={9} className="empty">{participants.length ? 'Tidak ada siswa yang cocok dengan filter.' : 'Master peserta belum tersedia. Hubungkan jaringan untuk mengambil data sekolah.'}</td></tr>}
                 </tbody></table></div>
@@ -11046,7 +11064,7 @@ export default function App() {
                               })}
                             /></td>
                             <td>{(currentStaffPage - 1) * TABLE_PAGE_SIZE + index + 1}</td>
-                            <td className="table-photo-cell">{photoData ? <img className="table-photo-preview" src={photoData} alt={`Foto ${formatDisplayName(staff.name)}`} loading="lazy" decoding="async" /> : <span className="table-photo-placeholder" role="img" aria-label={`Foto ${formatDisplayName(staff.name)} belum tersedia`}>—</span>}</td>
+                            <td className="table-photo-cell">{photoData ? <img className="table-photo-preview" src={photoData} alt={`Foto ${formatDisplayName(staff.name)}`} loading={index < 10 ? 'eager' : 'lazy'} decoding="async" /> : <span className="table-photo-placeholder" role="img" aria-label={`Foto ${formatDisplayName(staff.name)} belum tersedia`}>—</span>}</td>
                             <td><div className="staff-name-cell"><strong>{formatDisplayName(staff.name)}</strong></div></td>
                             <td>{staff.position || '—'}</td>
                             <td><PhoneDisplay value={staff.phone} showWarning={false} /></td>

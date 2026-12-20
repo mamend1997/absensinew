@@ -184,7 +184,7 @@ export async function renderStudentCards(
     .back-guidance{width:58%;max-height:68%;overflow:hidden;text-align:left}.back-guidance ol{margin:0;padding-left:4mm;font-size:inherit;line-height:1.35}.back-guidance li{padding-left:.4mm;margin-bottom:.6mm}
     .card-qr{width:17mm;height:17mm;object-fit:contain}
     @media screen{.sheet{background:#fff;box-shadow:0 2mm 8mm rgba(0,0,0,.2)}}
-    @media print{body{background:#fff}.sheet{margin:0}.student-card{break-inside:avoid;page-break-inside:avoid}}
+    @media print{body{background:#fff}.sheet{height:276mm;margin:0;gap:1.5mm;align-content:start;break-inside:avoid;page-break-inside:avoid}.card-pair{break-inside:avoid;page-break-inside:avoid}.student-card{break-inside:avoid;page-break-inside:avoid}}
   </style></head><body>${sheets.join('')}</body></html>`);
   printWindow.document.close();
   await Promise.all(Array.from(printWindow.document.images, (image) => image.decode()));
