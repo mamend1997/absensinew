@@ -10063,8 +10063,22 @@ export default function App() {
               {scannerPreferences.usbScannerEnabled && <form className="scanner-wedge-form" onSubmit={submitWedge}>
                 <label htmlFor="scanner-wedge-code">Scanner barcode USB / Bluetooth</label>
                 <div className="scanner-wedge-controls">
-                  <input ref={scannerWedgeInputRef} id="scanner-wedge-code" value={manualCode} onChange={(event) => handleWedgeChange(event.target.value)} placeholder="Fokuskan bidang ini, lalu scan kartu" autoComplete="off" autoFocus />
-                  <button className="button secondary" type="submit" disabled={!manualCode.trim()}>Proses kode</button>
+                  <input
+                    ref={scannerWedgeInputRef}
+                    id="scanner-wedge-code"
+                    value={manualCode}
+                    onChange={(event) => handleWedgeChange(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter') return;
+                      event.preventDefault();
+                      if (wedgeTimerRef.current) window.clearTimeout(wedgeTimerRef.current);
+                      wedgeTimerRef.current = undefined;
+                      processWedgeCode(event.currentTarget.value);
+                    }}
+                    placeholder="Fokuskan bidang ini, lalu scan kartu"
+                    autoComplete="off"
+                    autoFocus
+                  />
                 </div>
               </form>}
 

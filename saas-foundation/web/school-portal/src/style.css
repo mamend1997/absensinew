@@ -1307,12 +1307,11 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
 .scan-camera-paused { position: absolute; z-index: 2; inset: 0; display: grid; align-content: center; justify-items: center; gap: 12px; background: #121e31; color: var(--scan-content); font-size: 12px; }
 .scan-camera-reopen { min-height: 42px; border: 1px solid rgba(255,255,255,.3); border-radius: 999px; background: linear-gradient(135deg, #2dd4bf, #0f766e); padding: 0 18px; color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 6px 18px rgba(0,0,0,.3); cursor: pointer; }
 .scan-camera-reopen:hover:not(:disabled) { filter: brightness(1.08); }
-.scanner-wedge-form { display: grid; flex-shrink: 0; gap: 5px; margin: 10px 3px 0; color: var(--scan-content); }
-.scanner-wedge-form > label { color: var(--scan-content); font-size: 10px; font-weight: 500; }
-.scanner-wedge-controls { display: flex; gap: 8px; }
+.scanner-wedge-form { display: grid; flex-shrink: 0; gap: 2px; margin: 10px 3px 0; color: var(--scan-content); }
+.scanner-wedge-form > label { color: var(--scan-content); font-size: 10px; font-weight: 500; line-height: 1.2; }
+.scanner-wedge-controls { display: flex; min-width: 0; }
 .scanner-wedge-controls input { min-width: 0; min-height: 38px; flex: 1; border: 1px solid var(--scan-line); border-radius: 10px; background: rgba(255,255,255,.13); padding: 8px 11px; color: var(--scan-content); outline: none; }
 .scanner-wedge-controls input:focus { border-color: var(--scan-accent); box-shadow: 0 0 0 3px rgba(45,212,191,.15); }
-.scanner-wedge-controls .button { flex: 0 0 auto; border: 0; background: rgba(255,255,255,.12); color: #e2e8f0; padding: 0 13px; font-size: 10px; }
 .scan-history-card { overflow: hidden; margin-top: 14px; flex: 0 0 220px; border: 1px solid var(--scan-line); border-radius: 22px; background: linear-gradient(145deg, rgba(18,30,49,.98), rgba(15,25,42,.98)); padding: 0 16px 12px; box-shadow: 0 8px 26px rgba(31,65,53,.045); }
 .scan-history-heading { display: flex; min-height: 58px; align-items: center; justify-content: space-between; gap: 10px; padding: 15px 3px 12px; }
 .scan-history-heading h2 { color: var(--scan-content); font-size: 17px; }
@@ -1781,10 +1780,8 @@ code { border-radius: 5px; background: #f2f6f2; padding: 3px 5px; color: #286247
   .camera-control-panel { top: 6px; left: 6px; gap: 4px; padding: 4px; }
   .camera-control-panel button { min-height: 27px; padding: 0 6px; font-size: 9px; }
   .camera-session-dropdown.searchable-dropdown-trigger { width: 100px; min-height: 27px; flex-basis: 100px; padding: 0 5px; font-size: 9px; }
-  .scanner-wedge-form { gap: 4px; margin: 7px 1px 0; }
-  .scanner-wedge-controls { gap: 6px; }
+  .scanner-wedge-form { gap: 2px; margin: 5px 1px 0; }
   .scanner-wedge-controls input { min-height: 34px; padding: 6px 8px; font-size: 10px; }
-  .scanner-wedge-controls .button { min-height: 34px; padding: 0 8px; font-size: 9px; }
   .scan-history-card { height: 150px; min-height: 150px; flex: 0 0 150px; margin-top: 0; border-radius: 17px; padding: 0 10px 8px; }
   .scan-history-heading { min-height: 48px; padding: 9px 2px 7px; }
   .scan-history-heading h2 { font-size: 13px; }
