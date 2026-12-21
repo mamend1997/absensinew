@@ -1931,6 +1931,7 @@ export default function App() {
   const [historyResetVersion, setHistoryResetVersion] = useState(0);
   const [queueRefreshVersion, setQueueRefreshVersion] = useState(0);
   const [manualCode, setManualCode] = useState('');
+  const scannerWedgeInputRef = useRef<HTMLInputElement>(null);
   const [manualAttendanceOpen, setManualAttendanceOpen] = useState(false);
   const [manualAttendanceTarget, setManualAttendanceTarget] = useState<'participant' | 'employee'>('participant');
   const [manualClassroomId, setManualClassroomId] = useState('');
@@ -4981,9 +4982,20 @@ export default function App() {
     if (!value.trim()) return;
     wedgeTimerRef.current = window.setTimeout(() => {
       wedgeTimerRef.current = undefined;
-      setManualCode('');
-      void handleScan(value);
+      processWedgeCode(value);
     }, 250);
+  }
+
+  function focusScannerWedgeInput() {
+    window.requestAnimationFrame(() => {
+      scannerWedgeInputRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function processWedgeCode(value: string) {
+    setManualCode('');
+    if (value.trim()) void handleScan(value);
+    focusScannerWedgeInput();
   }
 
   function submitWedge(event: FormEvent<HTMLFormElement>) {
@@ -4992,9 +5004,7 @@ export default function App() {
       window.clearTimeout(wedgeTimerRef.current);
       wedgeTimerRef.current = undefined;
     }
-    const code = manualCode;
-    setManualCode('');
-    void handleScan(code);
+    processWedgeCode(manualCode);
   }
 
   async function startCamera(preferences = scannerPreferences) {
@@ -10053,7 +10063,7 @@ export default function App() {
               {scannerPreferences.usbScannerEnabled && <form className="scanner-wedge-form" onSubmit={submitWedge}>
                 <label htmlFor="scanner-wedge-code">Scanner barcode USB / Bluetooth</label>
                 <div className="scanner-wedge-controls">
-                  <input id="scanner-wedge-code" value={manualCode} onChange={(event) => handleWedgeChange(event.target.value)} placeholder="Fokuskan bidang ini, lalu scan kartu" autoComplete="off" autoFocus />
+                  <input ref={scannerWedgeInputRef} id="scanner-wedge-code" value={manualCode} onChange={(event) => handleWedgeChange(event.target.value)} placeholder="Fokuskan bidang ini, lalu scan kartu" autoComplete="off" autoFocus />
                   <button className="button secondary" type="submit" disabled={!manualCode.trim()}>Proses kode</button>
                 </div>
               </form>}

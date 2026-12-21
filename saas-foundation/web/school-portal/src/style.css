@@ -3255,7 +3255,18 @@ code,
   .scanner-active .scanner-page > .scanner-wedge-form {
     grid-column: 2;
     grid-row: 3;
-    margin-top: 10px;
+    align-self: start;
+    width: 100%;
+    min-width: 0;
+    gap: 2px;
+    margin: 4px 3px 0;
+  }
+  .scanner-active .scanner-page .scanner-wedge-form > label {
+    margin: 0;
+    line-height: 1.2;
+  }
+  .scanner-active .scanner-page .scanner-wedge-controls {
+    min-width: 0;
   }
   .scanner-active .scanner-page > .scan-resume-button {
     grid-column: 2;
