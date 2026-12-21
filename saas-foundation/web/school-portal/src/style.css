@@ -3272,11 +3272,36 @@ code,
     flex-direction: column;
     margin: 0;
   }
+  .scanner-active .scanner-page .scan-history-toolbar-camera { display: none; }
+  .scanner-active .scanner-page .scan-history-toolbar-history {
+    position: static;
+    z-index: auto;
+    right: auto;
+    bottom: auto;
+    left: auto;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 8px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
+  }
+  .portal-shell.scanner-active .scanner-page .scan-history-toolbar-history > .button {
+    min-height: 31px;
+    padding: 0 9px;
+    font-size: 10px;
+  }
   .portal-shell.scanner-active .scanner-page .scan-history-card .table-scroll.is-headerless {
     height: auto;
     min-height: 0;
     flex: 1 1 auto;
   }
+}
+
+@media (max-width: 1023px) {
+  .scan-history-toolbar-history { display: none; }
 }
 
 @media print {

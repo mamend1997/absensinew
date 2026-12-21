@@ -1587,6 +1587,52 @@ function formatExportMonth(value: string): string {
     : date.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
 }
 
+interface ScanHistoryToolbarProps {
+  placement: 'camera' | 'history';
+  pendingCount: number;
+  eventMode: boolean;
+  exportBusy: boolean;
+  onAttendanceModeChange: () => void;
+  onExport: () => void;
+  onShare: () => void;
+  onReset: () => void;
+}
+
+function ScanHistoryToolbar({
+  placement,
+  pendingCount,
+  eventMode,
+  exportBusy,
+  onAttendanceModeChange,
+  onExport,
+  onShare,
+  onReset,
+}: ScanHistoryToolbarProps) {
+  return (
+    <div className={`scan-history-actions scan-history-toolbar scan-history-toolbar-${placement}`} aria-label="Aksi riwayat absensi">
+      {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
+      <button
+        type="button"
+        className={`button small attendance-mode-button ${eventMode ? 'event-mode' : 'regular-mode'}`}
+        onClick={onAttendanceModeChange}
+      >{eventMode ? 'Absensi Reguler' : 'Absensi Event'}</button>
+      <button
+        type="button"
+        className="button secondary small history-export-button"
+        disabled={exportBusy}
+        onClick={onExport}
+      >{exportBusy ? 'Menyiapkan…' : 'Simpan Excel'}</button>
+      <button
+        type="button"
+        className="button secondary small history-share-button"
+        disabled={exportBusy}
+        onClick={onShare}
+      >Bagikan</button>
+      <button type="button" className="button danger small history-reset-button" onClick={onReset}>Reset riwayat</button>
+    </div>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState<SchoolSession | null>(readSession);
   const initialEntrancePending = useRef(true);
@@ -9991,27 +10037,16 @@ export default function App() {
                       >{cameraStarting ? 'Menyiapkan kamera…' : 'Buka kamera'}</button>
                     </div>
                   )}
-                  <div className="scan-history-actions scan-history-toolbar" aria-label="Aksi riwayat absensi">
-                    {pendingCount > 0 && <span className="history-pending">{pendingCount} pending</span>}
-                    <button
-                      type="button"
-                      className={`button small attendance-mode-button ${scannerAttendanceMode === 'event' ? 'event-mode' : 'regular-mode'}`}
-                      onClick={requestAttendanceModeChange}
-                    >{scannerAttendanceMode === 'event' ? 'Absensi Reguler' : 'Absensi Event'}</button>
-                    <button
-                      type="button"
-                      className="button secondary small history-export-button"
-                      disabled={offlineExportBusy}
-                      onClick={() => void saveOfflineHistoryExcel()}
-                    >{offlineExportBusy ? 'Menyiapkan…' : 'Simpan Excel'}</button>
-                    <button
-                      type="button"
-                      className="button secondary small history-share-button"
-                      disabled={offlineExportBusy}
-                      onClick={() => void shareOfflineHistoryExcel()}
-                    >Bagikan</button>
-                    <button type="button" className="button danger small history-reset-button" onClick={() => requestScannerMenu('reset-history')}>Reset riwayat</button>
-                  </div>
+                  <ScanHistoryToolbar
+                    placement="camera"
+                    pendingCount={pendingCount}
+                    eventMode={scannerAttendanceMode === 'event'}
+                    exportBusy={offlineExportBusy}
+                    onAttendanceModeChange={requestAttendanceModeChange}
+                    onExport={() => void saveOfflineHistoryExcel()}
+                    onShare={() => void shareOfflineHistoryExcel()}
+                    onReset={() => requestScannerMenu('reset-history')}
+                  />
                 </div>
               </div>
 
@@ -10024,6 +10059,16 @@ export default function App() {
               </form>}
 
               <section className="scan-history-card">
+                <ScanHistoryToolbar
+                  placement="history"
+                  pendingCount={pendingCount}
+                  eventMode={scannerAttendanceMode === 'event'}
+                  exportBusy={offlineExportBusy}
+                  onAttendanceModeChange={requestAttendanceModeChange}
+                  onExport={() => void saveOfflineHistoryExcel()}
+                  onShare={() => void shareOfflineHistoryExcel()}
+                  onReset={() => requestScannerMenu('reset-history')}
+                />
                 <LocalQueueList
                   schoolId={session.school.id}
                   refreshKey={`${lastScan}:${historyResetVersion}:${queueRefreshVersion}`}
