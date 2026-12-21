@@ -511,63 +511,61 @@ export default function ScannerPanel({
         </div>
       </header>
 
-      <div className="scan-workspace">
-        {pending > 0 && (
-          <div className="scan-controls-row">
-            <div className="scan-queue-summary">
-              <span className="queue-mini-count">{pending}</span>
-              <span>pending</span>
-            </div>
-          </div>
-        )}
-
-        <div className="scan-camera-shell">
-          <div className={`scan-camera-frame ${scanning && !Capacitor.isNativePlatform() ? 'camera-live' : ''}`}>
-            <video ref={videoRef} className="camera-video" muted playsInline />
-            {scanning && !Capacitor.isNativePlatform() && (
-              <div className="scan-target">
-                <span className="scan-target-line" />
-              </div>
-            )}
-            {nativeScanVisible && (
-              <div className="native-scan-overlay">
-                <button className="button secondary" onClick={onMenu}>Menu</button>
-                <button className="button secondary" onClick={() => {
-                  cameraPausedByUserRef.current = true;
-                  setNativeScanVisible(false);
-                  document.body.classList.remove('barcode-scanner-active');
-                  void BarcodeScanner.stopScan();
-                  setScanning(false);
-                }}>Jeda kamera</button>
-              </div>
-            )}
-            {!scanning && !cameraError && !nativeScanVisible && (
-              <div className="scan-camera-paused">Kamera dijeda</div>
-            )}
-          </div>
+      {pending > 0 && (
+        <div className="scan-controls-row">
+        <div className="scan-queue-summary">
+          <span className="queue-mini-count">{pending}</span>
+          <span>pending</span>
         </div>
+        </div>
+      )}
 
-        {externalScannerEnabled && (
-          <form className="scanner-wedge-form" onSubmit={submitScannerCode}>
-            <label htmlFor="scanner-wedge-code">Scanner barcode USB / Bluetooth</label>
-            <div className="scanner-wedge-controls">
-              <input
-                ref={scannerInputRef}
-                id="scanner-wedge-code"
-                autoFocus
-                inputMode="none"
-                autoComplete="off"
-                value={scannerCode}
-                onChange={(event) => setScannerCode(event.target.value)}
-                placeholder="Fokuskan bidang ini, lalu scan kartu"
-              />
-              <button className="button secondary" type="submit" disabled={!scannerCode.trim()}>
-                Proses kode
-              </button>
+      <div className="scan-camera-shell">
+        <div className={`scan-camera-frame ${scanning && !Capacitor.isNativePlatform() ? 'camera-live' : ''}`}>
+          <video ref={videoRef} className="camera-video" muted playsInline />
+          {scanning && !Capacitor.isNativePlatform() && (
+            <div className="scan-target">
+              <span className="scan-target-line" />
             </div>
-          </form>
-        )}
+          )}
+          {nativeScanVisible && (
+            <div className="native-scan-overlay">
+              <button className="button secondary" onClick={onMenu}>Menu</button>
+              <button className="button secondary" onClick={() => {
+                cameraPausedByUserRef.current = true;
+                setNativeScanVisible(false);
+                document.body.classList.remove('barcode-scanner-active');
+                void BarcodeScanner.stopScan();
+                setScanning(false);
+              }}>Jeda kamera</button>
+            </div>
+          )}
+          {!scanning && !cameraError && !nativeScanVisible && (
+            <div className="scan-camera-paused">Kamera dijeda</div>
+          )}
+        </div>
       </div>
+
+      {externalScannerEnabled && (
+        <form className="scanner-wedge-form" onSubmit={submitScannerCode}>
+          <label htmlFor="scanner-wedge-code">Scanner barcode USB / Bluetooth</label>
+          <div className="scanner-wedge-controls">
+            <input
+              ref={scannerInputRef}
+              id="scanner-wedge-code"
+              autoFocus
+              inputMode="none"
+              autoComplete="off"
+              value={scannerCode}
+              onChange={(event) => setScannerCode(event.target.value)}
+              placeholder="Fokuskan bidang ini, lalu scan kartu"
+            />
+            <button className="button secondary" type="submit" disabled={!scannerCode.trim()}>
+              Proses kode
+            </button>
+          </div>
+        </form>
+      )}
 
       <section className="scan-history-card">
         <div className="scan-history-heading">

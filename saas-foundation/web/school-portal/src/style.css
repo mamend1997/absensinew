@@ -3230,6 +3230,55 @@ code,
   }
 }
 
+@media (min-width: 1024px) {
+  .scanner-active .scanner-page {
+    display: grid;
+    grid-template-columns: minmax(90px, .35fr) minmax(0, .85fr) minmax(0, 1.15fr) minmax(90px, .35fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    column-gap: 18px;
+    row-gap: 0;
+  }
+  .scanner-active .scanner-page > .scan-screen-header {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    margin-bottom: 16px;
+  }
+  .scanner-active .scanner-page > .scan-camera-shell {
+    grid-column: 2;
+    grid-row: 2;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    margin: 0;
+  }
+  .scanner-active .scanner-page > .scanner-wedge-form {
+    grid-column: 2;
+    grid-row: 3;
+    margin-top: 10px;
+  }
+  .scanner-active .scanner-page > .scan-resume-button {
+    grid-column: 2;
+    grid-row: 4;
+  }
+  .scanner-active .scanner-page > .scan-history-card {
+    display: flex;
+    grid-column: 3;
+    grid-row: 2 / 5;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    flex: none;
+    flex-direction: column;
+    margin: 0;
+  }
+  .portal-shell.scanner-active .scanner-page .scan-history-card .table-scroll.is-headerless {
+    height: auto;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+}
+
 @media print {
   .portal-shell.initial-entry .side-nav,
   .portal-shell.initial-entry .topbar {
